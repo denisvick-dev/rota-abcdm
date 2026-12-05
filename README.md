@@ -21,6 +21,9 @@ contrato preenchido são
 removidas antes da análise sempre que o CSV inclui uma coluna cujo nome contém
 “contrato”.
 
+As abas **Produtividade por técnico** e **Desempenho por cidade** mostram
+indicadores, gráficos, mapa por cidade e um resumo exportável em CSV.
+
 A navegação também inclui a **Lista de ativos**, com filtro padrão para técnicos
 ativos, pesquisa por RE/login/nome e filtros por situação, base, unidade e monitor.
 A lista inicial é um snapshot da aba vinculada e pode ser atualizada na própria
