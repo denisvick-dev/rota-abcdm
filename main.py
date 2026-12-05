@@ -255,18 +255,19 @@ def render_professional_dataframe(
     for row_index in range(1, len(data), 2):
         cell_styles.iloc[row_index, :] = "background-color: #F4F7FB; color: #122033;"
 
-    if highlight_column in data.columns:
+    if highlight_column is not None and highlight_column in data.columns:
+        highlight_position = list(data.columns).index(highlight_column)
         for row_index, value in enumerate(data[highlight_column].astype(str)):
             if value.casefold().startswith("alta"):
-                cell_styles.iloc[row_index, data.columns.get_loc(highlight_column)] = (
+                cell_styles.iat[row_index, highlight_position] = (
                     "background-color: #FFF0E1; color: #9A3412; font-weight: 700;"
                 )
             elif value.casefold().startswith("baixa"):
-                cell_styles.iloc[row_index, data.columns.get_loc(highlight_column)] = (
+                cell_styles.iat[row_index, highlight_position] = (
                     "background-color: #EAF1FB; color: #012869; font-weight: 700;"
                 )
             elif value.casefold().startswith("equilibrada"):
-                cell_styles.iloc[row_index, data.columns.get_loc(highlight_column)] = (
+                cell_styles.iat[row_index, highlight_position] = (
                     "background-color: #EAF6F1; color: #047857; font-weight: 700;"
                 )
 
@@ -1739,7 +1740,7 @@ def render_demand_heatmap(activities: pd.DataFrame) -> None:
     labels = matrix.index.astype(str).tolist()
     periods = list(matrix.columns.astype(str))
     heat_values = [
-        [day_index, period_index, int(matrix.iloc[day_index, period_index])]
+        [day_index, period_index, int(counts[day_index, period_index])]
         for day_index in range(len(labels))
         for period_index in range(len(periods))
     ]
