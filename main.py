@@ -605,27 +605,56 @@ def render_projection_page(
 ) -> None:
     data = activities.copy()
     status_key = data["Status da Atividade"].map(normalize_header)
+    os_type_column = find_column(list(data.columns), "Tipo de OS")
+    os_type_key = (
+        data[os_type_column].map(normalize_header)
+        if os_type_column
+        else pd.Series("", index=data.index, dtype="string")
+    )
     excluded = status_key.map(
         lambda value: any(
             marker in value
             for marker in ("cancel", "retorn", "suspens", "nao conclu")
         )
-    )
+    ) | os_type_key.isin({"cancelado", "saiu do toa", "retorno"})
     data = data.loc[~excluded].copy()
     status_key = data["Status da Atividade"].map(normalize_header)
+    if os_type_column:
+        os_type_key = data[os_type_column].map(normalize_header)
+    else:
+        os_type_key = pd.Series("", index=data.index, dtype="string")
     if baixa_column and "_StatusBaixa" in data:
         baixa_key = data["_StatusBaixa"].map(normalize_header)
     else:
         baixa_key = pd.Series("", index=data.index, dtype="string")
 
-    data["_Improdutiva"] = baixa_key.eq("nao executada") | status_key.str.contains(
-        "improdutiv", regex=False
+    data["_Improdutiva"] = (
+        baixa_key.eq("nao executada")
+        | os_type_key.eq("improdutiva")
+        | status_key.str.contains("improdutiv", regex=False)
     )
     data["_Executada"] = (
-        baixa_key.eq("executada") | status_key.str.contains("conclu|execut", regex=True)
+        baixa_key.eq("executada")
+        | os_type_key.eq("produtiva")
+        | status_key.str.contains("conclu|execut", regex=True)
     ) & ~data["_Improdutiva"]
     data["_Pendente"] = ~(data["_Executada"] | data["_Improdutiva"])
-    data["_TipoNormalizado"] = data["Tipo de Atividade.1"].map(normalize_header)
+    type_columns = [
+        column
+        for column in (
+            "Tipo de Atividade.1",
+            "Tipo de Serviço",
+            "Tipo O.S 1",
+            "Tipo O.S.1",
+            "ATIVIDADES",
+            "QUEBRAS",
+            "PME",
+            "Habilidade de Trabalho",
+        )
+        if column in data.columns
+    ]
+    type_text = data[type_columns].fillna("").astype("string").agg(" ".join, axis=1)
+    data["_TipoNormalizado"] = type_text.map(normalize_header)
 
     dates = sorted(
         (value for value in data["Data"].unique() if str(value).strip()),
@@ -704,10 +733,7 @@ def render_projection_page(
         gained_routes = lost_routes = set()
         gained_orders = lost_orders = 0
 
-    top_metrics = st.columns(3)
-    top_metrics[0].metric("Técnicos com rota", technician_count)
-    top_metrics[1].metric("Prévia média O.S./técnico", f"{projected_average:.1f}".replace(".", ","))
-    top_metrics[2].metric("Quebra geral", f"{overall_break:.1%}".replace(".", ","))
+    render_totale_overview_bar(technician_count, projected_average, overall_break)
 
     hero_columns = st.columns([1, 1, 1, 1])
     with hero_columns[0]:
@@ -1231,12 +1257,137 @@ def render_activity_list(
     )
 
 
+def aplicar_estilo_totale() -> None:
+    """Usa o sistema visual TOTALE: azul-marinho, laranja e cartões leves."""
+    st.markdown(
+        """
+        <style>
+        :root {
+            --totale-navy: #012869;
+            --totale-orange: #F37C04;
+            --totale-green: #047857;
+            --totale-red: #B91C1C;
+            --totale-ink: #122033;
+            --totale-muted: #64748B;
+            --totale-border: #E6EDF5;
+            --totale-surface: #FFFFFF;
+            --totale-page: #F3F6FB;
+        }
+        [data-testid="stAppViewContainer"] { background: var(--totale-page); }
+        [data-testid="stMainBlockContainer"] {
+            padding-top: 1.35rem;
+            padding-bottom: 2rem;
+            max-width: 1560px;
+        }
+        h1, h2, h3 { color: var(--totale-navy); }
+        [data-testid="stMetric"] {
+            background: var(--totale-surface);
+            border: 1px solid var(--totale-border);
+            border-radius: 12px;
+            padding: 13px 16px;
+            box-shadow: 0 2px 8px rgba(1, 40, 105, .045);
+        }
+        [data-testid="stMetricLabel"] { color: var(--totale-muted); }
+        [data-testid="stMetricValue"] {
+            color: var(--totale-ink);
+            font-variant-numeric: tabular-nums;
+        }
+        [data-testid="stSidebar"] {
+            background: var(--totale-navy);
+            border-right: 1px solid rgba(255,255,255,.12);
+        }
+        [data-testid="stSidebar"] [data-testid="stMarkdownContainer"],
+        [data-testid="stSidebar"] [data-testid="stWidgetLabel"] {
+            color: #FFFFFF;
+        }
+        [data-testid="stSidebar"] [data-testid="stRadio"] label {
+            color: #FFFFFF;
+        }
+        [data-testid="stDataFrame"] {
+            border: 1px solid var(--totale-border);
+            border-radius: 10px;
+            overflow: hidden;
+        }
+        [data-testid="stProgress"] > div > div > div {
+            background-color: var(--totale-green);
+        }
+        .totale-overview-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 12px;
+            margin: 4px 0 16px;
+            padding: 13px 16px;
+            border: 1px solid #0A48AA;
+            border-radius: 12px;
+            background: linear-gradient(105deg, #012869 0%, #0A48AA 100%);
+            color: #FFFFFF;
+        }
+        .totale-overview-title {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-size: 1.04rem;
+            font-weight: 750;
+            letter-spacing: -.01em;
+        }
+        .totale-overview-icon { color: #FDBA74; font-size: 1.2rem; }
+        .totale-overview-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+        .totale-chip {
+            display: inline-flex;
+            align-items: center;
+            border: 1px solid rgba(255,255,255,.72);
+            border-radius: 999px;
+            background: #FFFFFF;
+            color: var(--totale-navy);
+            padding: 4px 10px;
+            font-size: .75rem;
+            font-weight: 700;
+            white-space: nowrap;
+        }
+        .totale-chip-accent { color: #C2410C; }
+        @media (max-width: 700px) {
+            [data-testid="stMainBlockContainer"] { padding: .8rem .75rem 1.5rem; }
+            .totale-overview-bar { align-items: flex-start; }
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_totale_overview_bar(
+    technicians: int, projected_average: float, break_percent: float
+) -> None:
+    """Faixa executiva inspirada no cabeçalho de visão geral do Painel TOTALE."""
+    average_text = f"{projected_average:.1f}".replace(".", ",")
+    break_text = f"{break_percent:.1%}".replace(".", ",")
+    st.markdown(
+        f"""
+        <section class="totale-overview-bar" aria-label="Visão geral da rota">
+          <div class="totale-overview-title">
+            <span class="totale-overview-icon" aria-hidden="true">◉</span>
+            <span>Visão geral</span>
+          </div>
+          <div class="totale-overview-chips">
+            <span class="totale-chip">{technicians} técnicos</span>
+            <span class="totale-chip totale-chip-accent">prévia média O.S./técnico {average_text}</span>
+            <span class="totale-chip totale-chip-accent">quebra {break_text}</span>
+          </div>
+        </section>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
 def main() -> None:
     st.set_page_config(
         page_title="Painel ABCDM",
         page_icon=":material/assignment:",
         layout="wide",
     )
+    aplicar_estilo_totale()
 
     selected_page = st.sidebar.radio(
         "Painel",
