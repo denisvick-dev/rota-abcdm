@@ -2,7 +2,7 @@ from io import BytesIO
 from math import cos, log2, radians, sqrt
 from pathlib import Path
 import re
-from typing import NamedTuple
+from typing import Any, NamedTuple, cast
 import unicodedata
 
 import pandas as pd
@@ -394,7 +394,7 @@ def city_map(summary: pd.DataFrame) -> pdk.Deck | None:
         ),
         map_provider="carto",
         map_style="light",
-        tooltip={
+        tooltip=cast(Any, {
             "html": (
                 "<b>{cidade}</b><br>Atividades: {total}<br>"
                 "Conclusão: {conclusao}<br>Tempo médio: {tempo}"
@@ -405,7 +405,7 @@ def city_map(summary: pd.DataFrame) -> pdk.Deck | None:
                 "fontSize": "13px",
                 "padding": "8px 10px",
             },
-        },
+        }),
     )
 
 
