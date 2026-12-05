@@ -270,13 +270,13 @@ def add_team_metadata(
 
     asset_index = build_asset_index(assets) if assets is not None else None
     matched_records: list[dict[str, str] | None] = []
-    for row_index, row in data.iterrows():
-        raw_login = str(source_logins.loc[row_index]).strip()
+    for resource, raw_login_value in zip(data["Recurso"], source_logins):
+        raw_login = str(raw_login_value).strip()
         login_key = normalize_person(raw_login)
         if asset_index is not None and login_key:
             matched_records.append(asset_index.by_login.get(login_key))
         elif asset_index is not None:
-            matched_records.append(asset_index.lookup(str(row.get("Recurso", ""))))
+            matched_records.append(asset_index.lookup(str(resource)))
         else:
             matched_records.append(None)
 
@@ -626,8 +626,8 @@ def address_map(
                 "conclusao": completion,
                 "conclusao_texto": format_percent(completion),
                 "tempo": format_duration(float(group["Duração (min)"].mean())),
-                "latitude": float(latitude),
-                "longitude": float(longitude),
+                "latitude": float(cast(Any, latitude)),
+                "longitude": float(cast(Any, longitude)),
             }
         )
 
@@ -1170,8 +1170,8 @@ def management_group_table(
     grouping: str | list[str] = group_columns[0] if len(group_columns) == 1 else group_columns
     for group_key, group in grouped_orders.groupby(grouping, dropna=False, sort=False):
         keys = group_key if isinstance(group_key, tuple) else (group_key,)
-        record = {
-            label: (str(value).strip() if pd.notna(value) else "Não informado")
+        record: dict[str, Any] = {
+            label: str(value).strip()
             for (label, _), value in zip(dimensions, keys)
         }
         total = count_orders(group)
