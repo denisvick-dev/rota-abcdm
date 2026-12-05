@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import NamedTuple
+from typing import NamedTuple, cast
 import unicodedata
 
 import pandas as pd
@@ -164,7 +164,7 @@ def build_asset_index(assets: pd.DataFrame) -> AssetIndex:
         keys = records[column].map(normalize_person)
         for key, record in zip(keys, records.to_dict("records")):
             if key and key not in index:
-                index[key] = record
+                index[key] = cast(dict[str, str], record)
         return index
 
     return AssetIndex(index_by("Técnico"), index_by("Login"), index_by("RE"))

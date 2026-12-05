@@ -618,14 +618,16 @@ def address_map(
             group["Grupo de status"].eq("Concluída"),
         )
         completion = completed / total if total else 0.0
+        technicians = escape(", ".join(group["_EquipeTecnico"].drop_duplicates()))
+        monitors = escape(", ".join(group["_EquipeMonitor"].drop_duplicates()))
         records.append(
             {
                 "endereco": escape(str(address)),
                 "cidade": escape(str(city)),
+                "tecnico": technicians,
+                "monitor": monitors,
                 "total": total,
                 "conclusao": completion,
-                "conclusao_texto": format_percent(completion),
-                "tempo": format_duration(float(group["Duração (min)"].mean())),
                 "latitude": float(cast(Any, latitude)),
                 "longitude": float(cast(Any, longitude)),
             }
@@ -670,8 +672,8 @@ def address_map(
         map_style="light",
         tooltip=cast(Any, {
             "html": (
-                "<b>{endereco}</b><br>{cidade}<br>O.S.: {total_texto}<br>"
-                "Conclusão: {conclusao_texto}<br>Tempo médio: {tempo}"
+                "<b>{endereco}</b><br>{cidade}<br>Técnico: {tecnico}<br>"
+                "Monitor: {monitor}<br>O.S.: {total_texto}"
             ),
             "style": {
                 "backgroundColor": "#012869",
