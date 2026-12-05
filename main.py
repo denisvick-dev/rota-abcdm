@@ -1,5 +1,9 @@
 from io import BytesIO
 from math import cos, log2, radians, sqrt
+from pathlib import Path
+import re
+from typing import NamedTuple
+import unicodedata
 
 import pandas as pd
 import pydeck as pdk
@@ -36,6 +40,24 @@ REQUIRED_COLUMNS = [
     "Tipo de Atividade.1",
     "Número da WO",
 ]
+DATA_DIR = Path(__file__).parent / "data"
+BAIXAS_FILE = DATA_DIR / "baixas.tsv"
+ASSETS_FILE = DATA_DIR / "ativos.csv"
+ASSETS_SHEET_URL = (
+    "https://docs.google.com/spreadsheets/d/"
+    "1LQKDcLshC6XSXLBVWaEYSpxrro6uydyU9pwDLc38pEg/edit?gid=1927424162#gid=1927424162"
+)
+ASSET_COLUMNS = [
+    "RE",
+    "Login",
+    "Técnico",
+    "Monitor",
+    "U.N.",
+    "Base",
+    "Situação",
+    "Ultima_Modificacao",
+]
+EMPTY_VALUES = {"", "nan", "none", "null", "<na>"}
 
 CHART_ROW_LIMIT = 15
 # Fatias da rosca menores que esta fração não recebem o número dentro dela.
@@ -48,6 +70,48 @@ MAP_MAX_RADIUS = 1500
 MAP_OUTLINE_COLOR = [38, 39, 48, 255]
 
 
+def normalize_header(value: str) -> str:
+    normalized = unicodedata.normalize("NFKD", value.casefold())
+    return "".join(char for char in normalized if not unicodedata.combining(char))
+
+
+def find_column(columns: list[str], keyword: str) -> str | None:
+    normalized_keyword = normalize_header(keyword)
+    return next(
+        (column for column in columns if normalized_keyword in normalize_header(column)),
+        None,
+    )
+
+
+@st.cache_data(show_spinner=False)
+def load_baixas() -> dict[str, tuple[str, str]]:
+    reference = pd.read_csv(BAIXAS_FILE, sep="\t", dtype=str, keep_default_na=False)
+    mapping: dict[str, tuple[str, str]] = {}
+    for value, status in zip(reference["Cód.Baixa"], reference["Status"]):
+        match = re.match(r"^\s*(\d+)\s*-\s*(.+?)\s*$", value)
+        if match:
+            # Mantém a primeira descrição da referência para códigos repetidos.
+            mapping.setdefault(match.group(1), (match.group(2), status.strip()))
+        else:
+            mapping.setdefault(normalize_header(value.strip()), (value.strip(), status.strip()))
+    return mapping
+
+
+def baixa_label(value: str, mapping: dict[str, tuple[str, str]]) -> str:
+    value = value.strip()
+    match = re.search(r"\b(\d{3})\b", value)
+    if match and match.group(1) in mapping:
+        description = mapping[match.group(1)][0]
+        return f"{match.group(1)} - {description}"
+    return value or "Não informado"
+
+
+def baixa_status(value: str, mapping: dict[str, tuple[str, str]]) -> str:
+    match = re.search(r"\b(\d{3})\b", value)
+    key = match.group(1) if match else normalize_header(value.strip())
+    return mapping.get(key, ("", "Não mapeado"))[1]
+
+
 @st.cache_data(show_spinner=False)
 def load_activities(contents: bytes) -> pd.DataFrame:
     return pd.read_csv(
@@ -58,44 +122,78 @@ def load_activities(contents: bytes) -> pd.DataFrame:
     )
 
 
-def prepare_activities(activities: pd.DataFrame) -> pd.DataFrame:
-    """Limpa as colunas, descarta as OS suspensas e calcula os campos derivados."""
+@st.cache_data(show_spinner=False)
+def load_assets(contents: bytes) -> pd.DataFrame:
+    return pd.read_csv(
+        BytesIO(contents),
+        encoding="utf-8-sig",
+        dtype=str,
+        keep_default_na=False,
+    )
+
+
+class PreparedActivities(NamedTuple):
+    """Base limpa e as colunas opcionais que o CSV tiver."""
+
+    data: pd.DataFrame
+    contract_column: str | None
+    baixa_column: str | None
+    removed_empty_contracts: int
+
+
+def prepare_activities(activities: pd.DataFrame) -> PreparedActivities:
+    """Limpa a base, descarta contratos vazios e OS suspensas e calcula os derivados."""
     for column in REQUIRED_COLUMNS:
         activities[column] = activities[column].astype("string").str.strip()
+
+    # Contratos sem identificação não representam uma ordem válida para este painel.
+    contract_column = find_column(list(activities.columns), "contrato")
+    removed_empty_contracts = 0
+    if contract_column:
+        contract_values = activities[contract_column].astype("string").str.strip()
+        activities[contract_column] = contract_values
+        has_contract = ~contract_values.str.casefold().isin(EMPTY_VALUES)
+        removed_empty_contracts = int((~has_contract).sum())
+        activities = activities[has_contract]
 
     activities = activities[
         ~activities["Status da Atividade"].str.casefold().str.contains(
             "suspens", regex=False
         )
     ].copy()
-    return add_derived_columns(activities)
+
+    baixa_column = find_column(list(activities.columns), "baixa")
+    if baixa_column:
+        baixa_descriptions = load_baixas()
+        activities["_Baixa"] = activities[baixa_column].map(
+            lambda value: baixa_label(str(value), baixa_descriptions)
+        )
+        activities["_StatusBaixa"] = activities[baixa_column].map(
+            lambda value: baixa_status(str(value), baixa_descriptions)
+        )
+
+    return PreparedActivities(
+        add_derived_columns(activities),
+        contract_column,
+        baixa_column,
+        removed_empty_contracts,
+    )
 
 
 def filter_activities(
     activities: pd.DataFrame,
-    statuses: list[str],
-    activity_types: list[str],
-    cities: list[str],
+    selections: dict[str, list[str]],
     search: str,
+    searchable_columns: list[str],
 ) -> pd.DataFrame:
     """Aplica os filtros selecionados na barra lateral."""
     filtered = activities
-    if statuses:
-        filtered = filtered[filtered["Status da Atividade"].isin(statuses)]
-    if activity_types:
-        filtered = filtered[filtered["Tipo de Atividade.1"].isin(activity_types)]
-    if cities:
-        filtered = filtered[filtered["Cidade"].isin(cities)]
+    for column, values in selections.items():
+        if values:
+            filtered = filtered[filtered[column].isin(values)]
     # Sem linhas, a redução linha a linha falha nas colunas de texto do pandas 3.
     if filtered.empty or not search.strip():
         return filtered
-    searchable_columns = [
-        "Recurso",
-        "Endereço",
-        "Cidade",
-        "Número da WO",
-        "Tipo de Atividade.1",
-    ]
     matches = filtered[searchable_columns].apply(
         lambda column: column.str.contains(search.strip(), case=False, regex=False)
     )
@@ -347,6 +445,123 @@ def summary_column_config(group_label: str, width: int) -> dict:
             help="Soma das durações das OS com início e fim preenchidos, em horas e minutos.",
         ),
     }
+
+
+def render_assets_page() -> None:
+    st.title("Lista de ativos", icon=":material/groups:")
+    st.caption("Técnicos, logins, bases e situação cadastral da operação.")
+    uploaded_assets = st.file_uploader(
+        "Atualizar lista com um CSV",
+        type=["csv"],
+        help="Envie a exportação mais recente da aba Ativos da planilha vinculada.",
+        key="assets_csv_uploader",
+    )
+    if uploaded_assets:
+        contents = uploaded_assets.getvalue()
+        source_name = uploaded_assets.name
+    else:
+        contents = ASSETS_FILE.read_bytes()
+        source_name = "snapshot incluído no painel"
+
+    try:
+        assets = load_assets(contents)
+    except (UnicodeDecodeError, pd.errors.ParserError, pd.errors.EmptyDataError) as error:
+        st.error(f"Não foi possível interpretar a lista de ativos: {error}")
+        st.stop()
+
+    missing_asset_columns = [column for column in ASSET_COLUMNS if column not in assets]
+    if missing_asset_columns:
+        st.error(
+            "O CSV não contém as colunas esperadas para a lista de ativos: "
+            + ", ".join(missing_asset_columns)
+        )
+        st.stop()
+
+    for column in ASSET_COLUMNS:
+        assets[column] = assets[column].astype("string").str.strip()
+
+    status_key = assets["Situação"].map(normalize_header)
+    totals = {
+        "Cadastrados": len(assets),
+        "Ativos": int(status_key.eq("ativo").sum()),
+        "Em férias": int(status_key.eq("ferias").sum()),
+        "Afastados / inoperantes": int(status_key.isin(["afastado", "inoperante"]).sum()),
+    }
+    metric_columns = st.columns(4)
+    for column, (label, value) in zip(metric_columns, totals.items()):
+        with column:
+            st.metric(label, f"{value:,}".replace(",", "."))
+
+    situations = sorted(value for value in assets["Situação"].unique() if value)
+    default_situations = [value for value in situations if normalize_header(value) == "ativo"]
+    bases = sorted(value for value in assets["Base"].unique() if value)
+    units = sorted(value for value in assets["U.N."].unique() if value)
+    monitors = sorted(value for value in assets["Monitor"].unique() if value)
+
+    with st.sidebar:
+        st.header("Filtros da lista de ativos")
+        selected_situations = st.multiselect(
+            "Situação", situations, default=default_situations
+        )
+        selected_bases = st.multiselect("Base", bases)
+        selected_units = st.multiselect("U.N.", units)
+        selected_monitors = st.multiselect("Monitor", monitors)
+        asset_search = st.text_input(
+            "Buscar técnico, RE ou login",
+            placeholder="Nome, RE ou login",
+            type="search",
+            key="assets_search",
+        )
+
+    filtered_assets = assets
+    if selected_situations:
+        filtered_assets = filtered_assets[
+            filtered_assets["Situação"].isin(selected_situations)
+        ]
+    if selected_bases:
+        filtered_assets = filtered_assets[filtered_assets["Base"].isin(selected_bases)]
+    if selected_units:
+        filtered_assets = filtered_assets[filtered_assets["U.N."].isin(selected_units)]
+    if selected_monitors:
+        filtered_assets = filtered_assets[filtered_assets["Monitor"].isin(selected_monitors)]
+    if asset_search.strip():
+        search_columns = ["RE", "Login", "Técnico", "Monitor"]
+        search_term = normalize_header(asset_search.strip())
+        matches = filtered_assets[search_columns].apply(
+            lambda column: column.map(normalize_header).str.contains(
+                search_term, regex=False
+            )
+        )
+        filtered_assets = filtered_assets[matches.any(axis=1)]
+
+    st.caption(
+        f"Fonte: {source_name} · {len(filtered_assets)} de {len(assets)} registros"
+        f" · [Abrir planilha original]({ASSETS_SHEET_URL})"
+    )
+    asset_labels = {
+        "RE": "RE",
+        "Login": "Login",
+        "Técnico": "Técnico",
+        "Monitor": "Monitor",
+        "U.N.": "Unidade de negócio",
+        "Base": "Base",
+        "Situação": "Situação",
+        "Ultima_Modificacao": "Última modificação",
+    }
+    asset_table = filtered_assets[ASSET_COLUMNS].rename(columns=asset_labels)
+    st.dataframe(
+        asset_table,
+        hide_index=True,
+        height=560,
+        alt="Lista de técnicos filtrada por situação, base, unidade e monitor",
+    )
+    st.download_button(
+        "Baixar lista filtrada",
+        data=asset_table.to_csv(index=False).encode("utf-8-sig"),
+        file_name="lista_de_ativos_filtrada.csv",
+        mime="text/csv",
+        icon=":material/download:",
+    )
 
 
 def render_overview(activities: pd.DataFrame) -> None:
@@ -641,7 +856,9 @@ def render_cities(activities: pd.DataFrame) -> None:
     )
 
 
-def activity_column_config(show_date: bool) -> dict:
+def activity_column_config(
+    show_date: bool, contract_column: str | None, baixa_column: str | None
+) -> dict:
     """Larguras fixas para a lista caber na tela sem rolagem horizontal."""
     config = {
         "Técnico": st.column_config.TextColumn("Técnico", width=152, pinned=True),
@@ -657,10 +874,24 @@ def activity_column_config(show_date: bool) -> dict:
     }
     if show_date:
         config["Data"] = st.column_config.TextColumn("Data", width=84)
+    if contract_column:
+        config["Contrato"] = st.column_config.TextColumn("Contrato", width=110)
+    if baixa_column:
+        config["Código / descrição da baixa"] = st.column_config.TextColumn(
+            "Código / descrição da baixa", width=230
+        )
+        config["Situação da baixa"] = st.column_config.TextColumn(
+            "Situação da baixa", width=130
+        )
     return config
 
 
-def render_activity_list(activities: pd.DataFrame, show_date: bool) -> None:
+def render_activity_list(
+    activities: pd.DataFrame,
+    show_date: bool,
+    contract_column: str | None,
+    baixa_column: str | None,
+) -> None:
     st.subheader("Lista de atividades")
     table_columns = [
         "Recurso",
@@ -673,12 +904,20 @@ def render_activity_list(activities: pd.DataFrame, show_date: bool) -> None:
         "Fim",
         "Endereço",
     ]
+    if contract_column:
+        table_columns.append(contract_column)
+    if baixa_column:
+        table_columns.extend(["_Baixa", "_StatusBaixa"])
     table_labels = {
         "Recurso": "Técnico",
         "Status da Atividade": "Status",
         "Tipo de Atividade.1": "Tipo de atividade",
         "Número da WO": "Número da O.S.",
+        "_Baixa": "Código / descrição da baixa",
+        "_StatusBaixa": "Situação da baixa",
     }
+    if contract_column:
+        table_labels[contract_column] = "Contrato"
     activity_table = activities[table_columns].rename(columns=table_labels)
     display_table = activity_table.assign(
         Início=normalize_time(activities["Início"]),
@@ -694,7 +933,7 @@ def render_activity_list(activities: pd.DataFrame, show_date: bool) -> None:
         displayed_table,
         hide_index=True,
         height=520,
-        column_config=activity_column_config(show_date),
+        column_config=activity_column_config(show_date, contract_column, baixa_column),
         alt="Atividades filtradas com técnico, status, endereço e horários",
     )
     st.download_button(
@@ -708,10 +947,20 @@ def render_activity_list(activities: pd.DataFrame, show_date: bool) -> None:
 
 def main() -> None:
     st.set_page_config(
-        page_title="Atividades ABCDM",
+        page_title="Painel ABCDM",
         page_icon=":material/assignment:",
         layout="wide",
     )
+
+    selected_page = st.sidebar.radio(
+        "Painel",
+        ["Atividades", "Lista de ativos"],
+        horizontal=True,
+    )
+    if selected_page == "Lista de ativos":
+        render_assets_page()
+        return
+
     st.title("Painel de atividades ABCDM", icon=":material/assignment:")
     st.caption("Acompanhamento das ordens de serviço da base TOTALE.")
 
@@ -743,7 +992,10 @@ def main() -> None:
         )
         st.stop()
 
-    activities = prepare_activities(activities)
+    prepared = prepare_activities(activities)
+    activities = prepared.data
+    contract_column = prepared.contract_column
+    baixa_column = prepared.baixa_column
 
     statuses = sorted(
         status for status in activities["Status da Atividade"].unique() if status
@@ -760,15 +1012,43 @@ def main() -> None:
         selected_statuses = st.multiselect("Status", statuses)
         selected_types = st.multiselect("Tipo de atividade", activity_types)
         selected_cities = st.multiselect("Cidade", cities)
+        selected_baixas = (
+            st.multiselect("Código de baixa", sorted(activities["_Baixa"].unique()))
+            if baixa_column
+            else []
+        )
+        selected_baixa_statuses = (
+            st.multiselect("Situação da baixa", sorted(activities["_StatusBaixa"].unique()))
+            if baixa_column
+            else []
+        )
         search = st.text_input(
             "Buscar atividade",
             placeholder="Técnico, endereço ou número da O.S.",
             type="search",
         )
 
-    filtered = filter_activities(
-        activities, selected_statuses, selected_types, selected_cities, search
-    )
+    selections = {
+        "Status da Atividade": selected_statuses,
+        "Tipo de Atividade.1": selected_types,
+        "Cidade": selected_cities,
+    }
+    if baixa_column:
+        selections["_Baixa"] = selected_baixas
+        selections["_StatusBaixa"] = selected_baixa_statuses
+    searchable_columns = [
+        "Recurso",
+        "Endereço",
+        "Cidade",
+        "Número da WO",
+        "Tipo de Atividade.1",
+    ]
+    if contract_column:
+        searchable_columns.append(contract_column)
+    if baixa_column:
+        searchable_columns.append("_Baixa")
+
+    filtered = filter_activities(activities, selections, search, searchable_columns)
 
     date_values = [
         value for value in activities["Data"].unique() if value and value.strip()
@@ -776,18 +1056,31 @@ def main() -> None:
     date_caption = f" · {', '.join(date_values)}" if date_values else ""
     st.caption(f"Arquivo: {uploaded_file.name}{date_caption}")
     show_date = len(date_values) > 1
+    if contract_column:
+        st.caption(f"Contratos vazios removidos: {prepared.removed_empty_contracts}")
+    else:
+        st.warning(
+            "O CSV não contém coluna de contrato; "
+            "não foi possível remover contratos vazios."
+        )
+    if not baixa_column:
+        st.info("Nenhuma coluna de código/baixa foi encontrada no CSV.")
 
     status_values = filtered["Status da Atividade"].str.casefold()
     completed_count = int(status_values.str.contains("conclu", regex=False).sum())
     pending_count = int(status_values.eq("pendente").sum())
     in_route_count = int(status_values.eq("em rota").sum())
     total_count = len(filtered)
+    work_order_values = filtered["Número da WO"].astype("string").str.strip()
+    work_order_count = int(work_order_values[work_order_values.ne("")].nunique())
 
-    with st.container(horizontal=True):
-        st.metric("Atividades", f"{total_count:,}".replace(",", "."))
-        st.metric("Concluídas", f"{completed_count:,}".replace(",", "."))
-        st.metric("Pendentes", f"{pending_count:,}".replace(",", "."))
-        st.metric("Em rota", f"{in_route_count:,}".replace(",", "."))
+    metric_columns = st.columns(5)
+    for column, label, value in zip(
+        metric_columns,
+        ["Atividades", "Ordens de serviço (O.S.)", "Concluídas", "Pendentes", "Em rota"],
+        [total_count, work_order_count, completed_count, pending_count, in_route_count],
+    ):
+        column.metric(label, f"{value:,}".replace(",", "."))
 
     if filtered.empty:
         st.info("Nenhuma atividade encontrada com os filtros selecionados.")
@@ -802,7 +1095,7 @@ def main() -> None:
         with cities_tab:
             render_cities(filtered)
 
-    render_activity_list(filtered, show_date)
+    render_activity_list(filtered, show_date, contract_column, baixa_column)
 
 
 if __name__ == "__main__":

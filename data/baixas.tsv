@@ -1,0 +1,130 @@
+Cód.Baixa	Status
+101 - Endereco Nao Localizado	Não Executada
+477 - INSTALACAO MESH CABEADA	Executada
+500 - READEQUACAO DE SINAL - PASSIVOS	Executada
+501 - Amplificador Equalizado	Executada
+502 - Amplificador Com Defeito - Troca	Executada
+505 - Passivo Interno Queim./Degrad. - Troca	Executada
+506 - Passivo Interno Fora Do Padrão - Troca	Executada
+507 - Passivo MDU Queim./Degrad. - Troca	Executada
+509 - Cable Isolator Danificado/Queimado - Troca	Executada
+510 - Fonte Com Defeito - Troca	Executada
+514 - Envio De Hit - Habilitar Canais	Executada
+515 - Envio De Hit - Correção Do Update ID	Executada
+516 - T.T - TRAVADO	Executada
+517 - T.T - Queimado	Executada
+518 - T.T - Não Habilita / Não Sincroniza	Executada
+519 - T.T - Não Grava	Executada
+106 - Cliente Ausente	Não Executada
+110 - Problema Na Tubulacao	Não Executada
+112 - Sem Acesso Ao DG / Sotao / Comodo	Não Executada
+113 - Sem TV / Computador Na Residencia/ Celular	Não Executada
+125 - CLIENTE DESISTE DA AGENDA	Não Executada
+203 - Rede Externa Com Problema	Não Executada
+205 - Falta Tap Ou Passivo / Tap Ou Passivo Lotado	Não Executada
+206 - MDU NAO CABEADO	Não Executada
+301 - Tipo de OS Incorreta	Não Executada
+305 - Rua Nao Cabeada	Não Executada
+306 - Nao Reside No Endereco	Não Executada
+402 - Divergencia de dados cadastrais	Não Executada
+408 - Serviço Concluído sem Movimentação de Terminal	Executada
+430 - Equipamento Retirado	Executada
+440 - Equipamento Roubado / Furtado / Extraviado	Executada
+475 - VELOCIDADE DO EXTENSOR CONFORME CONTRATADO	Executada
+103 - Chuva	Não Executada
+104 - Falta De Material	Não Executada
+105 - Sem Energia Eletrica Na Regiao/Predio/Residencia	Não Executada
+107 - Entrada Nao Autorizada	Não Executada
+108 - Realizar Obra Civil ou alteracao rede eletrica	Não Executada
+114 - Habilitação telefonica não ok	Não Executada
+204 - Backbone Com Problema	Não Executada
+206 - Predio Sem Backbone	Não Executada
+302 - Desistencia Da Assinatura / Servico	Não Executada
+303 - Forma De Instalacao Nao Aceita Pelo Cliente	Não Executada
+307 - Residencia Em Construcao / Reforma	Não Executada
+308 - Instalacao Nao Contemplara Padrao	Não Executada
+312 - CLIENTE NAO SOLICITOU O SERVICO	Não Executada
+316 - RUA NAO CABEADA GPON	Não Executada
+328 - Entrega Concluida	Executada
+400 - Informacao / Correcao Cadastral	Não Executada
+409 - Servico Concluido	Executada
+425 - Troca De Tecnologia	Executada
+467 - Resolvido Durante a Vistoria	Executada
+470 - CASO IMPROCEDENTE	Executada
+474 - REPOSICIONADO O EXTENSOR	Executada
+520 - T.T - Não Atualiza SW	Executada
+521 - T.T - Intermitente	Executada
+522 - T.T - IN / OUT Queimadas	Executada
+523 - T.T - Alcance Wifi	Executada
+524 - T.T - Solic. Cliente	Executada
+525 - T.T - Falha em Imagem/Quadriculando	Executada
+526 - T.T - Erro de Leitura Smart	Executada
+527 - T.T - Não Navega	Executada
+530 - T.T Por Outro Colocado No Mesmo Serviço	Executada
+533 - Reset Na Config Terminal - Travado	Executada
+534 - Reset Na Config Terminal - Solicit Senha	Executada
+535 - Reset Na Config Terminal - Não Atualiza	Executada
+536 - Reconfigurado Roteador do cliente	Executada
+537 - Reconfigurado eMTA/Roteador NET-WIFI	Executada
+538 - Reconfiguração Do Formato Da Imagem	Executada
+539 - Reconfiguração De Audio	Executada
+540 - Conector Interno Oxidado - Troca	Executada
+541 - Conector Interno Mal Feito - Troca	Executada
+542 - Conector Interno Fora Do Padrão - Troca	Executada
+544 - Conector TAP Mal Feito - Troca	Executada
+545 - Conector TAP - Fora Do Padrão - Troca	Executada
+546 - Conector MDU Oxidado - Troca	Executada
+547 - Conector MDU Mal feito - Troca	Executada
+549 - Velocidade Do Virtua Conforme Contratada	Executada
+551 - Sintonia Efetuada - AV/HDMI	Executada
+552 - INSTRUCOES DO USO DA INTERATIVIDADE	Executada
+553 - Instruções De Uso Do Controle Remoto	Executada
+554 - Instruções Sobre Smart Card	Executada
+555 - Sem Defeito No Produto Virtua Reclamado	Executada
+556 - Sem Defeito No Produto TV Reclamado	Executada
+557 - Sem Defeito No Produto Netfone Reclamado	Executada
+558 - Boot No Terminal	Executada
+560 - Equipamento / Rede De Dados Cliente Com Defeito	Executada
+562 - Cabo Reconectado/Identificado	Executada
+563 - RECONEXAO DOS CABOS NO EQUIPAMENTO DO CLIENTE	Executada
+564 - Cabos Especiais Com Defeito - Troca	Executada
+565 - Entrega De Cabos Especiais	Executada
+566 - Refeito Drop	Executada
+567 - Refeito Cabeamento Coaxial	Executada
+568 - Cabeamento Telefônico Refeito	Executada
+569 - Necessário Refazer Cabeamento Telefônico	Executada
+570 - Necessário Refazer Cabeamento Coaxial	Executada
+574 - CORRECAO EFETUADA NO DATA CENTER	Executada
+575 - Tomada Telefone Com Problema - Troca	Executada
+580 - Conexões De Rede De Dados Refeitas	Executada
+582 - ROTEADOR COM PROBLEMA	Executada
+584 - CONECTOR OPTICO INTERNO DANIFICADO	Executada
+590 - PTO COM DEFEITO TROCA	Executada
+EM ROTA	Pendente
+INICIADO	Pendente
+PENDENTE	Pendente
+100 - AGENDAMENTO NAO CUMPRIDO	Não Executada
+217 - BACKBONE GPON COM PROBLEMA	Não Executada
+545 - CONECTOR TAP - FORA DO PADRAO - TROCA	Executada
+209 - NAP LOTADA EM MDU	Não Executada
+211 - FALTA NAP/NAP LOTADA  	Não Executada
+143 - PRUMADAS SEM INTERLIGACAO	Não Executada
+471 - RECONFIGURACAO DO SSID - SENHA EXTENSOR	Executada
+589 - CONECTOR OPTICO REDE EXTERNA NAP DANIFICADO	Executada
+303 - INST MODELO CABO CASA NAO ACEITA PELO CLIENTE	Não Executada
+134 - ADEQUACAO MDU INICIADA MAS NAO CONCLUIDA	Não Executada
+483 - TROCA DE EXTENSOR MESH TRAVADO	Executada
+114 - HABILITACAO DE TELEFONE NAO LIBERADA	Não Executada
+588 - CONECTOR OPTICO MDU/DIO DANIFICADO	Executada
+586 - REFEITO CABEAMENTO OPTICO	Executada
+478 - CONFIGURACAO CONCLUIDA	Executada
+126 - SITUACAO PONTUAL DE RISCO	Não Executada
+504 - INSTALACAO DE AMPLIFICADOR	Executada
+550 - CANAL NAO PERTECE AO PACOTE CONTRATADO	Executada
+202 - NODE EM OUTAGE	Não Executada
+527 - T.T - NAO NAVEGA	Executada
+201 - PROVEDOR COM PROBLEMA	Não Executada
+518 - T.T - NAO HABILITA / NAO SINCRONIZA	Executada
+539 - RECONFIGURACAO DE AUDIO	Executada
+529 - T.T - MODELO NAO COMPATIVEL	Executada
+542 - CONECTOR INTERNO FORA DO PADRAO - TROCA	Executada
