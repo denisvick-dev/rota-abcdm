@@ -10,10 +10,14 @@ import pydeck as pdk
 import streamlit as st
 
 from atividades import (
+    ASSET_FLAG_COLUMN,
+    ASSET_JOIN_COLUMNS,
+    NOT_LISTED_LABEL,
     COMPLETION_COLORS,
     STATUS_COLORS,
     TIME_COLOR,
     add_derived_columns,
+    attach_assets,
     city_coordinates,
     completion_color,
     distinct_values,
@@ -609,8 +613,27 @@ def render_assets_page() -> None:
     )
 
 
-def count_orders(frame: pd.DataFrame, mask: pd.Series | None = None) -> int:
+def task_count_column(frame: pd.DataFrame) -> str | None:
+    return find_column(list(frame.columns), "total de tarefas")
+
+
+def count_orders(
+    frame: pd.DataFrame,
+    mask: pd.Series | None = None,
+    identity_column: str | None = None,
+) -> int:
     selected = frame if mask is None else frame.loc[mask]
+    if identity_column:
+        return len(entity_set(selected, identity_column))
+
+    count_column = task_count_column(selected)
+    if count_column:
+        values = selected[count_column].astype("string").str.strip()
+        values = values.str.replace(".", "", regex=False).str.replace(",", ".", regex=False)
+        numeric = pd.to_numeric(values, errors="coerce")
+        if numeric.notna().any():
+            return int(numeric.fillna(0).sum())
+
     order_ids = selected["Número da WO"].astype("string").str.strip()
     return int(order_ids[order_ids.ne("")].nunique())
 
@@ -621,11 +644,25 @@ def entity_set(frame: pd.DataFrame, column: str) -> set[str]:
 
 
 def break_rate(frame: pd.DataFrame, contract_column: str | None) -> tuple[float, int, int]:
-    identity_column = contract_column or "Número da WO"
-    executed = entity_set(frame.loc[frame["_Executada"]], identity_column)
-    unproductive = entity_set(frame.loc[frame["_Improdutiva"]], identity_column) - executed
-    denominator = len(executed | unproductive)
-    return (len(unproductive) / denominator if denominator else 0.0, len(executed), len(unproductive))
+    executed_orders = count_orders(frame, frame["_Executada"])
+    unproductive_orders = count_orders(frame, frame["_Improdutiva"])
+    denominator = executed_orders + unproductive_orders
+
+    if contract_column:
+        executed = entity_set(frame.loc[frame["_Executada"]], contract_column)
+        unproductive = entity_set(frame.loc[frame["_Improdutiva"]], contract_column)
+        unproductive -= executed
+        executed_count = len(executed)
+        unproductive_count = len(unproductive)
+    else:
+        executed_count = executed_orders
+        unproductive_count = unproductive_orders
+
+    return (
+        unproductive_orders / denominator if denominator else 0.0,
+        executed_count,
+        unproductive_count,
+    )
 
 
 def technician_monitor_lookup() -> dict[str, str]:
@@ -685,6 +722,24 @@ def render_projection_page(
         | status_key.str.contains("conclu|execut", regex=True)
     ) & ~data["_Improdutiva"]
     data["_Pendente"] = ~(data["_Executada"] | data["_Improdutiva"])
+    os_type_column = find_column(list(data.columns), "Tipo O.S")
+    work_skill_column = find_column(list(data.columns), "Habilidade de Trabalho")
+
+    def column_contains(column: str | None, text: str) -> pd.Series:
+        if column is None:
+            return pd.Series(False, index=data.index)
+        return data[column].astype("string").fillna("").map(normalize_header).str.contains(
+            text, regex=False
+        )
+
+    data["_NovosDomicilios"] = column_contains(os_type_column, "adesao")
+    data["_PME"] = data["_NovosDomicilios"] & column_contains(
+        work_skill_column, "pme"
+    )
+    data["_Migracao"] = column_contains(os_type_column, "pacote") & column_contains(
+        work_skill_column, "pon"
+    )
+
     type_columns = [
         column
         for column in (
@@ -729,6 +784,9 @@ def render_projection_page(
             "Meta de quebra (%)", min_value=0, max_value=100, value=20, step=1
         )
 
+    if selected_date is None:
+        return
+
     day = data.loc[data["Data"].eq(selected_date)].copy()
     route_technicians = entity_set(day, "Recurso")
     technician_count = len(route_technicians)
@@ -739,9 +797,8 @@ def render_projection_page(
     route_completion = executed_orders / total_orders if total_orders else 0.0
     projected_orders = round(technician_count * projected_average)
     area_column = find_column(list(day.columns), "area") or "Cidade"
-    areas_count = int(
-        day[area_column].astype("string").str.strip().replace("", pd.NA).nunique()
-    )
+    area_values = day[area_column].astype("string").str.strip()
+    areas_count = int(area_values[area_values.notna() & area_values.ne("")].nunique())
 
     if contract_column:
         overall_break, executed_contracts, unproductive_contracts = break_rate(
@@ -821,8 +878,7 @@ def render_projection_page(
     type_key = data["_TipoNormalizado"]
     executed_adhesion = count_orders(
         day,
-        day["_Executada"]
-        & (type_key.loc[day.index].str.contains(r"adesao|\bnd\b|novo domicil", regex=True)),
+        day["_Executada"] & day["_NovosDomicilios"],
     )
     executed_slots = count_orders(
         day,
@@ -842,13 +898,13 @@ def render_projection_page(
                 st.metric(label, value)
 
     category_specs = [
-        ("Quebra de novos domicílios", r"adesao|\bnd\b|novo domicil"),
-        ("Quebra PME", r"\bpme\b|empresarial"),
-        ("Quebra de migração", "migr"),
+        ("Quebra de novos domicílios", "_NovosDomicilios"),
+        ("Quebra PME", "_PME"),
+        ("Quebra de migração", "_Migracao"),
     ]
     category_columns = st.columns(3)
-    for column, (title, pattern) in zip(category_columns, category_specs):
-        category_mask = day["_TipoNormalizado"].str.contains(pattern, regex=True)
+    for column, (title, category_column) in zip(category_columns, category_specs):
+        category_mask = day[category_column].fillna(False)
         category_rows = day.loc[category_mask]
         category_executed = count_orders(category_rows, category_rows["_Executada"])
         category_unproductive = count_orders(category_rows, category_rows["_Improdutiva"])
@@ -877,8 +933,7 @@ def render_projection_page(
         group_break, _, _ = break_rate(group, contract_column)
         group_adhesion = count_orders(
             group,
-            group["_Executada"]
-            & group["_TipoNormalizado"].str.contains(r"adesao|\bnd\b|novo domicil", regex=True),
+            group["_Executada"] & group["_NovosDomicilios"],
         )
         monitor_rows.append(
             {
@@ -912,10 +967,9 @@ def render_projection_page(
         st.info("Ganho/perda de rota fica disponível quando o CSV contém mais de uma data.")
     if not baixa_column:
         st.warning("A projeção não encontrou uma coluna de código de baixa; O.S. improdutivas podem não estar classificadas.")
-    break_entity = "contratos" if contract_column else "O.S."
     st.caption(
         "Retornos, cancelados, suspensos e não concluídos foram excluídos. "
-        f"Quebra = {break_entity} improdutivos ÷ ({break_entity} executados + improdutivos). "
+        "Quebra = O.S. improdutivas ÷ (O.S. improdutivas + O.S. produtivas). "
         "Média O.S./técnico = O.S. executadas ÷ técnicos com rota. "
         "Projeção = técnicos com rota × média prevista."
     )
@@ -1596,8 +1650,7 @@ def main() -> None:
     pending_count = int(status_values.eq("pendente").sum())
     in_route_count = int(status_values.eq("em rota").sum())
     total_count = len(filtered)
-    work_order_values = filtered["Número da WO"].astype("string").str.strip()
-    work_order_count = int(work_order_values[work_order_values.ne("")].nunique())
+    work_order_count = count_orders(filtered)
 
     metric_columns = st.columns(5)
     for column, label, value in zip(
