@@ -23,7 +23,6 @@ from atividades import (
     add_derived_columns,
     attach_assets,
     build_asset_index,
-    city_coordinates,
     completion_color,
     distinct_values,
     format_decimal,
@@ -87,8 +86,6 @@ PIE_LABEL_MIN_SHARE = 0.04
 MAP_HEIGHT = 460
 # Largura estimada do mapa na tela, usada apenas para calcular o zoom inicial.
 MAP_WIDTH = 980
-MAP_MIN_RADIUS = 350
-MAP_MAX_RADIUS = 1500
 MAP_OUTLINE_COLOR = [38, 39, 48, 255]
 
 
@@ -542,48 +539,113 @@ def completion_chart(summary: pd.DataFrame, category_label: str) -> dict:
 
 
 def fit_zoom(latitude_span: float, longitude_span: float, latitude: float) -> float:
-    """Zoom que enquadra as cidades do mapa, com folga ao redor."""
+    """Zoom que enquadra os pontos do mapa, com folga ao redor."""
     latitude_fraction = max(latitude_span, 0.01) / 360 / cos(radians(latitude))
     longitude_fraction = max(longitude_span, 0.01) / 360
     # O deck.gl mede o mundo em blocos de 512 px: cada zoom dobra esse tamanho.
     zoom_latitude = log2(0.75 * MAP_HEIGHT / (latitude_fraction * 512))
     zoom_longitude = log2(0.75 * MAP_WIDTH / (longitude_fraction * 512))
-    return max(4.0, min(12.5, zoom_latitude, zoom_longitude))
+    return max(4.0, min(16.5, zoom_latitude, zoom_longitude))
 
 
-def city_map(summary: pd.DataFrame) -> pdk.Deck | None:
-    """Mapa com um círculo por cidade: tamanho pelo volume, cor pela conclusão."""
-    coordinates = [city_coordinates(city) for city in summary["Cidade"]]
-    located = summary[[value is not None for value in coordinates]].copy()
-    located["Latitude"] = [value[0] for value in coordinates if value is not None]
-    located["Longitude"] = [value[1] for value in coordinates if value is not None]
+def coordinate_columns(columns: list[str]) -> tuple[str | None, str | None]:
+    """Encontra colunas de latitude/longitude com nomes PT ou EN comuns."""
+    latitude_tokens = {"lat", "latitude", "latitud"}
+    longitude_tokens = {"lon", "lng", "long", "longitude", "longitud"}
+    coordinate_context = {"coord", "coordenada", "coordinate", "gps"}
+    latitude_column = None
+    longitude_column = None
+    for column in columns:
+        tokens = set(re.findall(r"[a-z0-9]+", normalize_header(str(column))))
+        is_coordinate_pair = bool(tokens & coordinate_context)
+        if latitude_column is None and (
+            tokens & latitude_tokens or (is_coordinate_pair and "y" in tokens)
+        ):
+            latitude_column = column
+        if longitude_column is None and (
+            tokens & longitude_tokens or (is_coordinate_pair and "x" in tokens)
+        ):
+            longitude_column = column
+    return latitude_column, longitude_column
+
+
+def address_map(
+    activities: pd.DataFrame,
+    latitude_column: str,
+    longitude_column: str,
+) -> tuple[pdk.Deck | None, int]:
+    """Mapa de pontos por endereço, com volume e conclusão da rota."""
+    address_column = find_column(list(activities.columns), "Endereço")
+    if address_column is None:
+        return None, 0
+
+    located = activities.copy()
+    located["_latitude"] = pd.to_numeric(
+        located[latitude_column]
+        .astype("string")
+        .str.strip()
+        .str.replace(",", ".", regex=False),
+        errors="coerce",
+    )
+    located["_longitude"] = pd.to_numeric(
+        located[longitude_column]
+        .astype("string")
+        .str.strip()
+        .str.replace(",", ".", regex=False),
+        errors="coerce",
+    )
+    addresses = located[address_column].astype("string").str.strip()
+    has_address = addresses.str.casefold().ne("") & ~addresses.str.casefold().isin(EMPTY_VALUES)
+    valid_coordinates = (
+        located["_latitude"].between(-90, 90)
+        & located["_longitude"].between(-180, 180)
+    )
+    valid_rows = has_address & valid_coordinates
+    missing_coordinates = int((has_address & ~valid_coordinates).sum())
+    located = located.loc[valid_rows].copy()
     if located.empty:
-        return None
+        return None, missing_coordinates
 
-    # Centraliza o mapa na caixa que involve todas as cidades.
-    latitude = float(located["Latitude"].min() + located["Latitude"].max()) / 2
-    longitude = float(located["Longitude"].min() + located["Longitude"].max()) / 2
+    address_key = address_column
+    group_columns = [address_key, "Cidade", "_latitude", "_longitude"]
+    records: list[dict[str, object]] = []
+    for (address, city, latitude, longitude), group in located.groupby(
+        group_columns, sort=False, dropna=False
+    ):
+        total = count_orders(group) or len(group)
+        completed = count_orders(
+            group,
+            group["Grupo de status"].eq("Concluída"),
+        )
+        completion = completed / total if total else 0.0
+        records.append(
+            {
+                "endereco": escape(str(address)),
+                "cidade": escape(str(city)),
+                "total": total,
+                "conclusao": completion,
+                "conclusao_texto": format_percent(completion),
+                "tempo": format_duration(float(group["Duração (min)"].mean())),
+                "latitude": float(latitude),
+                "longitude": float(longitude),
+            }
+        )
+
+    points = pd.DataFrame(records)
+    if points.empty:
+        return None, missing_coordinates
+    largest = max(int(points["total"].max()), 1)
+    points["total_texto"] = points["total"].map(format_integer)
+    points["raio"] = 45 + (260 - 45) * (points["total"] / largest).map(sqrt)
+    points["cor"] = [completion_color(rate) + [205] for rate in points["conclusao"]]
+
+    latitude = float(points["latitude"].min() + points["latitude"].max()) / 2
+    longitude = float(points["longitude"].min() + points["longitude"].max()) / 2
     zoom = fit_zoom(
-        float(located["Latitude"].max() - located["Latitude"].min()),
-        float(located["Longitude"].max() - located["Longitude"].min()),
+        float(points["latitude"].max() - points["latitude"].min()),
+        float(points["longitude"].max() - points["longitude"].min()),
         latitude,
     )
-
-    largest = int(located["Total"].max())
-    points = pd.DataFrame(
-        {
-            "cidade": located["Cidade"],
-            "total": located["Total"].map(format_integer),
-            "conclusao": located["Conclusão"].map(format_percent),
-            "tempo": located["Tempo médio (min)"].map(format_duration),
-            "latitude": located["Latitude"],
-            "longitude": located["Longitude"],
-            "raio": MAP_MIN_RADIUS
-            + (MAP_MAX_RADIUS - MAP_MIN_RADIUS) * (located["Total"] / largest).map(sqrt),
-            "cor": [completion_color(rate) + [200] for rate in located["Conclusão"]],
-        }
-    )
-
     circles = pdk.Layer(
         "ScatterplotLayer",
         data=points,
@@ -591,15 +653,15 @@ def city_map(summary: pd.DataFrame) -> pdk.Deck | None:
         get_radius="raio",
         get_fill_color="cor",
         get_line_color=MAP_OUTLINE_COLOR,
-        radius_min_pixels=6,
-        line_width_min_pixels=1.5,
+        radius_min_pixels=5,
+        line_width_min_pixels=1,
         stroked=True,
         filled=True,
         pickable=True,
         auto_highlight=True,
         highlight_color=[255, 255, 255, 70],
     )
-    return pdk.Deck(
+    deck = pdk.Deck(
         layers=[circles],
         initial_view_state=pdk.ViewState(
             latitude=latitude, longitude=longitude, zoom=zoom, pitch=0
@@ -608,17 +670,18 @@ def city_map(summary: pd.DataFrame) -> pdk.Deck | None:
         map_style="light",
         tooltip=cast(Any, {
             "html": (
-                "<b>{cidade}</b><br>Atividades: {total}<br>"
-                "Conclusão: {conclusao}<br>Tempo médio: {tempo}"
+                "<b>{endereco}</b><br>{cidade}<br>O.S.: {total_texto}<br>"
+                "Conclusão: {conclusao_texto}<br>Tempo médio: {tempo}"
             ),
             "style": {
-                "backgroundColor": "#262730",
-                "color": "#FAFAFA",
+                "backgroundColor": "#012869",
+                "color": "#FFFFFF",
                 "fontSize": "13px",
                 "padding": "8px 10px",
             },
         }),
     )
+    return deck, missing_coordinates
 
 
 def summary_column_config(group_label: str, width: int) -> dict:
@@ -1456,37 +1519,9 @@ def render_projection_page(
         st.info("O CSV não contém datas para montar o acompanhamento da rota.")
         return
 
-    with st.sidebar:
-        st.subheader("Parâmetros", icon=":material/tune:")
-        st.caption("Configure a projeção da rota")
-        selected_date = st.selectbox(
-            "Data da rota",
-            dates,
-            index=len(dates) - 1,
-            key="projection_date",
-        )
-        projected_average = st.number_input(
-            "Prévia média de O.S. por técnico",
-            min_value=0.0,
-            max_value=30.0,
-            value=5.3,
-            step=0.1,
-            key="projection_average",
-            help="Estimativa usada para projetar O.S. executadas = técnicos com rota × média prevista.",
-        )
-        if st.session_state.get("projection_break", 20) > 20:
-            st.session_state["projection_break"] = 20
-        target_break_percent = st.number_input(
-            "Meta de quebra (máx. 20%)",
-            min_value=0,
-            max_value=20,
-            value=20,
-            step=1,
-            key="projection_break",
-        )
-
-    if selected_date is None:
-        return
+    selected_date = dates[-1]
+    projected_average = 5.3
+    target_break_percent = 20
 
     day = data.loc[data["Data"].eq(selected_date)].copy()
     route_technicians = entity_set(day, "Recurso")
@@ -1511,35 +1546,16 @@ def render_projection_page(
         )
     route_entity_label = "contratos" if contract_column else "O.S."
 
-    dates_before = [value for value in dates if value != selected_date]
-    previous_date = max(
-        (value for value in dates_before if pd.to_datetime(value, dayfirst=True, errors="coerce")
-         <= pd.to_datetime(selected_date, dayfirst=True, errors="coerce")),
-        key=lambda value: pd.to_datetime(value, dayfirst=True, errors="coerce"),
-        default=None,
+    area_chip_label = "cidades" if area_column == "Cidade" else "áreas"
+    render_totale_overview_bar(
+        technician_count,
+        projected_average,
+        overall_break,
+        areas_count,
+        area_chip_label,
     )
-    if previous_date is not None:
-        previous_day = data.loc[data["Data"].eq(previous_date)]
-        route_identity = contract_column or "Número da WO"
-        previous_routes = entity_set(previous_day, route_identity)
-        current_routes = entity_set(day, route_identity)
-        gained_routes = current_routes - previous_routes
-        lost_routes = previous_routes - current_routes
-        gained_orders = count_orders(
-            day,
-            day[route_identity].astype("string").str.strip().isin(gained_routes),
-        )
-        lost_orders = count_orders(
-            previous_day,
-            previous_day[route_identity].astype("string").str.strip().isin(lost_routes),
-        )
-    else:
-        gained_routes = lost_routes = set()
-        gained_orders = lost_orders = 0
 
-    render_totale_overview_bar(technician_count, projected_average, overall_break)
-
-    hero_columns = st.columns([1, 1, 1, 1])
+    hero_columns = st.columns(2)
     with hero_columns[0]:
         render_totale_metric_card(
             "Rota concluída",
@@ -1554,32 +1570,8 @@ def render_projection_page(
             accent="blue",
             caption=f"Meta de quebra ≤ {target_break_percent}%",
         )
-    with hero_columns[2]:
-        render_totale_metric_card(
-            "Ganho de O.S.",
-            gained_orders,
-            accent="orange",
-            caption=f"{len(gained_routes)} {route_entity_label} entraram na rota",
-        )
-    with hero_columns[3]:
-        render_totale_metric_card(
-            "Perda de O.S.",
-            lost_orders,
-            accent="red",
-            caption=f"{len(lost_routes)} {route_entity_label} saíram da rota",
-        )
-
-    with st.container(border=True):
-        if area_column == "Cidade":
-            st.caption("Áreas de atendimento (estimadas por cidade)")
-        else:
-            st.caption("Quantidade de áreas de atendimento")
-        st.metric("Áreas / cidades", areas_count)
-
     st.subheader("Produção da rota")
-    progress_columns = st.columns([1, 5])
-    progress_columns[0].metric("O.S. executadas", executed_orders)
-    progress_columns[1].progress(
+    st.progress(
         min(max(route_completion, 0.0), 1.0),
         text=f"{executed_contracts} {route_entity_label} executados · {unproductive_contracts} improdutivos",
     )
@@ -1610,12 +1602,12 @@ def render_projection_page(
             )
 
     category_specs = [
-        ("Quebra de novos domicílios", "_NovosDomicilios"),
-        ("Quebra PME", "_PME"),
-        ("Quebra de migração", "_Migracao"),
+        ("Quebra de novos domicílios", "_NovosDomicilios", "orange"),
+        ("Quebra PME", "_PME", "navy"),
+        ("Quebra de migração", "_Migracao", "blue"),
     ]
     category_columns = st.columns(3)
-    for column, (title, category_column) in zip(category_columns, category_specs):
+    for column, (title, category_column, accent) in zip(category_columns, category_specs):
         category_mask = day[category_column].fillna(False)
         category_rows = day.loc[category_mask]
         category_executed = count_orders(category_rows, category_rows["_Executada"])
@@ -1623,13 +1615,13 @@ def render_projection_page(
         denominator = category_executed + category_unproductive
         category_rate = category_unproductive / denominator if denominator else 0.0
         with column:
-            with st.container(border=True):
-                st.caption(title)
-                st.metric("Quebra", f"{category_rate:.1%}".replace(".", ","))
-                st.caption(
-                    f"{category_unproductive} improdutivas · "
-                    f"{count_orders(category_rows)} O.S. da categoria no dia"
-                )
+            render_totale_break_card(
+                title,
+                category_rate,
+                category_unproductive,
+                count_orders(category_rows),
+                accent,
+            )
 
     monitor_lookup = technician_monitor_lookup()
     route_login_column = find_column(list(day.columns), "Login do Técnico")
@@ -1684,21 +1676,18 @@ def render_projection_page(
             "Quebra": st.column_config.TextColumn("Quebra", width="small"),
         },
     )
-    st.caption(f"Total de O.S. executadas sem encaixes: {executed_orders - executed_slots}")
-    st.caption(f"Total de O.S. executadas + encaixes executados: {executed_orders}")
+    st.caption(
+        f"Executadas: {executed_orders - executed_slots} sem encaixes · "
+        f"{executed_slots} encaixes · {executed_orders} no total"
+    )
     st.caption(
         f"{route_entity_label.capitalize()}: {executed_contracts} executados · "
         f"{unproductive_contracts} improdutivos"
     )
-    if previous_date is None:
-        st.info("Ganho/perda de rota fica disponível quando o CSV contém mais de uma data.")
     if not baixa_column:
         st.warning("A projeção não encontrou uma coluna de código de baixa; O.S. improdutivas podem não estar classificadas.")
     st.caption(
-        "Retornos, cancelados, suspensos e não concluídos foram excluídos. "
-        "Quebra = O.S. improdutivas ÷ (O.S. improdutivas + O.S. produtivas). "
-        "Média O.S./técnico = O.S. executadas ÷ técnicos com rota. "
-        "Projeção = técnicos com rota × média prevista."
+        "Retornos, cancelados, suspensos e não concluídos ficam fora dos indicadores."
     )
     st.caption(f"Fonte: {source_name} · Data selecionada: {selected_date}")
 
@@ -2003,35 +1992,43 @@ def render_cities(activities: pd.DataFrame) -> None:
                 alt="Taxa de conclusão das OS por cidade",
             )
 
-    st.subheader("Mapa das cidades")
-    city_deck = city_map(summary)
-    if city_deck is None:
-        st.info("Nenhuma das cidades do recorte possui coordenadas cadastradas.")
+    st.subheader("Mapa por endereço")
+    latitude_column, longitude_column = coordinate_columns(list(activities.columns))
+    if latitude_column is None or longitude_column is None:
+        st.info(
+            "Para posicionar cada endereço, inclua colunas de latitude e longitude "
+            "no CSV/XLSX (por exemplo, `Latitude` e `Longitude`)."
+        )
     else:
-        st.markdown(
-            "<div style='display:flex;align-items:center;gap:10px;font-size:0.85rem;'>"
-            "<span>Menor conclusão</span>"
-            "<div style='flex:1;height:10px;border-radius:5px;background:"
-            f"linear-gradient(90deg,{','.join(COMPLETION_COLORS)});'></div>"
-            "<span>Maior conclusão</span>"
-            "</div>",
-            unsafe_allow_html=True,
+        address_deck, missing_coordinate_count = address_map(
+            activities, latitude_column, longitude_column
         )
-        st.caption(
-            "O tamanho do círculo indica a quantidade de OS da cidade. "
-            "Passe o mouse sobre uma cidade para ver os números."
-        )
-        st.pydeck_chart(
-            city_deck,
-            height=MAP_HEIGHT,
-            alt="Mapa das cidades com círculos proporcionais ao volume de OS",
-        )
-        unknown_cities = [
-            city for city in summary["Cidade"] if city_coordinates(city) is None
-        ]
-        if unknown_cities:
+        if address_deck is None:
+            st.info("Não há endereços com coordenadas válidas no recorte atual.")
+        else:
+            st.markdown(
+                "<div style='display:flex;align-items:center;gap:10px;font-size:0.85rem;'>"
+                "<span>Menor conclusão</span>"
+                "<div style='flex:1;height:10px;border-radius:5px;background:"
+                f"linear-gradient(90deg,{','.join(COMPLETION_COLORS)});'></div>"
+                "<span>Maior conclusão</span>"
+                "</div>",
+                unsafe_allow_html=True,
+            )
             st.caption(
-                "Sem coordenadas no mapa: " + ", ".join(sorted(unknown_cities)) + "."
+                "Cada círculo marca um endereço; o tamanho representa o volume de O.S. "
+                "e a cor indica a conclusão. Passe o mouse para ver o endereço e os números. "
+                "Use coordenadas em graus decimais; em X/Y, X = longitude e Y = latitude."
+            )
+            st.pydeck_chart(
+                address_deck,
+                height=MAP_HEIGHT,
+                alt="Mapa de endereços com círculos proporcionais ao volume de O.S.",
+            )
+        if missing_coordinate_count:
+            st.caption(
+                f"{format_integer(missing_coordinate_count)} registros com endereço "
+                "sem coordenadas válidas ficaram fora do mapa."
             )
 
     st.subheader("Resumo por cidade")
@@ -2465,6 +2462,42 @@ def render_totale_metric_card(
     )
 
 
+def render_totale_break_card(
+    title: str,
+    break_rate: float,
+    unproductive_orders: int,
+    total_orders: int,
+    accent: str,
+) -> None:
+    """Renderiza um cartão compacto para a taxa de quebra por categoria."""
+    accent = accent if accent in {"navy", "orange", "blue"} else "navy"
+    percentage = min(max(break_rate * 100, 0.0), 100.0)
+    percentage_text = f"{percentage:.1f}%".replace(".", ",")
+    st.markdown(
+        f"""
+        <article class="totale-break-card totale-break-card-accent-{accent}"
+                 aria-label="{escape(title)}: {escape(percentage_text)} de quebra">
+          <div class="totale-break-card-heading">
+            <div class="totale-break-card-title">{escape(title)}</div>
+            <span class="totale-break-card-tag">QUEBRA</span>
+          </div>
+          <div class="totale-break-card-value">{escape(percentage_text)}</div>
+          <div class="totale-break-card-track" role="progressbar"
+               aria-label="Taxa de quebra" aria-valuemin="0" aria-valuemax="100"
+               aria-valuenow="{percentage:.1f}">
+            <span style="width: {percentage:.1f}%"></span>
+          </div>
+          <div class="totale-break-card-caption">
+            <strong>{unproductive_orders}</strong> improdutivas
+            <span aria-hidden="true">·</span>
+            <strong>{total_orders}</strong> O.S. na categoria
+          </div>
+        </article>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
 def aplicar_estilo_totale() -> None:
     """Usa o sistema visual TOTALE: azul-marinho, laranja e cartões leves."""
     st.markdown(
@@ -2646,6 +2679,84 @@ def aplicar_estilo_totale() -> None:
         .totale-kpi-card-accent-green { --totale-accent: #047857; --totale-accent-soft: rgba(4,120,87,.14); }
         .totale-kpi-card-accent-blue { --totale-accent: #0A48AA; --totale-accent-soft: rgba(10,72,170,.14); }
         .totale-kpi-card-accent-red { --totale-accent: #B91C1C; --totale-accent-soft: rgba(185,28,28,.12); }
+        .totale-break-card {
+            position: relative;
+            height: 100%;
+            min-height: 156px;
+            padding: 17px 18px 15px;
+            overflow: hidden;
+            border: 1px solid var(--totale-border);
+            border-radius: 14px;
+            background: linear-gradient(145deg, #FFFFFF 0%, #F8FAFD 100%);
+            box-shadow: 0 7px 20px rgba(1, 40, 105, .065);
+        }
+        .totale-break-card::before {
+            content: "";
+            position: absolute;
+            inset: 0 0 auto;
+            height: 4px;
+            background: var(--break-accent);
+        }
+        .totale-break-card-accent-orange { --break-accent: #F37C04; --break-soft: rgba(243,124,4,.12); }
+        .totale-break-card-accent-navy { --break-accent: #012869; --break-soft: rgba(1,40,105,.09); }
+        .totale-break-card-accent-blue { --break-accent: #0A48AA; --break-soft: rgba(10,72,170,.10); }
+        .totale-break-card-heading {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 10px;
+        }
+        .totale-break-card-title {
+            color: var(--totale-navy);
+            font-size: .92rem;
+            line-height: 1.3;
+            font-weight: 700;
+        }
+        .totale-break-card-tag {
+            flex: 0 0 auto;
+            padding: 4px 8px;
+            border-radius: 999px;
+            background: var(--break-soft);
+            color: var(--break-accent);
+            font-size: .62rem;
+            line-height: 1.2;
+            font-weight: 800;
+            letter-spacing: .055em;
+        }
+        .totale-break-card-value {
+            margin: 14px 0 11px;
+            color: var(--totale-ink);
+            font-size: clamp(1.8rem, 2.6vw, 2.35rem);
+            line-height: 1;
+            font-weight: 800;
+            font-variant-numeric: tabular-nums;
+        }
+        .totale-break-card-track {
+            height: 5px;
+            overflow: hidden;
+            border-radius: 999px;
+            background: #E8EEF6;
+        }
+        .totale-break-card-track span {
+            display: block;
+            height: 100%;
+            border-radius: inherit;
+            background: var(--break-accent);
+        }
+        .totale-break-card-caption {
+            display: flex;
+            align-items: baseline;
+            flex-wrap: wrap;
+            gap: 4px;
+            margin-top: 12px;
+            color: var(--totale-muted);
+            font-size: .76rem;
+            line-height: 1.35;
+        }
+        .totale-break-card-caption strong {
+            color: var(--totale-navy);
+            font-weight: 750;
+        }
         @media (max-width: 700px) {
             [data-testid="stMainBlockContainer"] { padding: .8rem .75rem 1.5rem; }
             .totale-overview-bar { align-items: flex-start; }
@@ -2657,7 +2768,11 @@ def aplicar_estilo_totale() -> None:
 
 
 def render_totale_overview_bar(
-    technicians: int, projected_average: float, break_percent: float
+    technicians: int,
+    projected_average: float,
+    break_percent: float,
+    area_count: int,
+    area_label: str,
 ) -> None:
     """Faixa executiva inspirada no cabeçalho de visão geral do Painel TOTALE."""
     average_text = f"{projected_average:.1f}".replace(".", ",")
@@ -2673,6 +2788,7 @@ def render_totale_overview_bar(
             <span class="totale-chip">{technicians} técnicos</span>
             <span class="totale-chip totale-chip-accent">prévia média O.S./técnico {average_text}</span>
             <span class="totale-chip totale-chip-accent">quebra {break_text}</span>
+            <span class="totale-chip">{area_count} {area_label}</span>
           </div>
         </section>
         """,
@@ -2763,94 +2879,8 @@ def main() -> None:
         )
         return
 
-    statuses = sorted(
-        status for status in team_filtered["Status da Atividade"].unique() if status
-    )
-    activity_types = sorted(
-        activity_type
-        for activity_type in team_filtered["Tipo de Atividade.1"].unique()
-        if activity_type
-    )
-    cities = sorted(city for city in team_filtered["Cidade"].unique() if city)
-
-    with st.sidebar:
-        st.subheader("Filtros da rota", icon=":material/tune:")
-        st.caption("Refine as atividades e a equipe exibidas")
-        selected_statuses = st.multiselect(
-            "Status", statuses, key="activity_statuses"
-        )
-        selected_types = st.multiselect(
-            "Tipo de atividade", activity_types, key="activity_types"
-        )
-        selected_cities = st.multiselect(
-            "Cidade", cities, key="activity_cities"
-        )
-        selected_baixas = (
-            st.multiselect(
-                "Código de baixa",
-                sorted(team_filtered["_Baixa"].unique()),
-                key="activity_baixas",
-            )
-            if baixa_column
-            else []
-        )
-        selected_baixa_statuses = (
-            st.multiselect(
-                "Situação da baixa",
-                sorted(team_filtered["_StatusBaixa"].unique()),
-                key="activity_baixa_statuses",
-            )
-            if baixa_column
-            else []
-        )
-        search = st.text_input(
-            "Buscar atividade",
-            placeholder="Técnico, endereço ou número da O.S.",
-            type="search",
-            key="activity_search",
-        )
-        st.button(
-            "Limpar filtros",
-            icon=":material/restart_alt:",
-            type="tertiary",
-            key="reset_activity_filters",
-            on_click=lambda: st.session_state.update(
-                {
-                    "activity_statuses": [],
-                    "activity_types": [],
-                    "activity_cities": [],
-                    "activity_baixas": [],
-                    "activity_baixa_statuses": [],
-                    "activity_search": "",
-                    **{f"equipe_{column}": [] for column in TEAM_FILTERS.values()},
-                }
-            ),
-        )
-
-    selections = {
-        "Status da Atividade": selected_statuses,
-        "Tipo de Atividade.1": selected_types,
-        "Cidade": selected_cities,
-    }
-    if baixa_column:
-        selections["_Baixa"] = selected_baixas
-        selections["_StatusBaixa"] = selected_baixa_statuses
-    searchable_columns = [
-        "Recurso",
-        "Endereço",
-        "Cidade",
-        "Número da WO",
-        "Tipo de Atividade.1",
-    ]
-    if contract_column:
-        searchable_columns.append(contract_column)
-    if baixa_column:
-        searchable_columns.append("_Baixa")
-
-    filtered = filter_activities(team_filtered, selections, search, searchable_columns)
-    report_filters = {**team_selections, **selections}
-    if search.strip():
-        report_filters["_Busca"] = [search.strip()]
+    filtered = team_filtered
+    report_filters = dict(team_selections)
 
     date_values = [
         value for value in activities["Data"].unique() if value and value.strip()
