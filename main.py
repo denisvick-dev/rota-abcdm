@@ -1,11 +1,14 @@
 from datetime import datetime
 from io import BytesIO
+from html import escape
 from math import cos, log2, radians, sqrt
 from pathlib import Path
 import re
 from typing import Any, NamedTuple, cast
 import unicodedata
+from zipfile import BadZipFile
 
+from openpyxl.utils.exceptions import InvalidFileException
 import pandas as pd
 import pydeck as pdk
 import streamlit as st
@@ -132,13 +135,23 @@ def baixa_status(value: str, mapping: dict[str, tuple[str, str]]) -> str:
 
 
 @st.cache_data(show_spinner=False)
-def load_activities(contents: bytes) -> pd.DataFrame:
-    return pd.read_csv(
-        BytesIO(contents),
-        encoding="utf-8-sig",
-        dtype=str,
-        keep_default_na=False,
-    )
+def load_activities(contents: bytes, file_name: str) -> pd.DataFrame:
+    file_extension = Path(file_name).suffix.casefold()
+    if file_extension == ".xlsx":
+        return pd.read_excel(
+            BytesIO(contents),
+            dtype=str,
+            keep_default_na=False,
+            engine="openpyxl",
+        )
+    if file_extension == ".csv":
+        return pd.read_csv(
+            BytesIO(contents),
+            encoding="utf-8-sig",
+            dtype=str,
+            keep_default_na=False,
+        )
+    raise ValueError("Formato de arquivo não suportado.")
 
 
 @st.cache_data(show_spinner=False)
@@ -713,9 +726,16 @@ def render_assets_page() -> None:
         "Afastados / inoperantes": int(status_key.isin(["afastado", "inoperante"]).sum()),
     }
     metric_columns = st.columns(4)
-    for column, (label, value) in zip(metric_columns, totals.items()):
+    asset_accents = ["navy", "green", "orange", "red"]
+    for column, (label, value), accent in zip(
+        metric_columns, totals.items(), asset_accents
+    ):
         with column:
-            st.metric(label, f"{value:,}".replace(",", "."))
+            render_totale_metric_card(
+                label,
+                f"{value:,}".replace(",", "."),
+                accent=accent,
+            )
 
     situations = sorted(value for value in assets["Situação"].unique() if value)
     default_situations = [value for value in situations if normalize_header(value) == "ativo"]
@@ -724,18 +744,41 @@ def render_assets_page() -> None:
     monitors = sorted(value for value in assets["Monitor"].unique() if value)
 
     with st.sidebar:
-        st.header("Filtros da lista de ativos")
+        st.subheader("Filtros", icon=":material/tune:")
+        st.caption("Refine a lista de técnicos")
         selected_situations = st.multiselect(
-            "Situação", situations, default=default_situations
+            "Situação",
+            situations,
+            default=default_situations,
+            key="assets_situations",
         )
-        selected_bases = st.multiselect("Base", bases)
-        selected_units = st.multiselect("U.N.", units)
-        selected_monitors = st.multiselect("Monitor", monitors)
+        selected_bases = st.multiselect("Base", bases, key="assets_bases")
+        selected_units = st.multiselect("U.N.", units, key="assets_units")
+        selected_monitors = st.multiselect(
+            "Monitor", monitors, key="assets_monitors"
+        )
         asset_search = st.text_input(
             "Buscar técnico, RE ou login",
             placeholder="Nome, RE ou login",
             type="search",
             key="assets_search",
+        )
+        st.button(
+            "Limpar filtros",
+            icon=":material/restart_alt:",
+            type="tertiary",
+            key="reset_assets_filters",
+            on_click=lambda: (
+                st.session_state.update(
+                    {
+                        "assets_situations": default_situations,
+                        "assets_bases": [],
+                        "assets_units": [],
+                        "assets_monitors": [],
+                        "assets_search": "",
+                    }
+                )
+            ),
         )
 
     filtered_assets = assets
@@ -1414,18 +1457,32 @@ def render_projection_page(
         return
 
     with st.sidebar:
-        st.header("Parâmetros da projeção")
-        selected_date = st.selectbox("Data da rota", dates, index=len(dates) - 1)
+        st.subheader("Parâmetros", icon=":material/tune:")
+        st.caption("Configure a projeção da rota")
+        selected_date = st.selectbox(
+            "Data da rota",
+            dates,
+            index=len(dates) - 1,
+            key="projection_date",
+        )
         projected_average = st.number_input(
             "Prévia média de O.S. por técnico",
             min_value=0.0,
             max_value=30.0,
             value=5.3,
             step=0.1,
+            key="projection_average",
             help="Estimativa usada para projetar O.S. executadas = técnicos com rota × média prevista.",
         )
+        if st.session_state.get("projection_break", 20) > 20:
+            st.session_state["projection_break"] = 20
         target_break_percent = st.number_input(
-            "Meta de quebra (%)", min_value=0, max_value=100, value=20, step=1
+            "Meta de quebra (máx. 20%)",
+            min_value=0,
+            max_value=20,
+            value=20,
+            step=1,
+            key="projection_break",
         )
 
     if selected_date is None:
@@ -1484,25 +1541,33 @@ def render_projection_page(
 
     hero_columns = st.columns([1, 1, 1, 1])
     with hero_columns[0]:
-        with st.container(border=True):
-            st.metric(
-                "Rota concluída",
-                f"{route_completion:.1%}".replace(".", ","),
-                help=f"{executed_orders} de {total_orders} O.S. executadas na rota.",
-            )
-            st.caption(f"{executed_orders} de {total_orders} O.S.")
+        render_totale_metric_card(
+            "Rota concluída",
+            f"{route_completion:.1%}".replace(".", ","),
+            accent="green",
+            caption=f"{executed_orders} de {total_orders} O.S.",
+        )
     with hero_columns[1]:
-        with st.container(border=True):
-            st.metric("Projeção de O.S. executadas", f"{projected_orders:,}".replace(",", "."))
-            st.caption(f"Meta de {target_break_percent}% de quebra")
+        render_totale_metric_card(
+            "Projeção de O.S. executadas",
+            f"{projected_orders:,}".replace(",", "."),
+            accent="blue",
+            caption=f"Meta de quebra ≤ {target_break_percent}%",
+        )
     with hero_columns[2]:
-        with st.container(border=True):
-            st.metric("Ganho de O.S.", gained_orders)
-            st.caption(f"{len(gained_routes)} {route_entity_label} entraram na rota")
+        render_totale_metric_card(
+            "Ganho de O.S.",
+            gained_orders,
+            accent="orange",
+            caption=f"{len(gained_routes)} {route_entity_label} entraram na rota",
+        )
     with hero_columns[3]:
-        with st.container(border=True):
-            st.metric("Perda de O.S.", lost_orders)
-            st.caption(f"{len(lost_routes)} {route_entity_label} saíram da rota")
+        render_totale_metric_card(
+            "Perda de O.S.",
+            lost_orders,
+            accent="red",
+            caption=f"{len(lost_routes)} {route_entity_label} saíram da rota",
+        )
 
     with st.container(border=True):
         if area_column == "Cidade":
@@ -1538,8 +1603,11 @@ def render_projection_page(
     ]
     for column, (label, value) in zip(detail_columns, detail_metrics):
         with column:
-            with st.container(border=True):
-                st.metric(label, value)
+            render_totale_metric_card(
+                label,
+                value,
+                accent="blue",
+            )
 
     category_specs = [
         ("Quebra de novos domicílios", "_NovosDomicilios"),
@@ -2372,6 +2440,31 @@ def render_activity_list(
     )
 
 
+def render_totale_metric_card(
+    label: str,
+    value: str | int,
+    accent: str = "navy",
+    caption: str | None = None,
+) -> None:
+    """Renderiza um card de KPI personalizado com a identidade visual TOTALE."""
+    accent = accent if accent in {"navy", "orange", "green", "blue", "red"} else "navy"
+    caption_html = (
+        f'<div class="totale-kpi-caption">{escape(caption)}</div>'
+        if caption
+        else ""
+    )
+    st.markdown(
+        f"""
+        <article class="totale-kpi-card totale-kpi-card-accent-{accent}">
+          <div class="totale-kpi-label">{escape(label)}</div>
+          <div class="totale-kpi-value">{escape(str(value))}</div>
+          {caption_html}
+        </article>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
 def aplicar_estilo_totale() -> None:
     """Usa o sistema visual TOTALE: azul-marinho, laranja e cartões leves."""
     st.markdown(
@@ -2422,12 +2515,37 @@ def aplicar_estilo_totale() -> None:
             background: var(--totale-navy);
             border-right: 1px solid rgba(255,255,255,.12);
         }
+        [data-testid="stSidebar"] > div:first-child {
+            padding-top: 1.15rem;
+        }
         [data-testid="stSidebar"] [data-testid="stMarkdownContainer"],
         [data-testid="stSidebar"] [data-testid="stWidgetLabel"] {
             color: #FFFFFF;
         }
         [data-testid="stSidebar"] [data-testid="stRadio"] label {
             color: #FFFFFF;
+        }
+        [data-testid="stSidebar"] [data-testid="stRadio"] [role="radiogroup"] {
+            gap: 5px;
+        }
+        [data-testid="stSidebar"] [data-testid="stRadio"] [role="radio"] {
+            border-radius: 9px;
+            padding: 7px 9px;
+        }
+        [data-testid="stSidebar"] [data-testid="stRadio"] [role="radio"]:hover {
+            background: rgba(255,255,255,.08);
+        }
+        [data-testid="stSidebar"] [data-testid="stRadio"] [data-checked="true"] {
+            background: rgba(243,124,4,.18);
+        }
+        [data-testid="stSidebar"] [data-testid="stTextInput"] input,
+        [data-testid="stSidebar"] [data-testid="stMultiSelect"] > div,
+        [data-testid="stSidebar"] [data-testid="stSelectbox"] > div,
+        [data-testid="stSidebar"] [data-testid="stNumberInput"] > div {
+            border-radius: 9px;
+        }
+        [data-testid="stSidebar"] [data-testid="stCaptionContainer"] {
+            color: #CBD5E1;
         }
         [data-testid="stDataFrame"] {
             border: 1px solid var(--totale-border);
@@ -2473,6 +2591,61 @@ def aplicar_estilo_totale() -> None:
             white-space: nowrap;
         }
         .totale-chip-accent { color: #C2410C; }
+        .totale-kpi-card {
+            position: relative;
+            min-height: 118px;
+            height: 100%;
+            padding: 16px 18px 14px;
+            border: 1px solid var(--totale-border);
+            border-radius: 14px;
+            background: linear-gradient(145deg, #FFFFFF 0%, #F8FAFD 100%);
+            box-shadow: 0 8px 22px rgba(1, 40, 105, .07);
+            overflow: hidden;
+        }
+        .totale-kpi-card::before {
+            content: "";
+            position: absolute;
+            inset: 0 auto 0 0;
+            width: 5px;
+            background: var(--totale-accent, var(--totale-navy));
+        }
+        .totale-kpi-card::after {
+            content: "";
+            position: absolute;
+            width: 74px;
+            height: 74px;
+            right: -34px;
+            top: -38px;
+            border-radius: 999px;
+            background: var(--totale-accent-soft, rgba(10,72,170,.10));
+        }
+        .totale-kpi-label {
+            min-height: 38px;
+            color: var(--totale-muted);
+            font-size: .78rem;
+            line-height: 1.25;
+            font-weight: 750;
+            letter-spacing: .045em;
+            text-transform: uppercase;
+        }
+        .totale-kpi-value {
+            color: var(--totale-ink);
+            font-size: clamp(1.65rem, 2.2vw, 2.15rem);
+            line-height: 1;
+            font-weight: 800;
+            font-variant-numeric: tabular-nums;
+        }
+        .totale-kpi-caption {
+            margin-top: 8px;
+            color: var(--totale-muted);
+            font-size: .78rem;
+            line-height: 1.25;
+        }
+        .totale-kpi-card-accent-navy { --totale-accent: #012869; --totale-accent-soft: rgba(1,40,105,.12); }
+        .totale-kpi-card-accent-orange { --totale-accent: #F37C04; --totale-accent-soft: rgba(243,124,4,.16); }
+        .totale-kpi-card-accent-green { --totale-accent: #047857; --totale-accent-soft: rgba(4,120,87,.14); }
+        .totale-kpi-card-accent-blue { --totale-accent: #0A48AA; --totale-accent-soft: rgba(10,72,170,.14); }
+        .totale-kpi-card-accent-red { --totale-accent: #B91C1C; --totale-accent-soft: rgba(185,28,28,.12); }
         @media (max-width: 700px) {
             [data-testid="stMainBlockContainer"] { padding: .8rem .75rem 1.5rem; }
             .totale-overview-bar { align-items: flex-start; }
@@ -2515,14 +2688,33 @@ def main() -> None:
     )
     aplicar_estilo_totale()
 
+    with st.sidebar:
+        st.header("Painel ABCDM", icon=":material/dashboard:")
+        st.caption("Navegação operacional")
+
     selected_page = st.sidebar.radio(
-        "Painel",
-        ["Atividades", "Lista de ativos", "Acompanhamento e projeção"],
+        "Navegação",
+        ["Atividades", "Acompanhamento e projeção"],
         horizontal=False,
+        format_func=lambda page: {
+            "Atividades": ":material/assignment: Atividades",
+            "Acompanhamento e projeção": ":material/monitoring: Acompanhamento e projeção",
+        }[page],
+        captions=[
+            "Ordens de serviço",
+            "Rota e previsões",
+        ],
+        label_visibility="collapsed",
     )
-    if selected_page == "Lista de ativos":
-        render_assets_page()
-        return
+    with st.sidebar:
+        st.subheader("Base de dados", icon=":material/upload_file:")
+        st.caption("O mesmo arquivo é usado nas duas abas.")
+        uploaded_file = st.file_uploader(
+            "Arquivo CSV ou XLSX",
+            type=["csv", "xlsx"],
+            help="Selecione o arquivo de atividades para usar em Atividades e em Acompanhamento e projeção.",
+            key="shared_activities_csv",
+        )
 
     if selected_page == "Acompanhamento e projeção":
         st.title("Acompanhamento e projeção", icon=":material/monitoring:")
@@ -2531,30 +2723,27 @@ def main() -> None:
         st.title("Painel de atividades ABCDM", icon=":material/assignment:")
         st.caption("Acompanhamento das ordens de serviço da base TOTALE.")
 
-    uploaded_file = st.file_uploader(
-        "Carregar outro arquivo CSV",
-        type=["csv"],
-        help="Selecione o arquivo CSV para atualizar o painel.",
-    )
-
     if uploaded_file is None:
-        st.info("Carregue um arquivo CSV para visualizar as atividades.")
+        st.info("Carregue um arquivo CSV ou XLSX pela sidebar para visualizar os dados.")
         st.stop()
 
     try:
-        activities = load_activities(uploaded_file.getvalue())
+        activities = load_activities(uploaded_file.getvalue(), uploaded_file.name)
     except (
         UnicodeDecodeError,
         pd.errors.ParserError,
         pd.errors.EmptyDataError,
+        InvalidFileException,
+        BadZipFile,
+        ValueError,
     ) as error:
-        st.error(f"Não foi possível interpretar o CSV enviado: {error}")
+        st.error(f"Não foi possível interpretar o arquivo enviado: {error}")
         st.stop()
 
     missing_columns = [column for column in REQUIRED_COLUMNS if column not in activities]
     if missing_columns:
         st.error(
-            "O CSV não contém todas as colunas necessárias para o painel: "
+            "O arquivo não contém todas as colunas necessárias para o painel: "
             + ", ".join(missing_columns)
         )
         st.stop()
@@ -2585,17 +2774,32 @@ def main() -> None:
     cities = sorted(city for city in team_filtered["Cidade"].unique() if city)
 
     with st.sidebar:
-        st.header("Filtros da rota")
-        selected_statuses = st.multiselect("Status", statuses)
-        selected_types = st.multiselect("Tipo de atividade", activity_types)
-        selected_cities = st.multiselect("Cidade", cities)
+        st.subheader("Filtros da rota", icon=":material/tune:")
+        st.caption("Refine as atividades e a equipe exibidas")
+        selected_statuses = st.multiselect(
+            "Status", statuses, key="activity_statuses"
+        )
+        selected_types = st.multiselect(
+            "Tipo de atividade", activity_types, key="activity_types"
+        )
+        selected_cities = st.multiselect(
+            "Cidade", cities, key="activity_cities"
+        )
         selected_baixas = (
-            st.multiselect("Código de baixa", sorted(team_filtered["_Baixa"].unique()))
+            st.multiselect(
+                "Código de baixa",
+                sorted(team_filtered["_Baixa"].unique()),
+                key="activity_baixas",
+            )
             if baixa_column
             else []
         )
         selected_baixa_statuses = (
-            st.multiselect("Situação da baixa", sorted(team_filtered["_StatusBaixa"].unique()))
+            st.multiselect(
+                "Situação da baixa",
+                sorted(team_filtered["_StatusBaixa"].unique()),
+                key="activity_baixa_statuses",
+            )
             if baixa_column
             else []
         )
@@ -2603,6 +2807,24 @@ def main() -> None:
             "Buscar atividade",
             placeholder="Técnico, endereço ou número da O.S.",
             type="search",
+            key="activity_search",
+        )
+        st.button(
+            "Limpar filtros",
+            icon=":material/restart_alt:",
+            type="tertiary",
+            key="reset_activity_filters",
+            on_click=lambda: st.session_state.update(
+                {
+                    "activity_statuses": [],
+                    "activity_types": [],
+                    "activity_cities": [],
+                    "activity_baixas": [],
+                    "activity_baixa_statuses": [],
+                    "activity_search": "",
+                    **{f"equipe_{column}": [] for column in TEAM_FILTERS.values()},
+                }
+            ),
         )
 
     selections = {
@@ -2654,22 +2876,37 @@ def main() -> None:
     work_order_count = count_orders(filtered)
 
     metric_columns = st.columns(5)
-    for column, label, value in zip(
+    card_accents = ["blue", "navy", "green", "orange", "red"]
+    for column, label, value, accent in zip(
         metric_columns,
         ["Atividades", "Ordens de serviço (O.S.)", "Concluídas", "Pendentes", "Em rota"],
         [total_count, work_order_count, completed_count, pending_count, in_route_count],
+        card_accents,
     ):
-        column.metric(label, f"{value:,}".replace(",", "."))
+        with column:
+            render_totale_metric_card(
+                label,
+                f"{value:,}".replace(",", "."),
+                accent=accent,
+            )
 
     if filtered.empty:
         st.info("Nenhuma atividade encontrada com os filtros selecionados.")
     else:
         executive_tab, team_tab, operations_tab = st.tabs(
-            ["Visão executiva", "Equipe", "Operação"]
+            [
+                ":material/analytics: Visão executiva",
+                ":material/groups: Equipe",
+                ":material/settings: Operação",
+            ]
         )
         with executive_tab:
             summary_tab, cities_tab, management_tab = st.tabs(
-                ["Visão geral", "Desempenho por cidade", "Resumo para gestão"]
+                [
+                    ":material/dashboard: Visão geral",
+                    ":material/location_city: Desempenho por cidade",
+                    ":material/description: Resumo para gestão",
+                ]
             )
             with summary_tab:
                 render_overview(filtered)
@@ -2682,7 +2919,10 @@ def main() -> None:
 
         with team_tab:
             productivity_tab, balance_tab = st.tabs(
-                ["Produtividade por técnico", "Carga e equilíbrio"]
+                [
+                    ":material/person_analytics: Produtividade por técnico",
+                    ":material/balance: Carga e equilíbrio",
+                ]
             )
             with productivity_tab:
                 render_technicians(filtered)
@@ -2691,7 +2931,11 @@ def main() -> None:
 
         with operations_tab:
             breaks_tab, demand_tab, activity_list_tab = st.tabs(
-                ["Quebras e motivos", "Demanda por horário", "Lista de O.S."]
+                [
+                    ":material/report_problem: Quebras e motivos",
+                    ":material/schedule: Demanda por horário",
+                    ":material/table_rows: Lista de O.S.",
+                ]
             )
             with breaks_tab:
                 render_break_dashboard(filtered)
