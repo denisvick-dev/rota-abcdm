@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from typing import NamedTuple
 import unicodedata
 
 import pandas as pd
@@ -29,6 +30,13 @@ SUMMARY_COLUMNS = (
     "Horas em atendimento",
     "OS com horário",
 )
+
+# Colunas da lista de ativos que entram no resumo por técnico.
+ASSET_JOIN_COLUMNS = ("RE", "Login", "Monitor", "Base", "Situação")
+ASSET_FLAG_COLUMN = "Lista de ativos"
+LISTED_LABEL = "Na lista"
+NOT_LISTED_LABEL = "Fora da lista"
+MISSING_ASSET_VALUE = "—"
 
 MINUTES_PER_DAY = 24 * 60
 MAX_OVERNIGHT_MINUTES = 12 * 60
@@ -112,6 +120,80 @@ CITY_COORDINATES = {
 def city_coordinates(name: str) -> tuple[float, float] | None:
     """Latitude e longitude do centro da cidade, ou None quando desconhecida."""
     return CITY_COORDINATES.get(normalize_city(name))
+
+
+def normalize_person(value: str) -> str:
+    """Reduz um nome, login ou RE a uma chave de comparação.
+
+    Ignora acento, caixa, pontuação e espaços repetidos, para reconhecer o
+    mesmo técnico mesmo com pequenas diferenças de digitação entre os arquivos.
+    """
+    ascii_value = unicodedata.normalize("NFKD", str(value).strip())
+    ascii_value = ascii_value.encode("ascii", "ignore").decode()
+    return re.sub(r"[^A-Z0-9]+", " ", ascii_value.upper()).strip()
+
+
+class AssetIndex(NamedTuple):
+    """Cadastros da lista de ativos indexados por nome, login e RE."""
+
+    by_name: dict[str, dict[str, str]]
+    by_login: dict[str, dict[str, str]]
+    by_re: dict[str, dict[str, str]]
+
+    def lookup(self, value: str) -> dict[str, str] | None:
+        """Cadastro que corresponde ao nome, login ou RE informado."""
+        key = normalize_person(value)
+        if not key:
+            return None
+        for index in (self.by_name, self.by_login, self.by_re):
+            if key in index:
+                return index[key]
+        return None
+
+
+def build_asset_index(assets: pd.DataFrame) -> AssetIndex:
+    """Indexa a lista de ativos, deixando os cadastros ativos em primeiro lugar."""
+    records = assets.copy()
+    for column in ("Técnico", *ASSET_JOIN_COLUMNS):
+        records[column] = records[column].astype("string").str.strip()
+    # O mesmo nome pode aparecer mais de uma vez; o cadastro ativo prevalece.
+    priority = records["Situação"].map(normalize_person).ne("ATIVO").astype(int)
+    records = records.iloc[priority.argsort(kind="stable")]
+
+    def index_by(column: str) -> dict[str, dict[str, str]]:
+        index: dict[str, dict[str, str]] = {}
+        keys = records[column].map(normalize_person)
+        for key, record in zip(keys, records.to_dict("records")):
+            if key and key not in index:
+                index[key] = record
+        return index
+
+    return AssetIndex(index_by("Técnico"), index_by("Login"), index_by("RE"))
+
+
+def attach_assets(summary: pd.DataFrame, assets: pd.DataFrame | None) -> pd.DataFrame:
+    """Junta ao resumo por técnico os dados cadastrais da lista de ativos.
+
+    Cada técnico é procurado pelo nome, pelo login e pelo RE. Quem não aparece
+    na lista fica marcado como fora da lista e sem dados cadastrais. Sem lista
+    de ativos, o resumo fica como está: quem chama decide o que avisar.
+    """
+    if assets is None:
+        return summary
+
+    index = build_asset_index(assets)
+    records = [index.lookup(name) for name in summary["Técnico"]]
+    enriched = summary.copy()
+    for column in ASSET_JOIN_COLUMNS:
+        enriched[column] = pd.array(
+            [record[column] if record else MISSING_ASSET_VALUE for record in records],
+            dtype="string",
+        )
+    enriched[ASSET_FLAG_COLUMN] = pd.array(
+        [LISTED_LABEL if record else NOT_LISTED_LABEL for record in records],
+        dtype="string",
+    )
+    return enriched
 
 
 def classify_status(status: str) -> str:
@@ -223,15 +305,21 @@ def status_groups(summary: pd.DataFrame) -> list[str]:
 
 
 def summary_table(
-    summary: pd.DataFrame, group_label: str, extra_columns: list[str]
+    summary: pd.DataFrame,
+    group_label: str,
+    extra_columns: list[str],
+    front_columns: list[str] | None = None,
 ) -> pd.DataFrame:
     """Tabela do resumo exibida na tela, com os números já arredondados.
 
     A conclusão fica arredondada em duas casas para a barra de progresso e as
     durações vão como texto em horas e minutos, que ordenam corretamente.
+    As colunas de `front_columns` entram logo depois do nome do grupo.
     """
     table = pd.DataFrame(index=summary.index)
     table[group_label] = summary[group_label]
+    for column in front_columns or []:
+        table[column] = summary[column]
     table["OS"] = summary["Total"]
     for group in status_groups(summary):
         table[group] = summary[group]
@@ -244,7 +332,10 @@ def summary_table(
 
 
 def summary_csv(
-    summary: pd.DataFrame, group_label: str, extra_columns: list[str]
+    summary: pd.DataFrame,
+    group_label: str,
+    extra_columns: list[str],
+    front_columns: list[str] | None = None,
 ) -> bytes:
     """CSV do resumo com os números no padrão brasileiro."""
     exported = summary[
@@ -270,6 +361,8 @@ def summary_csv(
             "Horas em atendimento": "Horas",
         }
     )
+    for position, column in enumerate(front_columns or [], start=1):
+        exported.insert(position, column, summary[column].to_numpy())
     return exported.to_csv(index=False).encode("utf-8-sig")
 
 

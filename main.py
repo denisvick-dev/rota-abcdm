@@ -10,10 +10,14 @@ import pydeck as pdk
 import streamlit as st
 
 from atividades import (
+    ASSET_FLAG_COLUMN,
+    ASSET_JOIN_COLUMNS,
     COMPLETION_COLORS,
+    NOT_LISTED_LABEL,
     STATUS_COLORS,
     TIME_COLOR,
     add_derived_columns,
+    attach_assets,
     city_coordinates,
     completion_color,
     distinct_values,
@@ -60,6 +64,8 @@ ASSET_COLUMNS = [
 EMPTY_VALUES = {"", "nan", "none", "null", "<na>"}
 
 CHART_ROW_LIMIT = 15
+# Quantidade de nomes citados no aviso de técnicos fora da lista de ativos.
+UNLISTED_NAME_LIMIT = 10
 # Fatias da rosca menores que esta fração não recebem o número dentro dela.
 PIE_LABEL_MIN_SHARE = 0.04
 MAP_HEIGHT = 460
@@ -130,6 +136,23 @@ def load_assets(contents: bytes) -> pd.DataFrame:
         dtype=str,
         keep_default_na=False,
     )
+
+
+@st.cache_data(show_spinner=False)
+def load_asset_snapshot() -> pd.DataFrame | None:
+    """Lista de ativos incluída no painel, ou None quando ela não pode ser usada."""
+    try:
+        assets = load_assets(ASSETS_FILE.read_bytes())
+    except (
+        OSError,
+        UnicodeDecodeError,
+        pd.errors.ParserError,
+        pd.errors.EmptyDataError,
+    ):
+        return None
+    if any(column not in assets for column in ("Técnico", *ASSET_JOIN_COLUMNS)):
+        return None
+    return assets
 
 
 class PreparedActivities(NamedTuple):
@@ -445,6 +468,32 @@ def summary_column_config(group_label: str, width: int) -> dict:
             help="Soma das durações das OS com início e fim preenchidos, em horas e minutos.",
         ),
     }
+
+
+def asset_column_config() -> dict:
+    """Colunas cadastrais que o resumo por técnico recebe da lista de ativos."""
+    return {
+        ASSET_FLAG_COLUMN: st.column_config.TextColumn(
+            ASSET_FLAG_COLUMN,
+            width=104,
+            help="Indica se o técnico aparece na lista de ativos.",
+        ),
+        "RE": st.column_config.TextColumn("RE", width=56),
+        "Login": st.column_config.TextColumn("Login", width=72),
+        "Monitor": st.column_config.TextColumn("Monitor", width=134),
+        "Base": st.column_config.TextColumn("Base", width=96),
+        "Situação": st.column_config.TextColumn("Situação", width=84),
+    }
+
+
+def unlisted_message(names: list[str]) -> str:
+    """Aviso com os técnicos das OS que não aparecem na lista de ativos."""
+    shown = ", ".join(names[:UNLISTED_NAME_LIMIT])
+    if len(names) > UNLISTED_NAME_LIMIT:
+        shown += f" e mais {format_integer(len(names) - UNLISTED_NAME_LIMIT)}"
+    if len(names) == 1:
+        return f"1 técnico com OS não está na lista de ativos: {shown}."
+    return f"{format_integer(len(names))} técnicos com OS não estão na lista de ativos: {shown}."
 
 
 def render_assets_page() -> None:
@@ -960,6 +1009,15 @@ def render_technicians(activities: pd.DataFrame) -> None:
         .fillna("—")
     )
 
+    # Cruza cada técnico das OS com a lista de ativos, por nome, login ou RE.
+    assets = load_asset_snapshot()
+    summary = attach_assets(summary, assets)
+    unlisted = (
+        summary.loc[summary[ASSET_FLAG_COLUMN] == NOT_LISTED_LABEL, "Técnico"].tolist()
+        if assets is not None
+        else []
+    )
+
     missing_count = len(activities) - int(summary["Total"].sum())
     if missing_count:
         st.caption(
@@ -980,6 +1038,12 @@ def render_technicians(activities: pd.DataFrame) -> None:
             format_duration(mean_duration(summary)),
             help=timing_help(summary),
         )
+        if assets is not None:
+            st.metric(
+                "Fora da lista",
+                format_integer(len(unlisted)),
+                help="Técnicos com OS neste recorte que não aparecem na lista de ativos.",
+            )
 
     chart_data = summary.head(CHART_ROW_LIMIT)
     if len(summary) > CHART_ROW_LIMIT:
@@ -1011,19 +1075,39 @@ def render_technicians(activities: pd.DataFrame) -> None:
                 )
 
     st.subheader("Resumo por técnico")
+    extra_columns = ["Tipo mais frequente"]
+    front_columns: list[str] = []
     column_config = summary_column_config("Técnico", width=160)
     column_config["Tipo mais frequente"] = st.column_config.TextColumn(
-        "Tipo mais frequente", width=158
+        "Tipo mais frequente", width=130
     )
+    if assets is None:
+        st.warning(
+            "A lista de ativos não pôde ser lida; "
+            "o resumo não mostra RE, login, monitor, base nem situação."
+        )
+    else:
+        # Os dados cadastrais vêm logo depois do nome: são a informação nova
+        # desta aba e ficariam escondidos atrás da rolagem se fossem para o fim.
+        front_columns = [ASSET_FLAG_COLUMN, *ASSET_JOIN_COLUMNS]
+        column_config.update(asset_column_config())
+        if unlisted:
+            st.warning(unlisted_message(unlisted))
+        st.caption(
+            f"Dados cadastrais: {ASSETS_FILE.name} · "
+            f"{format_integer(len(summary) - len(unlisted))} de "
+            f"{format_integer(len(summary))} técnicos na lista de ativos · "
+            f"[Abrir planilha original]({ASSETS_SHEET_URL})"
+        )
     st.dataframe(
-        summary_table(summary, "Técnico", ["Tipo mais frequente"]),
+        summary_table(summary, "Técnico", extra_columns, front_columns),
         hide_index=True,
         column_config=column_config,
-        alt="Resumo de OS, conclusão e tempo de atendimento por técnico",
+        alt="Resumo de OS, conclusão, tempo de atendimento e cadastro por técnico",
     )
     st.download_button(
         "Baixar resumo por técnico",
-        data=summary_csv(summary, "Técnico", ["Tipo mais frequente"]),
+        data=summary_csv(summary, "Técnico", extra_columns, front_columns),
         file_name="produtividade_por_tecnico.csv",
         mime="text/csv",
         icon=":material/download:",

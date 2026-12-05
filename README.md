@@ -23,6 +23,12 @@ uma coluna cujo nome contém “contrato”.
 As abas **Produtividade por técnico** e **Desempenho por cidade** mostram
 indicadores, gráficos, mapa por cidade e um resumo exportável em CSV.
 
+No resumo por técnico, cada técnico das OS é cruzado com `data/ativos.csv` pelo
+nome, pelo login ou pelo RE, ignorando acento, caixa e pontuação. A tabela e o
+CSV passam a mostrar RE, login, monitor, base e situação, e quem não aparece na
+lista é sinalizado como **Fora da lista** (com um aviso e o indicador “Fora da
+lista”). Quando o mesmo nome aparece duas vezes na lista, vale o cadastro ativo.
+
 A navegação também inclui a **Lista de ativos**, com filtro padrão para técnicos
 ativos, pesquisa por RE/login/nome e filtros por situação, base, unidade e monitor.
 A lista inicial é um snapshot da aba vinculada e pode ser atualizada na própria
