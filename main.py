@@ -222,17 +222,307 @@ def render_assets_page() -> None:
     )
 
 
+def count_orders(frame: pd.DataFrame, mask: pd.Series | None = None) -> int:
+    selected = frame if mask is None else frame.loc[mask]
+    order_ids = selected["Número da WO"].astype("string").str.strip()
+    return int(order_ids[order_ids.ne("")].nunique())
+
+
+def entity_set(frame: pd.DataFrame, column: str) -> set[str]:
+    values = frame[column].astype("string").str.strip()
+    return set(values[values.ne("")].tolist())
+
+
+def break_rate(frame: pd.DataFrame, contract_column: str | None) -> tuple[float, int, int]:
+    identity_column = contract_column or "Número da WO"
+    executed = entity_set(frame.loc[frame["_Executada"]], identity_column)
+    unproductive = entity_set(frame.loc[frame["_Improdutiva"]], identity_column) - executed
+    denominator = len(executed | unproductive)
+    return (len(unproductive) / denominator if denominator else 0.0, len(executed), len(unproductive))
+
+
+def technician_monitor_lookup() -> dict[str, str]:
+    assets = load_assets(ASSETS_FILE.read_bytes())
+    lookup: dict[str, str] = {}
+    for _, row in assets.iterrows():
+        monitor = str(row.get("Monitor", "")).strip()
+        if not monitor:
+            continue
+        for column in ("RE", "Login", "Técnico"):
+            key = normalize_header(str(row.get(column, "")).strip())
+            if key:
+                lookup[key] = monitor
+    return lookup
+
+
+def render_projection_page(
+    activities: pd.DataFrame,
+    contract_column: str | None,
+    baixa_column: str | None,
+    source_name: str,
+) -> None:
+    data = activities.copy()
+    status_key = data["Status da Atividade"].map(normalize_header)
+    excluded = status_key.map(
+        lambda value: any(
+            marker in value
+            for marker in ("cancel", "retorn", "suspens", "nao conclu")
+        )
+    )
+    data = data.loc[~excluded].copy()
+    status_key = data["Status da Atividade"].map(normalize_header)
+    if baixa_column and "_StatusBaixa" in data:
+        baixa_key = data["_StatusBaixa"].map(normalize_header)
+    else:
+        baixa_key = pd.Series("", index=data.index, dtype="string")
+
+    data["_Improdutiva"] = baixa_key.eq("nao executada") | status_key.str.contains(
+        "improdutiv", regex=False
+    )
+    data["_Executada"] = (
+        baixa_key.eq("executada") | status_key.str.contains("conclu|execut", regex=True)
+    ) & ~data["_Improdutiva"]
+    data["_Pendente"] = ~(data["_Executada"] | data["_Improdutiva"])
+    data["_TipoNormalizado"] = data["Tipo de Atividade.1"].map(normalize_header)
+
+    dates = sorted(
+        (value for value in data["Data"].unique() if str(value).strip()),
+        key=lambda value: (
+            pd.to_datetime(value, dayfirst=True, errors="coerce")
+            if not pd.isna(pd.to_datetime(value, dayfirst=True, errors="coerce"))
+            else pd.Timestamp.min
+        ),
+    )
+    if not dates:
+        st.info("O CSV não contém datas para montar o acompanhamento da rota.")
+        return
+
+    with st.sidebar:
+        st.header("Parâmetros da projeção")
+        selected_date = st.selectbox("Data da rota", dates, index=len(dates) - 1)
+        projected_average = st.number_input(
+            "Prévia média de O.S. por técnico",
+            min_value=0.0,
+            max_value=30.0,
+            value=5.3,
+            step=0.1,
+            help="Estimativa usada para projetar O.S. executadas = técnicos com rota × média prevista.",
+        )
+        target_break_percent = st.number_input(
+            "Meta de quebra (%)", min_value=0, max_value=100, value=20, step=1
+        )
+
+    day = data.loc[data["Data"].eq(selected_date)].copy()
+    route_technicians = entity_set(day, "Recurso")
+    technician_count = len(route_technicians)
+    total_orders = count_orders(day)
+    executed_orders = count_orders(day, day["_Executada"])
+    unproductive_orders = count_orders(day, day["_Improdutiva"])
+    pending_orders = count_orders(day, day["_Pendente"])
+    route_completion = executed_orders / total_orders if total_orders else 0.0
+    projected_orders = round(technician_count * projected_average)
+    area_column = find_column(list(day.columns), "area") or "Cidade"
+    areas_count = int(
+        day[area_column].astype("string").str.strip().replace("", pd.NA).nunique()
+    )
+
+    if contract_column:
+        overall_break, executed_contracts, unproductive_contracts = break_rate(
+            day, contract_column
+        )
+    else:
+        overall_break, executed_contracts, unproductive_contracts = break_rate(
+            day, None
+        )
+    route_entity_label = "contratos" if contract_column else "O.S."
+
+    dates_before = [value for value in dates if value != selected_date]
+    previous_date = max(
+        (value for value in dates_before if pd.to_datetime(value, dayfirst=True, errors="coerce")
+         <= pd.to_datetime(selected_date, dayfirst=True, errors="coerce")),
+        key=lambda value: pd.to_datetime(value, dayfirst=True, errors="coerce"),
+        default=None,
+    )
+    if previous_date is not None:
+        previous_day = data.loc[data["Data"].eq(previous_date)]
+        route_identity = contract_column or "Número da WO"
+        previous_routes = entity_set(previous_day, route_identity)
+        current_routes = entity_set(day, route_identity)
+        gained_routes = current_routes - previous_routes
+        lost_routes = previous_routes - current_routes
+        gained_orders = count_orders(
+            day,
+            day[route_identity].astype("string").str.strip().isin(gained_routes),
+        )
+        lost_orders = count_orders(
+            previous_day,
+            previous_day[route_identity].astype("string").str.strip().isin(lost_routes),
+        )
+    else:
+        gained_routes = lost_routes = set()
+        gained_orders = lost_orders = 0
+
+    top_metrics = st.columns(3)
+    top_metrics[0].metric("Técnicos com rota", technician_count)
+    top_metrics[1].metric("Prévia média O.S./técnico", f"{projected_average:.1f}".replace(".", ","))
+    top_metrics[2].metric("Quebra geral", f"{overall_break:.1%}".replace(".", ","))
+
+    hero_columns = st.columns([1, 1, 1, 1])
+    with hero_columns[0]:
+        with st.container(border=True):
+            st.metric(
+                "Rota concluída",
+                f"{route_completion:.1%}".replace(".", ","),
+                help=f"{executed_orders} de {total_orders} O.S. executadas na rota.",
+            )
+            st.caption(f"{executed_orders} de {total_orders} O.S.")
+    with hero_columns[1]:
+        with st.container(border=True):
+            st.metric("Projeção de O.S. executadas", f"{projected_orders:,}".replace(",", "."))
+            st.caption(f"Meta de {target_break_percent}% de quebra")
+    with hero_columns[2]:
+        with st.container(border=True):
+            st.metric("Ganho de O.S.", gained_orders)
+            st.caption(f"{len(gained_routes)} {route_entity_label} entraram na rota")
+    with hero_columns[3]:
+        with st.container(border=True):
+            st.metric("Perda de O.S.", lost_orders)
+            st.caption(f"{len(lost_routes)} {route_entity_label} saíram da rota")
+
+    with st.container(border=True):
+        if area_column == "Cidade":
+            st.caption("Áreas de atendimento (estimadas por cidade)")
+        else:
+            st.caption("Quantidade de áreas de atendimento")
+        st.metric("Áreas / cidades", areas_count)
+
+    st.subheader("Produção da rota")
+    progress_columns = st.columns([1, 5])
+    progress_columns[0].metric("O.S. executadas", executed_orders)
+    progress_columns[1].progress(
+        min(max(route_completion, 0.0), 1.0),
+        text=f"{executed_contracts} {route_entity_label} executados · {unproductive_contracts} improdutivos",
+    )
+
+    type_key = data["_TipoNormalizado"]
+    executed_adhesion = count_orders(
+        day,
+        day["_Executada"]
+        & (type_key.loc[day.index].str.contains(r"adesao|\bnd\b|novo domicil", regex=True)),
+    )
+    executed_slots = count_orders(
+        day,
+        day["_Executada"]
+        & type_key.loc[day.index].str.contains("encaix", regex=False),
+    )
+    detail_columns = st.columns(4)
+    detail_metrics = [
+        ("ADESÃO (ND) executadas", executed_adhesion),
+        ("O.S. improdutivas", unproductive_orders),
+        ("O.S. pendentes", pending_orders),
+        ("O.S. dos encaixes", executed_slots),
+    ]
+    for column, (label, value) in zip(detail_columns, detail_metrics):
+        with column:
+            with st.container(border=True):
+                st.metric(label, value)
+
+    category_specs = [
+        ("Quebra de novos domicílios", r"adesao|\bnd\b|novo domicil"),
+        ("Quebra PME", r"\bpme\b|empresarial"),
+        ("Quebra de migração", "migr"),
+    ]
+    category_columns = st.columns(3)
+    for column, (title, pattern) in zip(category_columns, category_specs):
+        category_mask = day["_TipoNormalizado"].str.contains(pattern, regex=True)
+        category_rows = day.loc[category_mask]
+        category_executed = count_orders(category_rows, category_rows["_Executada"])
+        category_unproductive = count_orders(category_rows, category_rows["_Improdutiva"])
+        denominator = category_executed + category_unproductive
+        category_rate = category_unproductive / denominator if denominator else 0.0
+        with column:
+            with st.container(border=True):
+                st.caption(title)
+                st.metric("Quebra", f"{category_rate:.1%}".replace(".", ","))
+                st.caption(
+                    f"{category_unproductive} improdutivas · "
+                    f"{count_orders(category_rows)} O.S. da categoria no dia"
+                )
+
+    monitor_lookup = technician_monitor_lookup()
+    day["_Monitor"] = day["Recurso"].map(
+        lambda value: monitor_lookup.get(normalize_header(str(value).strip()), "Não mapeado")
+    )
+    monitor_rows: list[dict[str, object]] = []
+    for monitor, group in day.groupby("_Monitor", dropna=False):
+        techs = len(entity_set(group, "Recurso"))
+        group_executed = count_orders(group, group["_Executada"])
+        group_unproductive = count_orders(group, group["_Improdutiva"])
+        group_pending = count_orders(group, group["_Pendente"])
+        group_completion = group_executed / count_orders(group) if count_orders(group) else 0.0
+        group_break, _, _ = break_rate(group, contract_column)
+        group_adhesion = count_orders(
+            group,
+            group["_Executada"]
+            & group["_TipoNormalizado"].str.contains(r"adesao|\bnd\b|novo domicil", regex=True),
+        )
+        monitor_rows.append(
+            {
+                "Monitor": monitor,
+                "Técnicos": techs,
+                "Média O.S./técnico": round(group_executed / techs, 1) if techs else 0,
+                "Rota concluída": f"{group_completion:.1%}".replace(".", ","),
+                "Projeção O.S.": round(techs * projected_average),
+                "O.S. executadas": group_executed,
+                "ADESÃO (ND) executadas": group_adhesion,
+                "O.S. improdutivas": group_unproductive,
+                "O.S. pendentes": group_pending,
+                "Quebra": f"{group_break:.1%}".replace(".", ","),
+            }
+        )
+
+    st.subheader("Resumo por monitor")
+    st.dataframe(
+        pd.DataFrame(monitor_rows),
+        hide_index=True,
+        width="stretch",
+        alt="Resumo por monitor com técnicos, projeção, produtividade e quebra",
+    )
+    st.caption(f"Total de O.S. executadas sem encaixes: {executed_orders - executed_slots}")
+    st.caption(f"Total de O.S. executadas + encaixes executados: {executed_orders}")
+    st.caption(
+        f"{route_entity_label.capitalize()}: {executed_contracts} executados · "
+        f"{unproductive_contracts} improdutivos"
+    )
+    if previous_date is None:
+        st.info("Ganho/perda de rota fica disponível quando o CSV contém mais de uma data.")
+    if not baixa_column:
+        st.warning("A projeção não encontrou uma coluna de código de baixa; O.S. improdutivas podem não estar classificadas.")
+    break_entity = "contratos" if contract_column else "O.S."
+    st.caption(
+        "Retornos, cancelados, suspensos e não concluídos foram excluídos. "
+        f"Quebra = {break_entity} improdutivos ÷ ({break_entity} executados + improdutivos). "
+        "Média O.S./técnico = O.S. executadas ÷ técnicos com rota. "
+        "Projeção = técnicos com rota × média prevista."
+    )
+    st.caption(f"Fonte: {source_name} · Data selecionada: {selected_date}")
+
+
 selected_page = st.sidebar.radio(
     "Painel",
-    ["Atividades", "Lista de ativos"],
-    horizontal=True,
+    ["Atividades", "Lista de ativos", "Acompanhamento e projeção"],
+    horizontal=False,
 )
 if selected_page == "Lista de ativos":
     render_assets_page()
     st.stop()
 
-st.title("Painel de atividades ABCDM", icon=":material/assignment:")
-st.caption("Acompanhamento das ordens de serviço da base TOTALE.")
+if selected_page == "Acompanhamento e projeção":
+    st.title("Acompanhamento e projeção", icon=":material/monitoring:")
+    st.caption("Carregue a base diária para acompanhar a rota e projetar as O.S.")
+else:
+    st.title("Painel de atividades ABCDM", icon=":material/assignment:")
+    st.caption("Acompanhamento das ordens de serviço da base TOTALE.")
 
 uploaded_file = st.file_uploader(
     "Carregar outro arquivo CSV",
@@ -289,6 +579,10 @@ if baixa_column:
     activities["_StatusBaixa"] = activities[baixa_column].map(
         lambda value: baixa_status(str(value), baixa_descriptions)
     )
+
+if selected_page == "Acompanhamento e projeção":
+    render_projection_page(activities, contract_column, baixa_column, source_name)
+    st.stop()
 
 statuses = sorted(
     status for status in activities["Status da Atividade"].unique() if status
