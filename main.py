@@ -27,6 +27,7 @@ from atividades import (
     format_percent,
     most_frequent_type,
     normalize_time,
+    parse_time_to_minutes,
     status_groups,
     summarize_by,
     summary_csv,
@@ -64,6 +65,15 @@ ASSET_COLUMNS = [
 EMPTY_VALUES = {"", "nan", "none", "null", "<na>"}
 
 CHART_ROW_LIMIT = 15
+TOTALE_NAVY = "#012869"
+TOTALE_ORANGE = "#F37C04"
+TOTALE_BLUE = "#0A48AA"
+TOTALE_PALETTE = [TOTALE_NAVY, TOTALE_ORANGE, TOTALE_BLUE, "#047857", "#64748B"]
+HEATMAP_PERIODS = (
+    ("Manhã · 08–12", 8 * 60, 12 * 60),
+    ("Tarde I · 12–15", 12 * 60, 15 * 60),
+    ("Tarde II · 15–18", 15 * 60, 18 * 60),
+)
 # Quantidade de nomes citados no aviso de técnicos fora da lista de ativos.
 UNLISTED_NAME_LIMIT = 10
 # Fatias da rosca menores que esta fração não recebem o número dentro dela.
@@ -228,6 +238,72 @@ def chart_height(row_count: int) -> int:
     return min(900, max(340, 110 + 30 * row_count))
 
 
+def render_professional_dataframe(
+    data: pd.DataFrame,
+    *,
+    alt: str,
+    height: int | None = None,
+    column_config: dict[str, Any] | None = None,
+    highlight_column: str | None = None,
+) -> None:
+    """Renderiza uma tabela com cabeçalho Totale, linhas alternadas e foco visual."""
+    cell_styles = pd.DataFrame(
+        "background-color: #FFFFFF; color: #122033;",
+        index=data.index,
+        columns=data.columns,
+    )
+    for row_index in range(1, len(data), 2):
+        cell_styles.iloc[row_index, :] = "background-color: #F4F7FB; color: #122033;"
+
+    if highlight_column in data.columns:
+        for row_index, value in enumerate(data[highlight_column].astype(str)):
+            if value.casefold().startswith("alta"):
+                cell_styles.iloc[row_index, data.columns.get_loc(highlight_column)] = (
+                    "background-color: #FFF0E1; color: #9A3412; font-weight: 700;"
+                )
+            elif value.casefold().startswith("baixa"):
+                cell_styles.iloc[row_index, data.columns.get_loc(highlight_column)] = (
+                    "background-color: #EAF1FB; color: #012869; font-weight: 700;"
+                )
+            elif value.casefold().startswith("equilibrada"):
+                cell_styles.iloc[row_index, data.columns.get_loc(highlight_column)] = (
+                    "background-color: #EAF6F1; color: #047857; font-weight: 700;"
+                )
+
+    styled = data.style.apply(lambda _: cell_styles, axis=None).set_table_styles(
+        [
+            {
+                "selector": "th",
+                "props": [
+                    ("background-color", TOTALE_NAVY),
+                    ("color", "#FFFFFF"),
+                    ("font-weight", "700"),
+                    ("border-bottom", f"2px solid {TOTALE_ORANGE}"),
+                    ("padding", "9px 12px"),
+                ],
+            },
+            {
+                "selector": "td",
+                "props": [
+                    ("border-bottom", "1px solid #E6EDF5"),
+                    ("padding", "8px 12px"),
+                    ("vertical-align", "middle"),
+                ],
+            },
+        ],
+        overwrite=False,
+    )
+    dataframe_options: dict[str, Any] = {
+        "hide_index": True,
+        "width": "stretch",
+        "column_config": column_config,
+        "alt": alt,
+    }
+    if height is not None:
+        dataframe_options["height"] = height
+    st.dataframe(styled, **dataframe_options)
+
+
 def completion_rate(summary: pd.DataFrame) -> float:
     total = int(summary["Total"].sum())
     return float(summary["Concluída"].sum()) / total if total else 0.0
@@ -252,6 +328,7 @@ def timing_help(summary: pd.DataFrame) -> str:
 def status_chart(summary: pd.DataFrame, category_label: str) -> dict:
     """Barras empilhadas com a quantidade de OS por grupo de status."""
     return {
+        "color": TOTALE_PALETTE,
         "dataset": {"source": summary[[category_label, *status_groups(summary)]]},
         "tooltip": {
             "trigger": "axis",
@@ -282,6 +359,7 @@ def status_chart(summary: pd.DataFrame, category_label: str) -> dict:
 def duration_chart(summary: pd.DataFrame, category_label: str) -> dict:
     """Barras com o tempo médio de atendimento em minutos."""
     return {
+        "color": TOTALE_PALETTE,
         "dataset": {
             "source": summary[[category_label, "Tempo médio (min)"]].round()
         },
@@ -315,6 +393,7 @@ def completion_chart(summary: pd.DataFrame, category_label: str) -> dict:
         Conclusão=summary["Conclusão"] * 100
     )
     return {
+        "color": TOTALE_PALETTE,
         "dataset": {"source": data},
         "tooltip": {
             "trigger": "axis",
@@ -598,10 +677,19 @@ def render_assets_page() -> None:
         "Ultima_Modificacao": "Última modificação",
     }
     asset_table = filtered_assets[ASSET_COLUMNS].rename(columns=asset_labels)
-    st.dataframe(
+    render_professional_dataframe(
         asset_table,
-        hide_index=True,
         height=560,
+        column_config={
+            "RE": st.column_config.TextColumn("RE", width="small"),
+            "Login": st.column_config.TextColumn("Login", width="medium"),
+            "Técnico": st.column_config.TextColumn("Técnico", width="large", pinned=True),
+            "Monitor": st.column_config.TextColumn("Monitor", width="medium"),
+            "Unidade de negócio": st.column_config.TextColumn("Unidade de negócio", width="medium"),
+            "Base": st.column_config.TextColumn("Base", width="medium"),
+            "Situação": st.column_config.TextColumn("Situação", width="medium"),
+            "Última modificação": st.column_config.TextColumn("Última modificação", width="medium"),
+        },
         alt="Lista de técnicos filtrada por situação, base, unidade e monitor",
     )
     st.download_button(
@@ -663,6 +751,177 @@ def break_rate(frame: pd.DataFrame, contract_column: str | None) -> tuple[float,
         executed_count,
         unproductive_count,
     )
+
+
+def prepare_dashboard_orders(activities: pd.DataFrame) -> pd.DataFrame:
+    """Classifica O.S. para os dashboards analíticos sem depender de um único campo."""
+    data = activities.copy()
+    work_orders = data["Número da WO"].astype("string").str.strip()
+    valid_wo = work_orders.notna() & ~work_orders.str.casefold().isin(EMPTY_VALUES)
+    data = data.loc[valid_wo].copy()
+    data["_DashboardWO"] = work_orders.loc[data.index]
+
+    baixa_status = (
+        data["_StatusBaixa"].map(normalize_header)
+        if "_StatusBaixa" in data
+        else pd.Series("", index=data.index, dtype="string")
+    )
+    status = data["Status da Atividade"].map(normalize_header)
+    os_type_column = find_column(list(data.columns), "Tipo de OS")
+    os_type = (
+        data[os_type_column].map(normalize_header)
+        if os_type_column
+        else pd.Series("", index=data.index, dtype="string")
+    )
+    unproductive = (
+        baixa_status.eq("nao executada")
+        | os_type.str.contains("improdutiv", regex=False)
+        | status.str.contains("improdutiv", regex=False)
+    )
+    executed = (
+        baixa_status.eq("executada")
+        | os_type.str.contains("produtiv", regex=False)
+        | status.str.contains("conclu|execut", regex=True)
+    ) & ~unproductive
+    data["_ResultadoOSError"] = "Pendente"
+    data.loc[unproductive, "_ResultadoOSError"] = "Improdutiva"
+    data.loc[executed, "_ResultadoOSError"] = "Executada"
+
+    # Uma O.S. é uma unidade. Quando há linhas repetidas, a concluída prevalece;
+    # caso contrário, conserva-se a primeira linha que permite detalhar a quebra.
+    data["_PrioridadeResultado"] = data["_ResultadoOSError"].map(
+        {"Pendente": 0, "Improdutiva": 1, "Executada": 2}
+    )
+    data = data.sort_values("_PrioridadeResultado", ascending=False, kind="stable")
+    data = data.drop_duplicates("_DashboardWO", keep="first").copy()
+
+    reason_column = find_column(list(data.columns), "baixa")
+    if "_Baixa" in data:
+        reason = data["_Baixa"].astype("string").str.strip()
+    elif reason_column:
+        reason = data[reason_column].astype("string").str.strip()
+    else:
+        reason = pd.Series("", index=data.index, dtype="string")
+    data["_MotivoQuebra"] = reason.where(
+        reason.notna() & ~reason.str.casefold().isin(EMPTY_VALUES),
+        "Sem código / motivo informado",
+    )
+    return data
+
+
+def break_summary(orders: pd.DataFrame, dimension: str) -> pd.DataFrame:
+    """Volume e taxa de quebra por motivo, técnico ou cidade."""
+    columns = [dimension, "O.S. improdutivas", "O.S. executadas", "O.S. avaliadas", "Taxa de quebra"]
+    eligible = orders.loc[
+        orders["_ResultadoOSError"].isin(["Executada", "Improdutiva"])
+    ].copy()
+    if eligible.empty:
+        return pd.DataFrame(columns=columns)
+    labels = eligible[dimension].astype("string").str.strip()
+    eligible[dimension] = labels.where(
+        labels.notna() & ~labels.str.casefold().isin(EMPTY_VALUES), "Não informado"
+    )
+    counts = (
+        eligible.groupby([dimension, "_ResultadoOSError"])["_DashboardWO"]
+        .nunique()
+        .unstack(fill_value=0)
+    )
+    summary = pd.DataFrame(index=counts.index)
+    summary["O.S. improdutivas"] = counts.get("Improdutiva", 0)
+    summary["O.S. executadas"] = counts.get("Executada", 0)
+    summary["O.S. avaliadas"] = summary["O.S. improdutivas"] + summary["O.S. executadas"]
+    summary["Taxa de quebra"] = summary["O.S. improdutivas"].div(
+        summary["O.S. avaliadas"].where(summary["O.S. avaliadas"].ne(0))
+    ).fillna(0)
+    return (
+        summary.reset_index()
+        .sort_values(["O.S. improdutivas", "Taxa de quebra", dimension], ascending=[False, False, True])
+        .reset_index(drop=True)[columns]
+    )
+
+
+def demand_heatmap(activities: pd.DataFrame) -> tuple[pd.DataFrame, int, int]:
+    """Matriz O.S. únicas por data e faixa de início; retorna ausências de horário."""
+    data = activities.copy()
+    minutes = parse_time_to_minutes(data["Início"])
+    data["_MinutosInicio"] = minutes
+    period_labels = [period[0] for period in HEATMAP_PERIODS]
+    data["_FaixaHoraria"] = pd.NA
+    for label, start, end in HEATMAP_PERIODS:
+        data.loc[minutes.ge(start) & minutes.lt(end), "_FaixaHoraria"] = label
+
+    valid_date = data["Data"].astype("string").str.strip().ne("")
+    valid_time = data["_FaixaHoraria"].notna()
+    valid_wo = ~data["Número da WO"].astype("string").str.strip().str.casefold().isin(EMPTY_VALUES)
+    usable = data.loc[valid_date & valid_time & valid_wo].copy()
+    usable = usable.drop_duplicates(["Data", "_FaixaHoraria", "Número da WO"])
+    if usable.empty:
+        matrix = pd.DataFrame(columns=period_labels)
+        return matrix, int((~valid_time).sum()), int((valid_time & ~valid_date).sum())
+    ordered_dates = sorted(
+        usable["Data"].unique(),
+        key=lambda value: pd.to_datetime(value, dayfirst=True, errors="coerce"),
+    )
+    matrix = (
+        usable.groupby(["Data", "_FaixaHoraria"])["Número da WO"]
+        .nunique()
+        .unstack(fill_value=0)
+        .reindex(index=ordered_dates, columns=period_labels, fill_value=0)
+    )
+    missing_time = int((~valid_time).sum())
+    missing_date = int((valid_time & ~valid_date).sum())
+    return matrix, missing_time, missing_date
+
+
+def workload_summary(activities: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Carga diária por técnico; limites relativos sinalizam picos e baixa carga."""
+    orders = prepare_dashboard_orders(activities)
+    eligible = orders.copy()
+    for column in ("Recurso", "Data"):
+        eligible[column] = eligible[column].astype("string").str.strip()
+    eligible = eligible.loc[
+        eligible["Recurso"].ne("") & eligible["Data"].ne("")
+    ].copy()
+    if eligible.empty:
+        return pd.DataFrame(), pd.DataFrame()
+
+    daily = (
+        eligible.groupby(["Data", "Recurso"], as_index=False)
+        .agg(
+            **{
+                "O.S. atribuídas": ("_DashboardWO", "nunique"),
+                "O.S. executadas": (
+                    "_ResultadoOSError",
+                    lambda values: int(values.eq("Executada").sum()),
+                ),
+            }
+        )
+    )
+    daily_average = daily.groupby("Data")["O.S. atribuídas"].transform("mean")
+    daily["Índice de carga"] = daily["O.S. atribuídas"].div(daily_average.where(daily_average.ne(0)))
+    daily["Faixa de carga"] = "Equilibrada"
+    daily.loc[daily["Índice de carga"].lt(0.7), "Faixa de carga"] = "Baixa (<70% da média)"
+    daily.loc[daily["Índice de carga"].gt(1.3), "Faixa de carga"] = "Alta (>130% da média)"
+
+    summary = (
+        daily.groupby("Recurso")
+        .agg(
+            **{
+                "O.S. totais": ("O.S. atribuídas", "sum"),
+                "O.S./dia ativo": ("O.S. atribuídas", "mean"),
+                "Executadas/dia": ("O.S. executadas", "mean"),
+                "Índice de carga": ("Índice de carga", "mean"),
+                "Dias analisados": ("Data", "nunique"),
+                "Dias de carga alta": ("Faixa de carga", lambda values: int(values.str.startswith("Alta").sum())),
+                "Dias de carga baixa": ("Faixa de carga", lambda values: int(values.str.startswith("Baixa").sum())),
+            }
+        )
+        .reset_index()
+    )
+    summary["Carga relativa"] = "Equilibrada"
+    summary.loc[summary["Índice de carga"].lt(0.7), "Carga relativa"] = "Baixa"
+    summary.loc[summary["Índice de carga"].gt(1.3), "Carga relativa"] = "Alta"
+    return summary.sort_values("O.S./dia ativo", ascending=False).reset_index(drop=True), daily
 
 
 def technician_monitor_lookup() -> dict[str, str]:
@@ -951,11 +1210,15 @@ def render_projection_page(
         )
 
     st.subheader("Resumo por monitor")
-    st.dataframe(
-        pd.DataFrame(monitor_rows),
-        hide_index=True,
-        width="stretch",
+    monitor_table = pd.DataFrame(monitor_rows)
+    render_professional_dataframe(
+        monitor_table,
         alt="Resumo por monitor com técnicos, projeção, produtividade e quebra",
+        column_config={
+            "Monitor": st.column_config.TextColumn("Monitor", width="medium"),
+            "Técnicos": st.column_config.NumberColumn("Técnicos", format="localized"),
+            "Quebra": st.column_config.TextColumn("Quebra", width="small"),
+        },
     )
     st.caption(f"Total de O.S. executadas sem encaixes: {executed_orders - executed_slots}")
     st.caption(f"Total de O.S. executadas + encaixes executados: {executed_orders}")
@@ -1008,6 +1271,10 @@ def render_overview(activities: pd.DataFrame) -> None:
             st.subheader("Atividades por status")
             st.echarts_chart(
                 {
+                    "color": [
+                        STATUS_COLORS.get(status, TOTALE_PALETTE[index % len(TOTALE_PALETTE)])
+                        for index, status in enumerate(status_data["Status"])
+                    ],
                     "dataset": {"source": status_data},
                     "tooltip": {"trigger": "item"},
                     "legend": {"bottom": 0},
@@ -1055,11 +1322,12 @@ def render_overview(activities: pd.DataFrame) -> None:
                         "series": [
                             {
                                 "type": "bar",
+                                "itemStyle": {"color": TOTALE_ORANGE, "borderRadius": [0, 6, 6, 0]},
                                 "encode": {
                                     "x": "Atividades",
                                     "y": "Tipo de atividade",
                                 },
-                                "label": {"show": True, "position": "right"},
+                                "label": {"show": True, "position": "right", "color": TOTALE_NAVY},
                             }
                         ],
                     },
@@ -1176,9 +1444,9 @@ def render_technicians(activities: pd.DataFrame) -> None:
             f"{format_integer(len(summary))} técnicos na lista de ativos · "
             f"[Abrir planilha original]({ASSETS_SHEET_URL})"
         )
-    st.dataframe(
-        summary_table(summary, "Técnico", extra_columns, front_columns),
-        hide_index=True,
+    technician_table = summary_table(summary, "Técnico", extra_columns, front_columns)
+    render_professional_dataframe(
+        technician_table,
         column_config=column_config,
         alt="Resumo de OS, conclusão, tempo de atendimento e cadastro por técnico",
     )
@@ -1288,9 +1556,9 @@ def render_cities(activities: pd.DataFrame) -> None:
         width=70,
         help="Técnicos distintos com OS na cidade.",
     )
-    st.dataframe(
-        summary_table(summary, "Cidade", ["Técnicos"]),
-        hide_index=True,
+    city_table = summary_table(summary, "Cidade", ["Técnicos"])
+    render_professional_dataframe(
+        city_table,
         column_config=column_config,
         alt="Resumo de OS, conclusão e tempo de atendimento por cidade",
     )
@@ -1301,6 +1569,301 @@ def render_cities(activities: pd.DataFrame) -> None:
         mime="text/csv",
         icon=":material/download:",
     )
+
+
+def render_break_dashboard(activities: pd.DataFrame) -> None:
+    """Detalha volume e taxa de O.S. improdutivas por motivo, técnico ou cidade."""
+    orders = prepare_dashboard_orders(activities)
+    known = orders.loc[
+        orders["_ResultadoOSError"].isin(["Executada", "Improdutiva"])
+    ]
+    if known.empty:
+        st.info("Não há O.S. executadas ou improdutivas identificáveis neste recorte.")
+        if "_StatusBaixa" not in activities:
+            st.warning("Inclua os códigos de baixa no CSV para detalhar os motivos.")
+        return
+
+    unproductive_count = int(known.loc[known["_ResultadoOSError"].eq("Improdutiva"), "_DashboardWO"].nunique())
+    executed_count = int(known.loc[known["_ResultadoOSError"].eq("Executada"), "_DashboardWO"].nunique())
+    assessed_count = unproductive_count + executed_count
+    overall_rate = unproductive_count / assessed_count if assessed_count else 0.0
+    metrics = st.columns(3)
+    metrics[0].metric("O.S. improdutivas", format_integer(unproductive_count))
+    metrics[1].metric("O.S. avaliadas", format_integer(assessed_count))
+    metrics[2].metric("Taxa de quebra", format_percent(overall_rate))
+
+    dimension_label = st.selectbox(
+        "Detalhar quebras por",
+        ["Motivo / código de baixa", "Técnico", "Cidade"],
+        help="A taxa é O.S. improdutivas ÷ (O.S. improdutivas + executadas).",
+    )
+    dimension = {
+        "Motivo / código de baixa": "_MotivoQuebra",
+        "Técnico": "Recurso",
+        "Cidade": "Cidade",
+    }[dimension_label]
+    summary = break_summary(orders, dimension)
+    if summary.empty:
+        st.info("Não há dados suficientes para este detalhamento.")
+        return
+
+    chart_data = summary.head(CHART_ROW_LIMIT)
+    with st.container(border=True):
+        st.subheader(f"O.S. improdutivas por {dimension_label.lower()}")
+        st.echarts_chart(
+            {
+                "color": [TOTALE_ORANGE, TOTALE_NAVY],
+                "tooltip": {"trigger": "axis", "axisPointer": {"type": "shadow"}},
+                "grid": {"left": 12, "right": 52, "top": 12, "bottom": 12, "containLabel": True},
+                "xAxis": {"type": "value", "minInterval": 1},
+                "yAxis": {
+                    "type": "category",
+                    "inverse": True,
+                    "data": chart_data[dimension].astype(str).tolist(),
+                    "axisLabel": {"width": 240, "overflow": "truncate"},
+                },
+                "series": [
+                    {
+                        "name": "O.S. improdutivas",
+                        "type": "bar",
+                        "data": chart_data["O.S. improdutivas"].astype(int).tolist(),
+                        "barMaxWidth": 28,
+                        "itemStyle": {"color": TOTALE_ORANGE, "borderRadius": [0, 6, 6, 0]},
+                        "label": {"show": True, "position": "right", "color": TOTALE_NAVY},
+                    }
+                ],
+            },
+            height=chart_height(len(chart_data)),
+            alt=f"O.S. improdutivas por {dimension_label.lower()}",
+        )
+
+    table = summary.rename(columns={dimension: dimension_label})
+    break_column_config = {
+        dimension_label: st.column_config.TextColumn(dimension_label, width="large"),
+        "O.S. improdutivas": st.column_config.NumberColumn(
+            "O.S. improdutivas", format="localized", width="medium"
+        ),
+        "O.S. executadas": st.column_config.NumberColumn(
+            "O.S. executadas", format="localized", width="medium"
+        ),
+        "O.S. avaliadas": st.column_config.NumberColumn(
+            "O.S. avaliadas", format="localized", width="medium"
+        ),
+        "Taxa de quebra": st.column_config.ProgressColumn(
+            "Taxa de quebra",
+            format="percent",
+            min_value=0,
+            max_value=1,
+            color=TOTALE_ORANGE,
+            width="medium",
+        ),
+    }
+    st.subheader("Detalhamento")
+    render_professional_dataframe(
+        table,
+        column_config=break_column_config,
+        alt=f"Volume e taxa de quebra por {dimension_label.lower()}",
+    )
+    st.download_button(
+        "Baixar análise de quebras",
+        data=table.to_csv(index=False).encode("utf-8-sig"),
+        file_name="analise_de_quebras.csv",
+        mime="text/csv",
+        icon=":material/download:",
+    )
+    if "_StatusBaixa" not in activities:
+        st.caption("Sem código de baixa, motivos sem descrição aparecem como não informados.")
+
+
+def render_demand_heatmap(activities: pd.DataFrame) -> None:
+    """Mapa de calor por dia e pelas três janelas de atendimento definidas."""
+    matrix, missing_time, missing_date = demand_heatmap(activities)
+    if matrix.empty:
+        st.info("Não há O.S. com data e número dentro das faixas de 08:00 a 18:00.")
+        return
+
+    period = st.selectbox(
+        "Janela do histórico",
+        ["Últimos 7 dias", "Últimos 14 dias", "Últimos 30 dias", "Todo o período"],
+        index=2,
+    )
+    days = {"Últimos 7 dias": 7, "Últimos 14 dias": 14, "Últimos 30 dias": 30}.get(period)
+    if days is not None and len(matrix) > days:
+        matrix = matrix.tail(days)
+    counts = matrix.to_numpy(dtype=int)
+    total = int(counts.sum())
+    if total == 0:
+        st.info("Nenhuma O.S. caiu nas faixas de horário configuradas.")
+        return
+
+    peak_period = str(matrix.sum(axis=0).idxmax())
+    peak_day = str(matrix.sum(axis=1).idxmax())
+    metrics = st.columns(3)
+    metrics[0].metric("O.S. nas faixas", format_integer(total))
+    metrics[1].metric("Faixa mais movimentada", peak_period)
+    metrics[2].metric("Dia de maior demanda", peak_day)
+
+    labels = matrix.index.astype(str).tolist()
+    periods = list(matrix.columns.astype(str))
+    heat_values = [
+        [day_index, period_index, int(matrix.iloc[day_index, period_index])]
+        for day_index in range(len(labels))
+        for period_index in range(len(periods))
+    ]
+    with st.container(border=True):
+        st.subheader("Demanda por dia e faixa de início")
+        st.echarts_chart(
+            {
+                "tooltip": {
+                    "position": "top",
+                    "formatter": "function (p) { return p.name || (p.value[0] + ' · ' + p.value[1] + ': ' + p.value[2] + ' O.S.'); }",
+                },
+                "grid": {"left": 12, "right": 16, "top": 16, "bottom": 66, "containLabel": True},
+                "xAxis": {
+                    "type": "category",
+                    "data": labels,
+                    "splitArea": {"show": True},
+                    "axisLabel": {"rotate": 35, "interval": "auto"},
+                },
+                "yAxis": {"type": "category", "data": periods, "inverse": True, "splitArea": {"show": True}},
+                "visualMap": {
+                    "min": 0,
+                    "max": max(1, int(counts.max())),
+                    "calculable": False,
+                    "orient": "horizontal",
+                    "left": "center",
+                    "bottom": 4,
+                    "inRange": {"color": ["#EAF0F8", TOTALE_BLUE, TOTALE_NAVY, TOTALE_ORANGE]},
+                },
+                "series": [
+                    {
+                        "name": "O.S.",
+                        "type": "heatmap",
+                        "data": heat_values,
+                        "label": {"show": len(labels) <= 14, "color": "#FFFFFF", "fontWeight": 700},
+                        "emphasis": {"itemStyle": {"shadowBlur": 8, "shadowColor": "rgba(1,40,105,0.35)"}},
+                    }
+                ],
+            },
+            height=max(310, min(560, 220 + 28 * len(labels))),
+            alt="Mapa de calor de O.S. por dia e faixa de horário",
+        )
+
+    display_matrix = matrix.copy()
+    display_matrix.index.name = "Data"
+    heat_table = display_matrix.reset_index()
+    heat_column_config: dict[str, Any] = {
+        "Data": st.column_config.TextColumn("Data", width="medium", pinned=True)
+    }
+    max_heat_value = max(1, int(counts.max()))
+    heat_column_config.update(
+        {
+            label: st.column_config.ProgressColumn(
+                label,
+                format="localized",
+                min_value=0,
+                max_value=max_heat_value,
+                color=TOTALE_ORANGE,
+                width="medium",
+            )
+            for label in periods
+        }
+    )
+    render_professional_dataframe(
+        heat_table,
+        column_config=heat_column_config,
+        alt="Quantidade de O.S. por data e faixa de horário",
+    )
+    if missing_time or missing_date:
+        st.caption(
+            f"Fora do mapa: {format_integer(missing_time)} registros sem início válido "
+            f"ou fora das faixas (08:00–18:00), e {format_integer(missing_date)} sem data."
+        )
+
+
+def render_team_load(activities: pd.DataFrame) -> None:
+    """Compara carga diária por técnico e identifica desvios relativos à equipe."""
+    summary, daily = workload_summary(activities)
+    if summary.empty:
+        st.info("Não há O.S. com técnico e data para calcular a carga da equipe.")
+        return
+
+    high_count = int(summary["Carga relativa"].eq("Alta").sum())
+    low_count = int(summary["Carga relativa"].eq("Baixa").sum())
+    average_orders = float(daily["O.S. atribuídas"].mean())
+    metrics = st.columns(4)
+    metrics[0].metric("Técnicos analisados", format_integer(len(summary)))
+    metrics[1].metric("O.S. médias / técnico-dia", format_decimal(average_orders))
+    metrics[2].metric("Carga alta", format_integer(high_count))
+    metrics[3].metric("Carga baixa", format_integer(low_count))
+
+    chart_data = summary.head(CHART_ROW_LIMIT)
+    chart_colors = [
+        TOTALE_ORANGE if load == "Alta" else TOTALE_BLUE if load == "Baixa" else TOTALE_NAVY
+        for load in chart_data["Carga relativa"]
+    ]
+    with st.container(border=True):
+        st.subheader("Média de O.S. por dia ativo")
+        st.echarts_chart(
+            {
+                "tooltip": {"trigger": "axis", "axisPointer": {"type": "shadow"}},
+                "grid": {"left": 12, "right": 54, "top": 12, "bottom": 12, "containLabel": True},
+                "xAxis": {"type": "value", "minInterval": 1},
+                "yAxis": {
+                    "type": "category",
+                    "inverse": True,
+                    "data": chart_data["Recurso"].astype(str).tolist(),
+                    "axisLabel": {"width": 180, "overflow": "truncate"},
+                },
+                "series": [
+                    {
+                        "name": "O.S./dia ativo",
+                        "type": "bar",
+                        "data": [
+                            {"value": round(float(value), 2), "itemStyle": {"color": color}}
+                            for value, color in zip(chart_data["O.S./dia ativo"], chart_colors)
+                        ],
+                        "barMaxWidth": 26,
+                        "label": {"show": True, "position": "right", "color": TOTALE_NAVY, "formatter": "{c}"},
+                    }
+                ],
+            },
+            height=chart_height(len(chart_data)),
+            alt="Média de ordens por dia ativo, colorida por faixa de carga relativa",
+        )
+
+    table = summary.rename(
+        columns={"Recurso": "Técnico", "Índice de carga": "Índice vs. equipe"}
+    )
+    st.subheader("Equilíbrio de carga por técnico")
+    team_column_config = {
+        "Técnico": st.column_config.TextColumn("Técnico", width="large", pinned=True),
+        "O.S. totais": st.column_config.NumberColumn("O.S. totais", format="localized"),
+        "O.S./dia ativo": st.column_config.NumberColumn("O.S./dia ativo", format="%.1f"),
+        "Executadas/dia": st.column_config.NumberColumn("Executadas/dia", format="%.1f"),
+        "Índice vs. equipe": st.column_config.ProgressColumn(
+            "Índice vs. equipe",
+            format="percent",
+            min_value=0,
+            max_value=2,
+            color=TOTALE_BLUE,
+            help="100% corresponde à média diária da equipe; valores altos indicam sobrecarga relativa.",
+        ),
+        "Carga relativa": st.column_config.TextColumn("Carga relativa", width="medium"),
+    }
+    render_professional_dataframe(
+        table,
+        column_config=team_column_config,
+        highlight_column="Carga relativa",
+        alt="Carga, produção média e comparação com a média diária da equipe por técnico",
+    )
+    st.caption(
+        "Carga alta = acima de 130% da média diária da equipe; carga baixa = abaixo de 70%. "
+        "É um indicador relativo de alocação, não horas ociosas: para medir capacidade real, "
+        "é necessário informar escala, jornada ou capacidade planejada por técnico."
+    )
+    if len(summary) > CHART_ROW_LIMIT:
+        st.caption(f"O gráfico mostra os {CHART_ROW_LIMIT} técnicos com maior volume; a tabela inclui todos.")
 
 
 def activity_column_config(
@@ -1376,9 +1939,8 @@ def render_activity_list(
     displayed_table = (
         display_table if show_date else display_table.drop(columns=["Data"])
     )
-    st.dataframe(
+    render_professional_dataframe(
         displayed_table,
-        hide_index=True,
         height=520,
         column_config=activity_column_config(show_date, contract_column, baixa_column),
         alt="Atividades filtradas com técnico, status, endereço e horários",
@@ -1427,6 +1989,17 @@ def aplicar_estilo_totale() -> None:
             color: var(--totale-ink);
             font-variant-numeric: tabular-nums;
         }
+        h1, h2, h3 { letter-spacing: -.025em; }
+        [data-testid="stTabs"] [role="tablist"] { gap: .15rem; overflow-x: auto; }
+        [data-testid="stTabs"] button[role="tab"] { color: var(--totale-muted); font-weight: 650; white-space: nowrap; }
+        [data-testid="stTabs"] button[role="tab"][aria-selected="true"] { color: var(--totale-navy); }
+        [data-testid="stTabs"] button[role="tab"][aria-selected="true"]::after { background: var(--totale-orange); }
+        [data-testid="stDownloadButton"] button, [data-testid="stFormSubmitButton"] button {
+            border-color: var(--totale-orange);
+            color: var(--totale-navy);
+            font-weight: 650;
+        }
+        [data-testid="stDownloadButton"] button:hover { border-color: var(--totale-navy); color: var(--totale-navy); }
         [data-testid="stSidebar"] {
             background: var(--totale-navy);
             border-right: 1px solid rgba(255,255,255,.12);
@@ -1663,17 +2236,35 @@ def main() -> None:
     if filtered.empty:
         st.info("Nenhuma atividade encontrada com os filtros selecionados.")
     else:
-        overview_tab, technicians_tab, cities_tab = st.tabs(
-            ["Visão geral", "Produtividade por técnico", "Desempenho por cidade"]
+        executive_tab, team_tab, operations_tab = st.tabs(
+            ["Visão executiva", "Equipe", "Operação"]
         )
-        with overview_tab:
-            render_overview(filtered)
-        with technicians_tab:
-            render_technicians(filtered)
-        with cities_tab:
-            render_cities(filtered)
+        with executive_tab:
+            summary_tab, cities_tab = st.tabs(["Visão geral", "Desempenho por cidade"])
+            with summary_tab:
+                render_overview(filtered)
+            with cities_tab:
+                render_cities(filtered)
 
-    render_activity_list(filtered, show_date, contract_column, baixa_column)
+        with team_tab:
+            productivity_tab, balance_tab = st.tabs(
+                ["Produtividade por técnico", "Carga e equilíbrio"]
+            )
+            with productivity_tab:
+                render_technicians(filtered)
+            with balance_tab:
+                render_team_load(filtered)
+
+        with operations_tab:
+            breaks_tab, demand_tab, activity_list_tab = st.tabs(
+                ["Quebras e motivos", "Demanda por horário", "Lista de O.S."]
+            )
+            with breaks_tab:
+                render_break_dashboard(filtered)
+            with demand_tab:
+                render_demand_heatmap(filtered)
+            with activity_list_tab:
+                render_activity_list(filtered, show_date, contract_column, baixa_column)
 
 
 if __name__ == "__main__":

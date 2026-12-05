@@ -10,16 +10,15 @@ import pandas as pd
 
 STATUS_GROUPS = ("Concluída", "Pendente", "Em rota", "Outros")
 
-# Paleta baseada no Okabe-Ito, que mantém o contraste entre as cores para quem
-# tem daltonismo.
+# Cores Totale nos principais estados; cinza mantém contraste para categorias residuais.
 STATUS_COLORS = {
-    "Concluída": "#009E73",
-    "Pendente": "#E69F00",
-    "Em rota": "#0072B2",
-    "Outros": "#8C8C8C",
+    "Concluída": "#012869",
+    "Pendente": "#F37C04",
+    "Em rota": "#0A48AA",
+    "Outros": "#64748B",
 }
-COMPLETION_COLORS = ("#D55E00", "#F0E442", "#009E73")
-TIME_COLOR = "#56B4E9"
+COMPLETION_COLORS = ("#FDE7D0", "#F37C04", "#012869")
+TIME_COLOR = "#F37C04"
 
 SUMMARY_COLUMNS = (
     "Total",
