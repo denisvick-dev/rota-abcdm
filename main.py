@@ -10,14 +10,10 @@ import pydeck as pdk
 import streamlit as st
 
 from atividades import (
-    ASSET_FLAG_COLUMN,
-    ASSET_JOIN_COLUMNS,
     COMPLETION_COLORS,
-    NOT_LISTED_LABEL,
     STATUS_COLORS,
     TIME_COLOR,
     add_derived_columns,
-    attach_assets,
     city_coordinates,
     completion_color,
     distinct_values,
@@ -655,7 +651,8 @@ def render_projection_page(
     data = activities.copy()
     status_key = data["Status da Atividade"].map(normalize_header)
     excluded = status_key.map(
-        lambda value: any(
+        lambda value: isinstance(value, str)
+        and any(
             marker in value
             for marker in ("cancel", "retorn", "suspens", "nao conclu")
         )
