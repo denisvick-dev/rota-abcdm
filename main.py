@@ -18,8 +18,30 @@ REQUIRED_COLUMNS = [
     "Tipo de Atividade.1",
     "Número da WO",
 ]
-BAIXAS_FILE = Path(__file__).parent / "data" / "baixas.tsv"
+DATA_DIR = Path(__file__).parent / "data"
+BAIXAS_FILE = DATA_DIR / "baixas.tsv"
+ASSETS_FILE = DATA_DIR / "ativos.csv"
+ASSETS_SHEET_URL = (
+    "https://docs.google.com/spreadsheets/d/"
+    "1LQKDcLshC6XSXLBVWaEYSpxrro6uydyU9pwDLc38pEg/edit?gid=1927424162#gid=1927424162"
+)
+ASSET_COLUMNS = [
+    "RE",
+    "Login",
+    "Técnico",
+    "Monitor",
+    "U.N.",
+    "Base",
+    "Situação",
+    "Ultima_Modificacao",
+]
 EMPTY_VALUES = {"", "nan", "none", "null", "<na>"}
+
+st.set_page_config(
+    page_title="Painel ABCDM",
+    page_icon=":material/assignment:",
+    layout="wide",
+)
 
 
 def normalize_header(value: str) -> str:
@@ -63,13 +85,6 @@ def baixa_status(value: str, mapping: dict[str, tuple[str, str]]) -> str:
     key = match.group(1) if match else normalize_header(value.strip())
     return mapping.get(key, ("", "Não mapeado"))[1]
 
-st.set_page_config(
-    page_title="Atividades ABCDM",
-    page_icon=":material/assignment:",
-    layout="wide",
-)
-
-
 @st.cache_data(show_spinner=False)
 def load_activities(contents: bytes) -> pd.DataFrame:
     return pd.read_csv(
@@ -79,6 +94,142 @@ def load_activities(contents: bytes) -> pd.DataFrame:
         keep_default_na=False,
     )
 
+
+@st.cache_data(show_spinner=False)
+def load_assets(contents: bytes) -> pd.DataFrame:
+    return pd.read_csv(
+        BytesIO(contents),
+        encoding="utf-8-sig",
+        dtype=str,
+        keep_default_na=False,
+    )
+
+
+def render_assets_page() -> None:
+    st.title("Lista de ativos", icon=":material/groups:")
+    st.caption("Técnicos, logins, bases e situação cadastral da operação.")
+    uploaded_assets = st.file_uploader(
+        "Atualizar lista com um CSV",
+        type=["csv"],
+        help="Envie a exportação mais recente da aba Ativos da planilha vinculada.",
+        key="assets_csv_uploader",
+    )
+    if uploaded_assets:
+        contents = uploaded_assets.getvalue()
+        source_name = uploaded_assets.name
+    else:
+        contents = ASSETS_FILE.read_bytes()
+        source_name = "snapshot incluído no painel"
+
+    try:
+        assets = load_assets(contents)
+    except (UnicodeDecodeError, pd.errors.ParserError, pd.errors.EmptyDataError) as error:
+        st.error(f"Não foi possível interpretar a lista de ativos: {error}")
+        st.stop()
+
+    missing_asset_columns = [column for column in ASSET_COLUMNS if column not in assets]
+    if missing_asset_columns:
+        st.error(
+            "O CSV não contém as colunas esperadas para a lista de ativos: "
+            + ", ".join(missing_asset_columns)
+        )
+        st.stop()
+
+    for column in ASSET_COLUMNS:
+        assets[column] = assets[column].astype("string").str.strip()
+
+    status_key = assets["Situação"].map(normalize_header)
+    totals = {
+        "Cadastrados": len(assets),
+        "Ativos": int(status_key.eq("ativo").sum()),
+        "Em férias": int(status_key.eq("ferias").sum()),
+        "Afastados / inoperantes": int(status_key.isin(["afastado", "inoperante"]).sum()),
+    }
+    metric_columns = st.columns(4)
+    for column, (label, value) in zip(metric_columns, totals.items()):
+        with column:
+            st.metric(label, f"{value:,}".replace(",", "."))
+
+    situations = sorted(value for value in assets["Situação"].unique() if value)
+    default_situations = [value for value in situations if normalize_header(value) == "ativo"]
+    bases = sorted(value for value in assets["Base"].unique() if value)
+    units = sorted(value for value in assets["U.N."].unique() if value)
+    monitors = sorted(value for value in assets["Monitor"].unique() if value)
+
+    with st.sidebar:
+        st.header("Filtros da lista de ativos")
+        selected_situations = st.multiselect(
+            "Situação", situations, default=default_situations
+        )
+        selected_bases = st.multiselect("Base", bases)
+        selected_units = st.multiselect("U.N.", units)
+        selected_monitors = st.multiselect("Monitor", monitors)
+        asset_search = st.text_input(
+            "Buscar técnico, RE ou login",
+            placeholder="Nome, RE ou login",
+            type="search",
+            key="assets_search",
+        )
+
+    filtered_assets = assets
+    if selected_situations:
+        filtered_assets = filtered_assets[
+            filtered_assets["Situação"].isin(selected_situations)
+        ]
+    if selected_bases:
+        filtered_assets = filtered_assets[filtered_assets["Base"].isin(selected_bases)]
+    if selected_units:
+        filtered_assets = filtered_assets[filtered_assets["U.N."].isin(selected_units)]
+    if selected_monitors:
+        filtered_assets = filtered_assets[filtered_assets["Monitor"].isin(selected_monitors)]
+    if asset_search.strip():
+        search_columns = ["RE", "Login", "Técnico", "Monitor"]
+        search_term = normalize_header(asset_search.strip())
+        matches = filtered_assets[search_columns].apply(
+            lambda column: column.map(normalize_header).str.contains(
+                search_term, regex=False
+            )
+        )
+        filtered_assets = filtered_assets[matches.any(axis=1)]
+
+    st.caption(
+        f"Fonte: {source_name} · {len(filtered_assets)} de {len(assets)} registros"
+        f" · [Abrir planilha original]({ASSETS_SHEET_URL})"
+    )
+    asset_labels = {
+        "RE": "RE",
+        "Login": "Login",
+        "Técnico": "Técnico",
+        "Monitor": "Monitor",
+        "U.N.": "Unidade de negócio",
+        "Base": "Base",
+        "Situação": "Situação",
+        "Ultima_Modificacao": "Última modificação",
+    }
+    asset_table = filtered_assets[ASSET_COLUMNS].rename(columns=asset_labels)
+    st.dataframe(
+        asset_table,
+        hide_index=True,
+        height=560,
+        alt="Lista de técnicos filtrada por situação, base, unidade e monitor",
+    )
+    st.download_button(
+        "Baixar lista filtrada",
+        data=asset_table.to_csv(index=False).encode("utf-8-sig"),
+        file_name="lista_de_ativos_filtrada.csv",
+        mime="text/csv",
+        icon=":material/download:",
+    )
+
+
+selected_page = st.sidebar.radio(
+    "Painel",
+    ["Atividades", "Lista de ativos"],
+    horizontal=True,
+)
+if selected_page == "Lista de ativos":
+    render_assets_page()
+    st.stop()
 
 st.title("Painel de atividades ABCDM", icon=":material/assignment:")
 st.caption("Acompanhamento das ordens de serviço da base TOTALE.")
@@ -215,12 +366,16 @@ completed_count = int(status_values.str.contains("conclu", regex=False).sum())
 pending_count = int(status_values.eq("pendente").sum())
 in_route_count = int(status_values.eq("em rota").sum())
 total_count = len(filtered)
+work_order_values = filtered["Número da WO"].astype("string").str.strip()
+work_order_count = int(work_order_values[work_order_values.ne("")].nunique())
 
-with st.container(horizontal=True):
-    st.metric("Atividades", f"{total_count:,}".replace(",", "."))
-    st.metric("Concluídas", f"{completed_count:,}".replace(",", "."))
-    st.metric("Pendentes", f"{pending_count:,}".replace(",", "."))
-    st.metric("Em rota", f"{in_route_count:,}".replace(",", "."))
+metric_columns = st.columns(5)
+for column, label, value in zip(
+    metric_columns,
+    ["Atividades", "Ordens de serviço (O.S.)", "Concluídas", "Pendentes", "Em rota"],
+    [total_count, work_order_count, completed_count, pending_count, in_route_count],
+):
+    column.metric(label, f"{value:,}".replace(",", "."))
 
 if filtered.empty:
     st.info("Nenhuma atividade encontrada com os filtros selecionados.")
