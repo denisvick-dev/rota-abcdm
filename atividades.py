@@ -170,18 +170,28 @@ def build_asset_index(assets: pd.DataFrame) -> AssetIndex:
     return AssetIndex(index_by("Técnico"), index_by("Login"), index_by("RE"))
 
 
-def attach_assets(summary: pd.DataFrame, assets: pd.DataFrame | None) -> pd.DataFrame:
-    """Junta ao resumo por técnico os dados cadastrais da lista de ativos.
+def attach_assets(
+    summary: pd.DataFrame,
+    assets: pd.DataFrame | None,
+    login_column: str | None = None,
+) -> pd.DataFrame:
+    """Junta os dados cadastrais; o login informado tem prioridade no vínculo.
 
-    Cada técnico é procurado pelo nome, pelo login e pelo RE. Quem não aparece
-    na lista fica marcado como fora da lista e sem dados cadastrais. Sem lista
-    de ativos, o resumo fica como está: quem chama decide o que avisar.
+    Quando há login no resumo, o vínculo usa `Login` da lista de ativos para
+    evitar cruzar homônimos. Só recorre a nome e RE quando o login está vazio,
+    mantendo compatibilidade com bases antigas sem a coluna de login.
     """
     if assets is None:
         return summary
 
     index = build_asset_index(assets)
-    records = [index.lookup(name) for name in summary["Técnico"]]
+    records: list[dict[str, str] | None] = []
+    for _, row in summary.iterrows():
+        login = normalize_person(row.get(login_column, "")) if login_column else ""
+        if login:
+            records.append(index.by_login.get(login))
+        else:
+            records.append(index.lookup(str(row["Técnico"])))
     enriched = summary.copy()
     for column in ASSET_JOIN_COLUMNS:
         enriched[column] = pd.array(

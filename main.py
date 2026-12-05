@@ -1179,9 +1179,20 @@ def render_projection_page(
                 )
 
     monitor_lookup = technician_monitor_lookup()
-    day["_Monitor"] = day["Recurso"].map(
-        lambda value: monitor_lookup.get(normalize_header(str(value).strip()), "Não mapeado")
-    )
+    route_login_column = find_column(list(day.columns), "Login do Técnico")
+
+    def monitor_for_technician(row: pd.Series) -> str:
+        match_values = [
+            row[route_login_column] if route_login_column else "",
+            row["Recurso"],
+        ]
+        for value in match_values:
+            key = normalize_header(str(value).strip())
+            if key in monitor_lookup:
+                return monitor_lookup[key]
+        return "Não mapeado"
+
+    day["_Monitor"] = day.apply(monitor_for_technician, axis=1)
     monitor_rows: list[dict[str, object]] = []
     for monitor, group in day.groupby("_Monitor", dropna=False):
         techs = len(entity_set(group, "Recurso"))
@@ -1354,9 +1365,25 @@ def render_technicians(activities: pd.DataFrame) -> None:
         .fillna("—")
     )
 
-    # Cruza cada técnico das OS com a lista de ativos, por nome, login ou RE.
+    # Prioriza o login enviado na atividade; bases antigas ainda podem cruzar por nome/RE.
     assets = load_asset_snapshot()
-    summary = attach_assets(summary, assets)
+    technician_login_column = find_column(list(activities.columns), "Login do Técnico")
+    login_join_column: str | None = None
+    if technician_login_column:
+        login_values = activities[technician_login_column].astype("string").str.strip()
+        login_rows = activities.loc[
+            login_values.ne("") & ~login_values.str.casefold().isin(EMPTY_VALUES),
+            ["Recurso"],
+        ].copy()
+        login_rows["_LoginAtividade"] = login_values.loc[login_rows.index]
+        login_by_resource = login_rows.drop_duplicates("Recurso").set_index("Recurso")[
+            "_LoginAtividade"
+        ]
+        login_join_column = "_LoginParaJoin"
+        summary[login_join_column] = summary["Técnico"].map(login_by_resource)
+    summary = attach_assets(summary, assets, login_column=login_join_column)
+    if login_join_column:
+        summary = summary.drop(columns=[login_join_column])
     unlisted = (
         summary.loc[summary[ASSET_FLAG_COLUMN] == NOT_LISTED_LABEL, "Técnico"].tolist()
         if assets is not None
@@ -1438,10 +1465,16 @@ def render_technicians(activities: pd.DataFrame) -> None:
         column_config.update(asset_column_config())
         if unlisted:
             st.warning(unlisted_message(unlisted))
+        join_method = (
+            "Login do Técnico ↔ Login"
+            if technician_login_column
+            else "nome/RE (CSV sem Login do Técnico)"
+        )
         st.caption(
             f"Dados cadastrais: {ASSETS_FILE.name} · "
             f"{format_integer(len(summary) - len(unlisted))} de "
             f"{format_integer(len(summary))} técnicos na lista de ativos · "
+            f"Vínculo: {join_method} · "
             f"[Abrir planilha original]({ASSETS_SHEET_URL})"
         )
     technician_table = summary_table(summary, "Técnico", extra_columns, front_columns)
