@@ -1,3 +1,4 @@
+from datetime import datetime
 from io import BytesIO
 from math import cos, log2, radians, sqrt
 from pathlib import Path
@@ -18,6 +19,7 @@ from atividades import (
     TIME_COLOR,
     add_derived_columns,
     attach_assets,
+    build_asset_index,
     city_coordinates,
     completion_color,
     distinct_values,
@@ -26,6 +28,7 @@ from atividades import (
     format_integer,
     format_percent,
     most_frequent_type,
+    normalize_person,
     normalize_time,
     parse_time_to_minutes,
     status_groups,
@@ -231,6 +234,99 @@ def filter_activities(
         lambda column: column.str.contains(search.strip(), case=False, regex=False)
     )
     return filtered[matches.any(axis=1)]
+
+
+TEAM_FILTERS = {
+    "Monitor": "_EquipeMonitor",
+    "Base": "_EquipeBase",
+    "Situação do técnico": "_EquipeSituacao",
+    "Login do técnico": "_EquipeLogin",
+}
+
+
+def add_team_metadata(
+    activities: pd.DataFrame, assets: pd.DataFrame | None
+) -> pd.DataFrame:
+    """Acrescenta metadados da equipe vinculando Login do Técnico a Login."""
+    data = activities.copy()
+    login_column = find_column(list(data.columns), "Login do Técnico")
+    if login_column is None:
+        login_column = find_column(list(data.columns), "Login Técnico")
+
+    if login_column:
+        source_logins = data[login_column].astype("string").str.strip()
+    else:
+        source_logins = pd.Series("", index=data.index, dtype="string")
+
+    asset_index = build_asset_index(assets) if assets is not None else None
+    matched_records: list[dict[str, str] | None] = []
+    for row_index, row in data.iterrows():
+        raw_login = str(source_logins.loc[row_index]).strip()
+        login_key = normalize_person(raw_login)
+        if asset_index is not None and login_key:
+            matched_records.append(asset_index.by_login.get(login_key))
+        elif asset_index is not None:
+            matched_records.append(asset_index.lookup(str(row.get("Recurso", ""))))
+        else:
+            matched_records.append(None)
+
+    def asset_values(column: str) -> list[str]:
+        values: list[str] = []
+        for record in matched_records:
+            value = str(record.get(column, "")).strip() if record else ""
+            values.append(value if value.casefold() not in EMPTY_VALUES else "Sem cadastro")
+        return values
+
+    data["_EquipeLogin"] = [
+        (str(raw).strip() if str(raw).strip().casefold() not in EMPTY_VALUES else "")
+        or (str(record.get("Login", "")).strip() if record else "")
+        or "Não informado"
+        for raw, record in zip(source_logins, matched_records)
+    ]
+    data["_EquipeTecnico"] = [
+        (str(record.get("Técnico", "")).strip() if record else "")
+        or str(resource).strip()
+        or "Sem cadastro"
+        for resource, record in zip(data["Recurso"], matched_records)
+    ]
+    data["_EquipeIdentificador"] = [
+        login
+        if login != "Não informado"
+        else str(resource).strip() or "Não informado"
+        for login, resource in zip(data["_EquipeLogin"], data["Recurso"])
+    ]
+    data["_EquipeMonitor"] = asset_values("Monitor")
+    data["_EquipeBase"] = asset_values("Base")
+    data["_EquipeSituacao"] = asset_values("Situação")
+    return data
+
+
+def render_team_filters(
+    activities: pd.DataFrame, assets_available: bool
+) -> dict[str, list[str]]:
+    """Filtros comuns para acompanhar a rota por equipe, cadastro e login."""
+    selected: dict[str, list[str]] = {}
+    with st.sidebar:
+        st.header("Filtros da equipe")
+        for label, column in TEAM_FILTERS.items():
+            if not assets_available and column != "_EquipeLogin":
+                continue
+            options = sorted(
+                value
+                for value in activities[column].dropna().astype(str).unique()
+                if value.strip() and value.casefold() not in EMPTY_VALUES
+            )
+            if options:
+                values = st.multiselect(
+                    label,
+                    options,
+                    key=f"equipe_{column}",
+                )
+                if values:
+                    selected[column] = values
+        if not assets_available:
+            st.caption("Lista de ativos indisponível; filtros cadastrais não aparecem.")
+    return selected
 
 
 def chart_height(row_count: int) -> int:
@@ -754,8 +850,10 @@ def break_rate(frame: pd.DataFrame, contract_column: str | None) -> tuple[float,
     )
 
 
-def prepare_dashboard_orders(activities: pd.DataFrame) -> pd.DataFrame:
-    """Classifica O.S. para os dashboards analíticos sem depender de um único campo."""
+def prepare_dashboard_orders(
+    activities: pd.DataFrame, *, by_date: bool = False
+) -> pd.DataFrame:
+    """Classifica O.S.; `by_date` conta a mesma O.S. em dias de rota distintos."""
     data = activities.copy()
     work_orders = data["Número da WO"].astype("string").str.strip()
     valid_wo = work_orders.notna() & ~work_orders.str.casefold().isin(EMPTY_VALUES)
@@ -794,7 +892,10 @@ def prepare_dashboard_orders(activities: pd.DataFrame) -> pd.DataFrame:
         {"Pendente": 0, "Improdutiva": 1, "Executada": 2}
     )
     data = data.sort_values("_PrioridadeResultado", ascending=False, kind="stable")
-    data = data.drop_duplicates("_DashboardWO", keep="first").copy()
+    identity_columns = ["_DashboardWO"]
+    if by_date and "Data" in data:
+        identity_columns.insert(0, "Data")
+    data = data.drop_duplicates(identity_columns, keep="first").copy()
 
     reason_column = find_column(list(data.columns), "baixa")
     if "_Baixa" in data:
@@ -876,7 +977,7 @@ def demand_heatmap(activities: pd.DataFrame) -> tuple[pd.DataFrame, int, int]:
 
 def workload_summary(activities: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Carga diária por técnico; limites relativos sinalizam picos e baixa carga."""
-    orders = prepare_dashboard_orders(activities)
+    orders = prepare_dashboard_orders(activities, by_date=True)
     eligible = orders.copy()
     for column in ("Recurso", "Data"):
         eligible[column] = eligible[column].astype("string").str.strip()
@@ -923,6 +1024,289 @@ def workload_summary(activities: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFra
     summary.loc[summary["Índice de carga"].lt(0.7), "Carga relativa"] = "Baixa"
     summary.loc[summary["Índice de carga"].gt(1.3), "Carga relativa"] = "Alta"
     return summary.sort_values("O.S./dia ativo", ascending=False).reset_index(drop=True), daily
+
+
+def management_group_table(
+    orders: pd.DataFrame,
+    dimensions: list[tuple[str, str]],
+    *,
+    count_technicians: bool = False,
+    count_cities: bool = False,
+) -> pd.DataFrame:
+    """Gera O.S. e taxas por data e pelas dimensões escolhidas."""
+    display_columns = [label for label, _ in dimensions]
+    metric_columns = [
+        "O.S. total",
+        "O.S. executadas",
+        "O.S. improdutivas",
+        "O.S. pendentes",
+        "Taxa de conclusão",
+        "Taxa de quebra",
+    ]
+    if count_technicians:
+        metric_columns.append("Técnicos")
+    if count_cities:
+        metric_columns.append("Cidades")
+    if orders.empty:
+        return pd.DataFrame(columns=[*display_columns, *metric_columns])
+
+    group_columns = [column for _, column in dimensions]
+    grouped_orders = orders.copy()
+    for label, column in dimensions:
+        if column not in grouped_orders:
+            grouped_orders[column] = "Não informado"
+        values = grouped_orders[column].astype("string").str.strip()
+        missing_label = "Sem data" if label == "Data" else "Não informado"
+        grouped_orders[column] = values.where(
+            values.notna() & ~values.str.casefold().isin(EMPTY_VALUES), missing_label
+        )
+    rows: list[dict[str, Any]] = []
+    grouping: str | list[str] = group_columns[0] if len(group_columns) == 1 else group_columns
+    for group_key, group in grouped_orders.groupby(grouping, dropna=False, sort=False):
+        keys = group_key if isinstance(group_key, tuple) else (group_key,)
+        record = {
+            label: (str(value).strip() if pd.notna(value) else "Não informado")
+            for (label, _), value in zip(dimensions, keys)
+        }
+        total = count_orders(group)
+        executed = count_orders(
+            group, group["_ResultadoOSError"].eq("Executada")
+        )
+        unproductive = count_orders(
+            group, group["_ResultadoOSError"].eq("Improdutiva")
+        )
+        pending = count_orders(
+            group, group["_ResultadoOSError"].eq("Pendente")
+        )
+        evaluated = executed + unproductive
+        record.update(
+            {
+                "O.S. total": total,
+                "O.S. executadas": executed,
+                "O.S. improdutivas": unproductive,
+                "O.S. pendentes": pending,
+                "Taxa de conclusão": executed / total if total else 0.0,
+                "Taxa de quebra": unproductive / evaluated if evaluated else 0.0,
+            }
+        )
+        if count_technicians:
+            technician_ids = group["_EquipeIdentificador"].astype("string").str.strip()
+            technician_ids = technician_ids[
+                technician_ids.ne("") & ~technician_ids.str.casefold().isin(EMPTY_VALUES)
+            ]
+            record["Técnicos"] = int(technician_ids.nunique())
+        if count_cities:
+            city_values = group["Cidade"].astype("string").str.strip()
+            record["Cidades"] = int(
+                city_values[city_values.ne("") & ~city_values.str.casefold().isin(EMPTY_VALUES)].nunique()
+            )
+        rows.append(record)
+
+    summary = pd.DataFrame(rows, columns=[*display_columns, *metric_columns])
+    if "Data" in summary:
+        summary["_DataOrdenacao"] = pd.to_datetime(
+            summary["Data"], dayfirst=True, errors="coerce"
+        )
+        sort_columns = ["_DataOrdenacao", *[column for column in display_columns if column != "Data"]]
+        summary = summary.sort_values(sort_columns, kind="stable", na_position="last")
+        summary = summary.drop(columns="_DataOrdenacao")
+    return summary.reset_index(drop=True)
+
+
+def management_report_tables(
+    activities: pd.DataFrame,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Resumo diário, por equipe e por cidade para o período carregado."""
+    orders = prepare_dashboard_orders(activities, by_date=True)
+    if orders.empty:
+        empty = pd.DataFrame()
+        return empty, empty, empty
+
+    fallback_values = {
+        "_EquipeMonitor": "Sem cadastro",
+        "_EquipeBase": "Sem cadastro",
+        "_EquipeSituacao": "Sem cadastro",
+        "_EquipeLogin": "Não informado",
+        "_EquipeTecnico": "Sem cadastro",
+        "_EquipeIdentificador": "Não informado",
+    }
+    for column, value in fallback_values.items():
+        if column not in orders:
+            orders[column] = value
+        else:
+            orders[column] = orders[column].astype("string").fillna(value).replace("", value)
+    orders["Data"] = orders["Data"].astype("string").str.strip().replace("", "Sem data")
+
+    daily = management_group_table(
+        orders,
+        [("Data", "Data")],
+        count_technicians=True,
+        count_cities=True,
+    )
+    team = management_group_table(
+        orders,
+        [
+            ("Data", "Data"),
+            ("Monitor", "_EquipeMonitor"),
+            ("Base", "_EquipeBase"),
+            ("Situação do técnico", "_EquipeSituacao"),
+            ("Login do técnico", "_EquipeLogin"),
+            ("Técnico", "_EquipeTecnico"),
+        ],
+    )
+    cities = management_group_table(
+        orders,
+        [("Data", "Data"), ("Cidade", "Cidade")],
+        count_technicians=True,
+    )
+    return daily, team, cities
+
+
+def management_workbook(
+    daily: pd.DataFrame,
+    team: pd.DataFrame,
+    cities: pd.DataFrame,
+    source_name: str,
+    selected_filters: dict[str, list[str]],
+) -> bytes:
+    """Monta um XLSX formatado com abas diária, equipe, cidade e filtros."""
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+
+    filter_names = {
+        **{column: label for label, column in TEAM_FILTERS.items()},
+        "Status da Atividade": "Status da O.S.",
+        "Tipo de Atividade.1": "Tipo de atividade",
+        "Cidade": "Cidade",
+        "_Baixa": "Código de baixa",
+        "_StatusBaixa": "Situação da baixa",
+        "_Busca": "Busca livre",
+    }
+    applied_filters = [
+        {"Filtro": filter_names.get(column, column), "Seleção": ", ".join(values)}
+        for column, values in selected_filters.items()
+        if values
+    ]
+    if not applied_filters:
+        applied_filters = [{"Filtro": "Filtros", "Seleção": "Todos os registros"}]
+    dates = daily["Data"].astype(str).tolist() if "Data" in daily else []
+    period = f"{dates[0]} a {dates[-1]}" if dates else "Sem data"
+    metadata = pd.DataFrame(
+        [
+            {"Item": "Relatório", "Valor": "Acompanhamento da rota diária"},
+            {"Item": "Arquivo", "Valor": source_name},
+            {"Item": "Período", "Valor": period},
+            {"Item": "Gerado em", "Valor": datetime.now().strftime("%d/%m/%Y %H:%M")},
+            *[{"Item": row["Filtro"], "Valor": row["Seleção"]} for row in applied_filters],
+        ]
+    )
+
+    output = BytesIO()
+    sheets = {
+        "Por período": daily,
+        "Por equipe": team,
+        "Por cidade": cities,
+        "Filtros": metadata,
+    }
+    with pd.ExcelWriter(output, engine="openpyxl") as writer:
+        for sheet_name, frame in sheets.items():
+            frame.to_excel(writer, sheet_name=sheet_name, index=False)
+        workbook = writer.book
+        header_fill = PatternFill("solid", fgColor="012869")
+        header_font = Font(color="FFFFFF", bold=True)
+        accent = Side(style="medium", color="F37C04")
+        for worksheet in workbook.worksheets:
+            worksheet.freeze_panes = "A2"
+            worksheet.sheet_view.showGridLines = False
+            worksheet.auto_filter.ref = worksheet.dimensions
+            for cell in worksheet[1]:
+                cell.fill = header_fill
+                cell.font = header_font
+                cell.alignment = Alignment(vertical="center", wrap_text=True)
+                cell.border = Border(bottom=accent)
+            worksheet.row_dimensions[1].height = 30
+            for column_index, cells in enumerate(worksheet.columns, start=1):
+                values = [len(str(cell.value or "")) for cell in cells]
+                width = min(38, max(12, max(values, default=10) + 2))
+                worksheet.column_dimensions[get_column_letter(column_index)].width = width
+                header = str(worksheet.cell(1, column_index).value or "")
+                for cell in list(cells)[1:]:
+                    if "Taxa de" in header:
+                        cell.number_format = "0.0%"
+                    elif header.startswith("O.S.") or header in {"Técnicos", "Cidades"}:
+                        cell.number_format = "#,##0"
+    return output.getvalue()
+
+
+def render_management_summary(
+    activities: pd.DataFrame,
+    source_name: str,
+    selected_filters: dict[str, list[str]],
+) -> None:
+    """Painel executivo de rota diária com exportação multi-aba em XLSX."""
+    daily, team, cities = management_report_tables(activities)
+    if daily.empty:
+        st.info("Não há O.S. com data e identificador para compor o resumo gerencial.")
+        return
+
+    evaluated = int(daily["O.S. executadas"].sum() + daily["O.S. improdutivas"].sum())
+    unproductive = int(daily["O.S. improdutivas"].sum())
+    total_orders = int(daily["O.S. total"].sum())
+    break_percent = unproductive / evaluated if evaluated else 0.0
+    dates = daily["Data"].astype(str).tolist()
+    metric_columns = st.columns(4)
+    metric_columns[0].metric("Período", f"{dates[0]} a {dates[-1]}")
+    metric_columns[1].metric("Dias de rota", format_integer(len(daily)))
+    metric_columns[2].metric("O.S. no período", format_integer(total_orders))
+    metric_columns[3].metric("Quebra acumulada", format_percent(break_percent))
+    st.caption(
+        "Cada data representa uma rota diária do arquivo carregado. "
+        "A planilha exportada inclui abas por período, equipe e cidade."
+    )
+
+    report_views = {
+        "Por período": daily,
+        "Por equipe": team,
+        "Por cidade": cities,
+    }
+    selected_view = st.selectbox(
+        "Visualizar resumo",
+        list(report_views),
+        key="management_report_view",
+    )
+    table = report_views[selected_view]
+    report_columns: dict[str, Any] = {}
+    for column in table.columns:
+        if column == "Data":
+            report_columns[column] = st.column_config.TextColumn(column, width="medium", pinned=True)
+        elif column == "Taxa de conclusão":
+            report_columns[column] = st.column_config.ProgressColumn(
+                column, format="percent", min_value=0, max_value=1, color=TOTALE_BLUE
+            )
+        elif column == "Taxa de quebra":
+            report_columns[column] = st.column_config.ProgressColumn(
+                column, format="percent", min_value=0, max_value=1, color=TOTALE_ORANGE
+            )
+        elif column.startswith("O.S.") or column in {"Técnicos", "Cidades"}:
+            report_columns[column] = st.column_config.NumberColumn(
+                column, format="localized", width="medium"
+            )
+        else:
+            report_columns[column] = st.column_config.TextColumn(column, width="medium")
+    render_professional_dataframe(
+        table,
+        column_config=report_columns,
+        alt=f"Resumo gerencial de acompanhamento diário {selected_view.lower()}",
+    )
+
+    report = management_workbook(daily, team, cities, source_name, selected_filters)
+    st.download_button(
+        "Baixar relatório gerencial Excel",
+        data=report,
+        file_name="relatorio_gerencial_rota_diaria.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        icon=":material/download:",
+    )
 
 
 def technician_monitor_lookup() -> dict[str, str]:
@@ -2179,32 +2563,39 @@ def main() -> None:
     activities = prepared.data
     contract_column = prepared.contract_column
     baixa_column = prepared.baixa_column
+    team_assets = load_asset_snapshot()
+    activities = add_team_metadata(activities, team_assets)
+    team_selections = render_team_filters(activities, team_assets is not None)
+    team_filtered = filter_activities(activities, team_selections, "", [])
+
     if selected_page == "Acompanhamento e projeção":
-        render_projection_page(activities, contract_column, baixa_column, uploaded_file.name)
+        render_projection_page(
+            team_filtered, contract_column, baixa_column, uploaded_file.name
+        )
         return
 
     statuses = sorted(
-        status for status in activities["Status da Atividade"].unique() if status
+        status for status in team_filtered["Status da Atividade"].unique() if status
     )
     activity_types = sorted(
         activity_type
-        for activity_type in activities["Tipo de Atividade.1"].unique()
+        for activity_type in team_filtered["Tipo de Atividade.1"].unique()
         if activity_type
     )
-    cities = sorted(city for city in activities["Cidade"].unique() if city)
+    cities = sorted(city for city in team_filtered["Cidade"].unique() if city)
 
     with st.sidebar:
-        st.header("Filtros")
+        st.header("Filtros da rota")
         selected_statuses = st.multiselect("Status", statuses)
         selected_types = st.multiselect("Tipo de atividade", activity_types)
         selected_cities = st.multiselect("Cidade", cities)
         selected_baixas = (
-            st.multiselect("Código de baixa", sorted(activities["_Baixa"].unique()))
+            st.multiselect("Código de baixa", sorted(team_filtered["_Baixa"].unique()))
             if baixa_column
             else []
         )
         selected_baixa_statuses = (
-            st.multiselect("Situação da baixa", sorted(activities["_StatusBaixa"].unique()))
+            st.multiselect("Situação da baixa", sorted(team_filtered["_StatusBaixa"].unique()))
             if baixa_column
             else []
         )
@@ -2234,7 +2625,10 @@ def main() -> None:
     if baixa_column:
         searchable_columns.append("_Baixa")
 
-    filtered = filter_activities(activities, selections, search, searchable_columns)
+    filtered = filter_activities(team_filtered, selections, search, searchable_columns)
+    report_filters = {**team_selections, **selections}
+    if search.strip():
+        report_filters["_Busca"] = [search.strip()]
 
     date_values = [
         value for value in activities["Data"].unique() if value and value.strip()
@@ -2274,11 +2668,17 @@ def main() -> None:
             ["Visão executiva", "Equipe", "Operação"]
         )
         with executive_tab:
-            summary_tab, cities_tab = st.tabs(["Visão geral", "Desempenho por cidade"])
+            summary_tab, cities_tab, management_tab = st.tabs(
+                ["Visão geral", "Desempenho por cidade", "Resumo para gestão"]
+            )
             with summary_tab:
                 render_overview(filtered)
             with cities_tab:
                 render_cities(filtered)
+            with management_tab:
+                render_management_summary(
+                    filtered, uploaded_file.name, report_filters
+                )
 
         with team_tab:
             productivity_tab, balance_tab = st.tabs(
