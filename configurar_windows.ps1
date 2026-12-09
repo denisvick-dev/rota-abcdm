@@ -39,7 +39,31 @@ foreach ($comando in @("python", "py", "python3")) {
     }
 }
 if (-not $python) {
-    Escrever "ERRO: Python 3 não encontrado. Instale em https://python.org (marque 'Add python.exe ao PATH')." "Red"
+    # Instalações que costumam ficar fora do PATH.
+    $candidatos = @(
+        (Join-Path $LocalAppData "Programs\Python"),
+        (Join-Path $env:ProgramFiles "Python"),
+        (Join-Path $env:USERPROFILE "anaconda3"),
+        (Join-Path $env:USERPROFILE "miniconda3"),
+        (Join-Path $pastaProjeto ".venv\Scripts"),
+        (Join-Path $pastaProjeto "venv\Scripts")
+    )
+    foreach ($base in $candidatos) {
+        if ($python) { break }
+        if (-not (Test-Path $base)) { continue }
+        $exe = Join-Path $base "python.exe"
+        if (Test-Path $exe) { $python = $exe; break }
+        $achado = Get-ChildItem -Path $base -Directory -ErrorAction SilentlyContinue |
+            Sort-Object Name -Descending |
+            ForEach-Object { Join-Path $_.FullName "python.exe" } |
+            Where-Object { Test-Path $_ } | Select-Object -First 1
+        if ($achado) { $python = $achado }
+    }
+}
+if (-not $python) {
+    Escrever "ERRO: Python 3 não encontrado." "Red"
+    Escrever "Instale em um comando:  winget install -e --id Python.Python.3.12" "Yellow"
+    Escrever 'Ou em https://python.org marcando "Add python.exe ao PATH".' "Yellow"
     exit 1
 }
 $pythonw = Join-Path (Split-Path -Parent $python) "pythonw.exe"

@@ -483,3 +483,61 @@ def test_painel_sincroniza_da_origem_sem_tarefa_agendada(tmp_path):
     assert "segunda: Base Diária 09-12-2026.csv" in saida, saida
     assert "excecoes: []" in saida, saida
     assert (projeto / "data" / "base_diaria" / "Base Diária 09-12-2026.csv").exists()
+
+
+# ---- scripts do Windows: procura do Python --------------------------------
+
+PROJECT = PANEL_PATH.parent
+
+
+def ler(nome: str) -> str:
+    return (PROJECT / nome).read_text(encoding="utf-8")
+
+
+def test_bat_procura_python_em_varios_lugares():
+    bat = ler("configurar_base_diaria.bat")
+    # PATH, launcher py, instalações do usuário, Program Files, Anaconda e venv.
+    assert "where python" in bat
+    assert "where py" in bat
+    assert "%LocalAppData%\\Programs\\Python" in bat
+    assert "%ProgramFiles%\\Python" in bat
+    assert "anaconda3" in bat
+    assert ".venv\\Scripts\\python.exe" in bat
+    # Testa o python de verdade (a Microsoft Store cria um "python" falso no PATH).
+    assert '-c "import sys"' in bat
+    # Aceita o caminho do Python como primeiro argumento.
+    assert 'if exist "%~1" set "PY=%~1"' in bat
+
+
+def test_bat_instala_bibliotecas_e_abre_o_painel_com_o_python_encontrado():
+    bat = ler("configurar_base_diaria.bat")
+    assert "import streamlit, pandas, pydeck, openpyxl" in bat
+    assert '-m pip install -r "%~dp0requirements.txt"' in bat
+    assert 'start "" "%PY%" -m streamlit run main.py' in bat
+    assert '"%PY%" robo.py --configurar' in bat
+
+
+def test_bat_de_erro_sugere_winget_e_caminho_manual():
+    bat = ler("configurar_base_diaria.bat")
+    assert "winget install -e --id Python.Python.3.12" in bat
+    assert 'configurar_base_diaria.bat "C:\\caminho\\python.exe"' in bat
+    assert "Add python.exe to PATH" in bat
+
+
+def test_instalador_python_usa_winget_com_fallback_para_o_site():
+    script = ler("instalar_python.bat")
+    assert "winget install -e --id Python.Python.3.12" in script
+    assert "https://www.python.org/downloads/" in script
+
+
+def test_script_ps1_aceita_python_em_parametro():
+    script = ler("instalar_tarefa_windows.ps1")
+    assert 'param([string]$Python = "")' in script
+    assert 'Join-Path (Split-Path -Parent $Python) "pythonw.exe"' in script
+
+
+def test_ps1_principal_procura_python_fora_do_path():
+    script = ler("configurar_windows.ps1")
+    assert "winget install -e --id Python.Python.3.12" in script
+    assert "Programs\\Python" in script
+    assert "anaconda3" in script
