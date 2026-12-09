@@ -309,6 +309,24 @@ def test_calibrate_sem_candidatas_devolve_none(tmp_path, monkeypatch):
     assert robo.calibrate() is None
 
 
+def test_run_calibra_pasta_configurada_que_nao_existe(tmp_path, monkeypatch):
+    perfil = tmp_path / "perfil"
+    pasta = perfil / "OneDrive - TOTALE TECNOLOGIA" / "Área de Trabalho" / "Base Diária"
+    pasta.mkdir(parents=True)
+    make_file(pasta, "base 09-12.csv", 5)
+    monkeypatch.setenv("HOME", str(perfil))
+    monkeypatch.delenv("USERPROFILE", raising=False)
+    monkeypatch.delenv("PUBLIC", raising=False)
+
+    result = robo.run(
+        tmp_path / "pasta-antiga",
+        destination=tmp_path / "destino",
+    )
+
+    assert result.source.path.name == "base 09-12.csv"
+    assert (tmp_path / "destino" / "base 09-12.csv").exists()
+
+
 def test_calibrate_respeita_pasta_informada(tmp_path):
     pasta = tmp_path / "Base Diária"
     pasta.mkdir()

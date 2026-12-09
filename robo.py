@@ -450,6 +450,9 @@ def run(
     """
     started_at = datetime.now(timezone.utc)
     source_folder = base_folder_from(str(folder) if folder else None)
+    resolved_source = calibrate(source_folder)
+    if resolved_source is not None:
+        source_folder = resolved_source
     destination_folder = destination_folder_from(str(destination) if destination else None)
     extra_folders = extra_folders_from(extra_folders)
 

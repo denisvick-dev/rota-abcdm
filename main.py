@@ -848,6 +848,17 @@ def robot_config() -> tuple[Path, Path, list[str], str | None]:
     except robo.RobotError as error:
         # Ex.: variável de ambiente do Windows ausente no servidor Linux do painel.
         return Path(""), robo.destination_folder_from(robo.DEFAULT_DESTINATION_FOLDER), extra, str(error)
+    resolved = robo.calibrate(folder)
+    if resolved is not None:
+        folder = resolved
+    elif not folder.is_dir():
+        return (
+            folder,
+            destination,
+            extra,
+            f"A pasta da base diária não foi encontrada: {folder}. "
+            "Confira se o OneDrive está sincronizado e se o caminho está correto.",
+        )
     return folder, destination, extra, None
 
 
