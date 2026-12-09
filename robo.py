@@ -630,6 +630,15 @@ def configure(
     }
 
 
+def help_text(text: str) -> str:
+    """Texto de ajuda seguro para o argparse.
+
+    O argparse interpola "%%" nos textos de ajuda; como os caminhos padrão usam
+    %USERPROFILE%, é preciso escapar para não quebrar com "badly formed help string".
+    """
+    return text.replace("%", "%%")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Busca a base diária mais recente e copia para a pasta local.",
@@ -637,12 +646,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--pasta",
         dest="folder",
-        help=f"Pasta da base diária (padrão: {DEFAULT_BASE_FOLDER}).",
+        help=help_text(f"Pasta da base diária (padrão: {DEFAULT_BASE_FOLDER})."),
     )
     parser.add_argument(
         "--destino",
         dest="destination",
-        help=f"Pasta da cópia local (padrão: {DEFAULT_DESTINATION_FOLDER}).",
+        help=help_text(f"Pasta da cópia local (padrão: {DEFAULT_DESTINATION_FOLDER})."),
     )
     parser.add_argument(
         "--sem-copiar",
@@ -664,7 +673,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--intervalo",
         dest="interval",
-        help=f"Segundos entre as verificações do modo automático (padrão: {DEFAULT_INTERVAL_SECONDS}).",
+        help=help_text(
+            f"Segundos entre as verificações do modo automático "
+            f"(padrão: {DEFAULT_INTERVAL_SECONDS})."
+        ),
     )
     parser.add_argument(
         "--automatico",
@@ -689,7 +701,10 @@ def build_parser() -> argparse.ArgumentParser:
         dest="panel_interval",
         type=int,
         default=DEFAULT_PANEL_INTERVAL,
-        help=f"Segundos entre as verificações automáticas do painel (padrão: {DEFAULT_PANEL_INTERVAL}).",
+        help=help_text(
+            f"Segundos entre as verificações automáticas do painel "
+            f"(padrão: {DEFAULT_PANEL_INTERVAL})."
+        ),
     )
     return parser
 

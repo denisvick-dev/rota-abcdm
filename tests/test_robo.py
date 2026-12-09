@@ -541,3 +541,40 @@ def test_ps1_principal_procura_python_fora_do_path():
     assert "winget install -e --id Python.Python.3.12" in script
     assert "Programs\\Python" in script
     assert "anaconda3" in script
+
+
+# ---- argparse e textos com "%" (regressão: badly formed help string) ----
+
+def test_parser_formata_ajuda_com_caminho_percentual():
+    """O caminho padrão tem %USERPROFILE%: o help precisa escapar o %."""
+    parser = robo.build_parser()
+    ajuda = parser.format_help()  # no Python 3.14 isso falhava com ValueError
+
+    assert "%USERPROFILE%" in ajuda
+    assert "{USERPROFILE}" not in ajuda
+
+
+def test_parser_aceita_argumentos_com_caminho_percentual():
+    args = robo.build_parser().parse_args(
+        ["--configurar", "--pasta", r"%USERPROFILE%\Base Diária", "--intervalo-painel", "30"]
+    )
+    assert args.configure is True
+    assert args.folder == r"%USERPROFILE%\Base Diária"
+    assert args.panel_interval == 30
+
+
+def test_parser_com_caminho_padrao_personalizado(monkeypatch):
+    monkeypatch.setattr(robo, "DEFAULT_BASE_FOLDER", r"%USERPROFILE%\OneDrive 100%\Base Diária")
+    parser = robo.build_parser()
+    assert "100%" in parser.format_help()
+
+
+def test_ajuda_do_robo_escapa_todos_os_porcentos():
+    assert robo.help_text("100% de %USERPROFILE%") == "100%% de %%USERPROFILE%%"
+
+
+def test_main_mostra_ajuda_sem_erro(capsys):
+    with pytest.raises(SystemExit) as excinfo:
+        robo.main(["--help"])
+    assert excinfo.value.code == 0
+    assert "--configurar" in capsys.readouterr().out
