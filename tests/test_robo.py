@@ -261,3 +261,163 @@ def test_painel_carrega_a_base_do_robo_automaticamente(tmp_path, monkeypatch):
         assert at.session_state["robot_sent_source"] == "robo"
     finally:
         alvo.unlink(missing_ok=True)
+
+
+# ---- configuração da máquina (calibração + secrets.toml) ----
+
+def test_calibrate_ignora_caminho_padrao_e_acha_area_de_trabalho(tmp_path, monkeypatch):
+    perfil = tmp_path / "perfil"
+    pasta = perfil / "OneDrive - TOTALE TECNOLOGIA" / "Área de Trabalho" / "Base Diária"
+    pasta.mkdir(parents=True)
+    make_file(pasta, "base 02-12.csv", 5)
+    monkeypatch.setenv("HOME", str(perfil))
+    monkeypatch.delenv("USERPROFILE", raising=False)
+    monkeypatch.delenv("PUBLIC", raising=False)
+
+    assert robo.calibrate() == pasta
+
+
+def test_calibrate_aceita_desktop_sem_acento(tmp_path, monkeypatch):
+    perfil = tmp_path / "perfil"
+    pasta = perfil / "OneDrive - Contoso" / "Desktop" / "Base Diária"
+    pasta.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(perfil))
+    monkeypatch.delenv("USERPROFILE", raising=False)
+    monkeypatch.delenv("PUBLIC", raising=False)
+
+    assert robo.calibrate() == pasta
+
+
+def test_calibrate_prefere_pasta_com_planilhas(tmp_path, monkeypatch):
+    perfil = tmp_path / "perfil"
+    vazia = perfil / "OneDrive - A" / "Área de Trabalho" / "Base Diária"
+    com_arquivos = perfil / "OneDrive - B" / "Área de Trabalho" / "Base Diária"
+    vazia.mkdir(parents=True)
+    com_arquivos.mkdir(parents=True)
+    make_file(com_arquivos, "base 02-12.csv", 5)
+    monkeypatch.setenv("HOME", str(perfil))
+    monkeypatch.delenv("USERPROFILE", raising=False)
+    monkeypatch.delenv("PUBLIC", raising=False)
+
+    assert robo.calibrate() == com_arquivos
+
+
+def test_calibrate_sem_candidatas_devolve_none(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("USERPROFILE", raising=False)
+    monkeypatch.delenv("PUBLIC", raising=False)
+    assert robo.calibrate() is None
+
+
+def test_calibrate_respeita_pasta_informada(tmp_path):
+    pasta = tmp_path / "Base Diária"
+    pasta.mkdir()
+    assert robo.calibrate(str(pasta)) == pasta
+
+
+def test_pasta_padrao_usa_home_quando_userprofile_falta(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("USERPROFILE", raising=False)
+    resolved = robo.base_folder_from()
+    assert str(resolved).startswith(str(tmp_path))
+
+
+def test_write_panel_settings_preserva_outras_secoes(tmp_path):
+    import tomllib
+
+    secrets = tmp_path / "secrets.toml"
+    original = '[gcp_service_account]\ntype = "service_account"\n\n[usuarios.denis]\nsenha = "x"\n'
+    secrets.write_text(original, encoding="utf-8")
+
+    robo.write_panel_settings(
+        r"C:\Users\denis.vick\OneDrive - TOTALE TECNOLOGIA\Área de Trabalho\Base Diária",
+        secrets_path=secrets,
+        interval=90,
+    )
+    data = tomllib.loads(secrets.read_text(encoding="utf-8"))
+
+    assert data["usuarios"]["denis"]["senha"] == "x"
+    assert data["gcp_service_account"]["type"] == "service_account"
+    assert data["robo"]["intervalo_painel"] == 90
+    assert data["robo"]["pasta_base_diaria"].endswith(r"Base Diária")
+
+
+def test_write_panel_settings_nao_duplica_secao_robo(tmp_path):
+    import tomllib
+
+    secrets = tmp_path / "secrets.toml"
+    secrets.write_text("[robo]\npasta_base_diaria = \"antiga\"\n", encoding="utf-8")
+
+    robo.write_panel_settings(r"C:\Nova\Base Diária", secrets_path=secrets, interval=30)
+
+    text = secrets.read_text(encoding="utf-8")
+    assert text.count("[robo]") == 1
+    data = tomllib.loads(text)
+    assert data["robo"]["pasta_base_diaria"].endswith(r"Base Diária")
+    assert data["robo"]["intervalo_painel"] == 30
+
+
+def test_configure_copia_e_grava_configuracao(tmp_path, monkeypatch):
+    perfil = tmp_path / "perfil"
+    pasta = perfil / "OneDrive - TOTALE TECNOLOGIA" / "Área de Trabalho" / "Base Diária"
+    pasta.mkdir(parents=True)
+    make_file(pasta, "base 02-12.csv", 5)
+    monkeypatch.setenv("HOME", str(perfil))
+    monkeypatch.delenv("USERPROFILE", raising=False)
+    monkeypatch.delenv("PUBLIC", raising=False)
+    secrets = tmp_path / "secrets.toml"
+    secrets.write_text("[usuarios.denis]\nsenha = \"x\"\n", encoding="utf-8")
+
+    summary = robo.configure(
+        None,
+        destination=tmp_path / "destino",
+        panel_interval=45,
+        secrets_path=secrets,
+    )
+
+    assert summary["pasta"] == str(pasta)
+    assert summary["arquivo"] == "base 02-12.csv"
+    assert (tmp_path / "destino" / "base 02-12.csv").exists()
+    assert "intervalo_painel = 45" in secrets.read_text(encoding="utf-8")
+
+
+def test_configure_sem_pasta_da_erro_com_dica(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("USERPROFILE", raising=False)
+    monkeypatch.delenv("PUBLIC", raising=False)
+
+    exit_code = robo.main(["--configurar", "--destino", str(tmp_path / "destino")])
+
+    assert exit_code == 1
+    assert "--pasta" in capsys.readouterr().err
+
+
+def test_cli_configurar_tambem_aceita_sem_copiar(tmp_path, monkeypatch, capsys):
+    perfil = tmp_path / "perfil"
+    pasta = perfil / "OneDrive - X" / "Área de Trabalho" / "Base Diária"
+    pasta.mkdir(parents=True)
+    make_file(pasta, "base 02-12.csv", 5)
+    monkeypatch.setenv("HOME", str(perfil))
+    monkeypatch.delenv("USERPROFILE", raising=False)
+    monkeypatch.delenv("PUBLIC", raising=False)
+    destino = tmp_path / "destino"
+
+    secrets = tmp_path / "secrets.toml"
+    secrets.write_text("[usuarios.denis]\nsenha = \"x\"\n", encoding="utf-8")
+    # A CLI grava na secrets.toml real do projeto: isola para não alterar o painel.
+    original = robo.write_panel_settings
+    def gravar_no_tmp(folder, **kwargs):
+        kwargs.pop("secrets_path", None)
+        return original(folder, secrets_path=secrets, **kwargs)
+
+    monkeypatch.setattr(robo, "write_panel_settings", gravar_no_tmp)
+
+    exit_code = robo.main(
+        ["--configurar", "--sem-copiar", "--destino", str(destino),
+         "--pasta", str(pasta), "--intervalo-painel", "15"]
+    )
+
+    saida = capsys.readouterr()
+    assert exit_code == 0
+    assert "Pasta da Base Diária" in saida.out
+    assert not (destino / "base 02-12.csv").exists()
