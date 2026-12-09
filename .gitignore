@@ -1,8 +1,0 @@
-# Python
-__pycache__/
-*.py[cod]
-.pytest_cache/
-
-# Cópias locais da Base Diária feitas pelo robô (cada usuário gera a sua)
-data/base_diaria/*
-!data/base_diaria/base_diaria_exemplo.csv
