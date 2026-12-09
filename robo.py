@@ -24,6 +24,7 @@ import re
 import shutil
 import sys
 import time
+import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -38,6 +39,7 @@ DESTINATION_ENV = "ROTA_BASE_DIARIA_DESTINO"
 EXTRA_FOLDERS_ENV = "ROTA_BASE_DIARIA_EXTRAS"
 INTERVAL_ENV = "ROTA_BASE_DIARIA_INTERVALO"
 DEFAULT_INTERVAL_SECONDS = 300
+DEFAULT_PANEL_INTERVAL = 60
 LOG_FILE_NAME = "robo_base_diaria.log"
 SUPPORTED_EXTENSIONS = (".csv", ".xlsx")
 # Arquivos que o Excel e o LibreOffice deixam abertos enquanto a planilha é editada.
@@ -88,6 +90,9 @@ def expand_path(raw: str) -> Path:
     def windows_var(match: re.Match[str]) -> str:
         name = match.group(1)
         value = os.environ.get(name)
+        if not value and name.casefold() == "userprofile":
+            # Redundância para quando o painel roda com um ambiente reduzido.
+            value = os.environ.get("HOME") or str(Path.home())
         if not value:
             raise RobotError(
                 f"A variável de ambiente {name} do caminho da base não está "
@@ -138,6 +143,111 @@ def is_temporary(file_name: str) -> bool:
     """Indica se o nome é de um arquivo temporário criado pelo editor de planilhas."""
     lowered = file_name.casefold()
     return lowered.startswith(TEMPORARY_PREFIXES) or lowered.endswith(TEMPORARY_SUFFIXES)
+
+
+# Nomes usados pela pasta de trabalho no OneDrive (PT-BR e EN, com ou sem acento).
+DESKTOP_FOLDER_NAMES = ("Área de Trabalho", "Area de Trabalho", "Desktop")
+ONEDRIVE_NAME_PREFIXES = ("onedrive", "sharepoint", "microsoft teams")
+CALIBRATION_FILE_LIMIT = 50
+
+
+def is_planilha(file_name: str) -> bool:
+    """Arquivo que o robô aceita: CSV/XLSX e não temporário."""
+    return (
+        not is_temporary(file_name)
+        and Path(file_name).suffix.casefold() in SUPPORTED_EXTENSIONS
+    )
+
+
+def _search_roots() -> list[Path]:
+    """Pastas onde procurar candidatas: HOME, perfil do Windows e raízes do OneDrive."""
+    roots: list[Path] = []
+
+    def add(path: Path | None) -> None:
+        if path and path.is_dir() and path not in roots:
+            roots.append(path)
+
+    home = os.environ.get("HOME") or os.environ.get("USERPROFILE") or str(Path.home())
+    add(Path(home))
+    userprofile = os.environ.get("USERPROFILE")
+    if userprofile and os.path.isdir(userprofile):
+        add(Path(userprofile))
+    public = os.environ.get("PUBLIC")
+    if public:
+        for entry in _safe_entries(Path(public)):
+            if entry.is_dir() and any(
+                entry.name.casefold().startswith(prefix) for prefix in ONEDRIVE_NAME_PREFIXES
+            ):
+                add(entry)
+    return roots
+
+
+def normalize_folder(name: str) -> str:
+    """Nome de pasta em minúsculas, sem acento e sem pontuação, para comparar."""
+    decomposed = unicodedata.normalize("NFKD", name)
+    sem_acento = "".join(char for char in decomposed if not unicodedata.combining(char))
+    return " ".join(sem_acento.casefold().split())
+
+
+def _safe_entries(folder: Path) -> list[Path]:
+    try:
+        return list(folder.iterdir())
+    except OSError:
+        return []
+
+
+def calibrate(folder: Path | str | None = None) -> Path | None:
+    """Descobre a pasta da base diária no Windows quando o caminho padrão não existe.
+
+    Procura abaixo do perfil do usuário por pastas chamadas "Base Diária" que
+    estejam dentro de "Área de Trabalho"/"Desktop", aceitando ainda variações do
+    nome do OneDrive. Devolve o melhor caminho encontrado ou None.
+    """
+    if folder not in (None, ""):
+        candidate = expand_path(str(folder))
+        if candidate.is_dir():
+            return candidate
+
+    found: list[Path] = []
+    seen: set[Path] = set()
+
+    def consider(candidate: Path) -> None:
+        if candidate.is_dir() and candidate.resolve() not in seen:
+            seen.add(candidate.resolve())
+            found.append(candidate)
+
+    def add_from(directory: Path) -> None:
+        visible = _safe_entries(directory)
+        for entry in visible:
+            if entry.is_dir() and normalize_folder(entry.name) == "base diaria":
+                consider(entry)
+        for entry in visible:
+            if not entry.is_dir() or not entry.name.casefold().startswith("onedrive"):
+                continue
+            for desktop in DESKTOP_FOLDER_NAMES:
+                consider(entry / desktop / "Base Diária")
+
+    for root in _search_roots():
+        add_from(root)
+        # Caminhos como C:\Users\<user>\OneDrive - ... já aparecem acima; a
+        # segunda passada cobre usuários em outra pasta (ex.: C:\Users).
+        if normalize_folder(root.name) in {"users", "usuarios"}:
+            for user_folder in _safe_entries(root):
+                if user_folder.is_dir():
+                    add_from(user_folder)
+
+    def score(path: Path) -> tuple[int, float, int]:
+        files = [
+            entry
+            for entry in _safe_entries(path)
+            if entry.is_file() and is_planilha(entry.name)
+        ]
+        newest = max((entry.stat().st_mtime for entry in files), default=0.0)
+        return (1 if files else 0, newest, len(files))
+
+    if not found:
+        return None
+    return max(found, key=score)
 
 
 def list_candidates(folder: Path) -> list[BaseFile]:
@@ -224,6 +334,77 @@ def copy_latest(
         raise RobotError(
             f"Não foi possível copiar {source.path.name} para {destination}: {error}"
         ) from error
+    return target
+
+
+def write_panel_settings(
+    folder: Path | str,
+    *,
+    extra_folders: Sequence[str] = (),
+    interval: int = DEFAULT_PANEL_INTERVAL,
+    secrets_path: Path | str | None = None,
+) -> Path:
+    """Grava (ou atualiza) a seção [robo] da secrets.toml usada pelo painel.
+
+    No Windows o caminho fica absoluto; a variável %USERPROFILE% é preferida
+    quando a pasta está dentro do perfil do usuário, para o arquivo continuar
+    válido se a pasta pessoal mudar. As demais seções (usuários e credenciais
+    do Google) são preservadas exatamente como estavam.
+    """
+    text = str(folder).strip().strip('"')
+    profile = os.environ.get("USERPROFILE") or os.environ.get("HOME")
+    if profile and text.casefold().startswith(profile.rstrip("\\/").casefold()):
+        text = "%USERPROFILE%" + text[len(profile) :]
+    # No TOML cada barra invertida precisa ser escrita em dobro.
+    toml_path = text.replace(chr(92), chr(92) * 2)
+
+    def block() -> str:
+        lines = ["[robo]"]
+        lines.append(
+            "# Pasta da Base Diária no OneDrive (%USERPROFILE% evita fixar o usuário do Windows)."
+        )
+        lines.append(
+            "# No TOML, barra invertida precisa ser escrita em dobro (ou use barra normal)."
+        )
+        lines.append(f'pasta_base_diaria = "{toml_path}"')
+        lines.append(
+            "# Pastas alternativas: o OneDrive às vezes troca Area de Trabalho por Desktop."
+        )
+        extras = [str(item).strip() for item in extra_folders if str(item).strip()]
+        if extras:
+            lines.append("pastas_extras = [")
+            for item in extras:
+                extra_path = item.replace(chr(92), chr(92) * 2)
+                lines.append(f'    "{extra_path}",')
+            lines.append("]")
+        else:
+            lines.append("pastas_extras = []")
+        lines.append(
+            "# Pasta local que recebe a copia da planilha mais recente usada pelo painel."
+        )
+        lines.append('pasta_destino = "data/base_diaria"')
+        lines.append(
+            "# Atualiza o painel sozinho: carrega automaticamente a base copiada pelo robo"
+        )
+        lines.append("# e confere a pasta a cada N segundos (minimo de 15).")
+        lines.append("atualizacao_automatica = true")
+        lines.append(f"intervalo_painel = {int(interval)}")
+        return "\n".join(lines) + "\n"
+
+    target = Path(secrets_path) if secrets_path else Path(__file__).resolve().parent / ".streamlit" / "secrets.toml"
+    if target.exists():
+        original = target.read_text(encoding="utf-8")
+        # Remove a seção [robo] antiga (do cabeçalho até a próxima seção).
+        pattern = re.compile(
+            r"^[ \t]*\[robo\][ \t]*(?:#[^\n]*)?\n.*?(?=^[ \t]*\[|\Z)",
+            re.MULTILINE | re.DOTALL,
+        )
+        cleaned = pattern.sub("", original).rstrip()
+        content = (cleaned + "\n\n" if cleaned else "") + block()
+    else:
+        content = block()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content, encoding="utf-8")
     return target
 
 
@@ -411,6 +592,41 @@ def watch(
         time.sleep(seconds)
 
 
+def configure(
+    folder: Path | str | None = None,
+    *,
+    destination: Path | str | None = None,
+    extra_folders: Sequence[str] = (),
+    panel_interval: int = DEFAULT_PANEL_INTERVAL,
+    secrets_path: Path | str | None = None,
+    copy: bool = True,
+) -> dict:
+    """Configura o robô na máquina: encontra a pasta, copia e grava a secrets.toml."""
+    resolved = calibrate(folder)
+    if resolved is None:
+        raise RobotError(
+            "Não encontrei a pasta da Base Diária no perfil do usuário. "
+            "Rode de novo informando o caminho, por exemplo: "
+            r'python robo.py --configurar --pasta "C:\Users\<usuario>\OneDrive - TOTALE TECNOLOGIA\Área de Trabalho\Base Diária"'
+        )
+    result = run(resolved, destination=destination, copy=copy, extra_folders=extra_folders)
+    secrets = write_panel_settings(
+        resolved,
+        extra_folders=extra_folders,
+        interval=panel_interval,
+        secrets_path=secrets_path,
+    )
+    return {
+        "pasta": str(resolved),
+        "arquivo": result.source.path.name,
+        "modificado_em": result.source.modified_at.strftime("%d/%m/%Y %H:%M"),
+        "destino": str(result.destination),
+        "copiado": result.copied,
+        "configuracao": str(secrets),
+        "intervalo_painel": int(panel_interval),
+    }
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Busca a base diária mais recente e copia para a pasta local.",
@@ -459,6 +675,19 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Mostra o log no console (o arquivo de log é sempre gravado no destino).",
     )
+    parser.add_argument(
+        "--configurar",
+        dest="configure",
+        action="store_true",
+        help="Encontra a pasta da Base Diária, copia a base e grava a configuração do painel.",
+    )
+    parser.add_argument(
+        "--intervalo-painel",
+        dest="panel_interval",
+        type=int,
+        default=DEFAULT_PANEL_INTERVAL,
+        help=f"Segundos entre as verificações automáticas do painel (padrão: {DEFAULT_PANEL_INTERVAL}).",
+    )
     return parser
 
 
@@ -488,6 +717,27 @@ def main(argv: Sequence[str] | None = None) -> int:
         except KeyboardInterrupt:
             print("Modo automático encerrado.")
             return 0
+        return 0
+
+    if args.configure:
+        try:
+            summary = configure(
+                args.folder,
+                destination=destination,
+                extra_folders=extra_folders,
+                panel_interval=args.panel_interval,
+                copy=args.copy,
+            )
+        except RobotError as error:
+            print(f"ERRO: {error}", file=sys.stderr)
+            return 1
+        if args.as_json:
+            print(json.dumps(summary, ensure_ascii=False, indent=2))
+        else:
+            print(f"Pasta da Base Diária: {summary['pasta']}")
+            print(f"Base usada: {summary['arquivo']} ({summary['modificado_em']})")
+            print(f"Cópia local: {summary['destino']}")
+            print(f"Configuração gravada em {summary['configuracao']}")
         return 0
 
     if args.log:

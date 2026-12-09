@@ -69,24 +69,50 @@ Na página **Lista de ativos** o mesmo comportamento vale para o CSV de ativos.
 Os botões **Buscar base mais recente** e **Carregar <arquivo>** continuam lá
 para forçar uma atualização imediata.
 
+### Configurar a máquina (recomendado)
+
+Um único comando encontra a pasta real do OneDrive, copia a base mais recente,
+grava a seção `[robo]` da `secrets.toml` e cria a tarefa agendada:
+
+```powershell
+# na pasta do projeto
+.\configurar_windows.ps1
+# ou, se o Windows bloquear scripts:
+powershell -ExecutionPolicy Bypass -File .\configurar_windows.ps1
+```
+
+O script pede o caminho só quando não encontra sozinho. Dá para apontar tudo:
+
+```powershell
+.\configurar_windows.ps1 -Pasta "D:\Base Diária" -IntervaloMinutos 15 -IntervaloPainel 120
+.\configurar_windows.ps1 -SemTarefa     # só copia e grava a configuração do painel
+```
+
+O equivalente sem tarefa agendada é `python robo.py --configurar`
+(`--pasta`, `--destino`, `--intervalo-painel`, `--sem-copiar`, `--json`).
+A busca automática entende `Área de Trabalho`/`Area de Trabalho`/`Desktop`,
+OneDrive de outra conta (`OneDrive - Contoso`) e pastas extras.
+
 ### Automático no Windows
 
 | Arquivo | O que faz | Quando usar |
 | --- | --- | --- |
-| `instalar_tarefa_windows.ps1` | Cria a tarefa **Robô Base Diária** no Agendador: roda no logon e repete a cada 30 min | Recomendado (não precisa deixar nada aberto) |
+| `configurar_windows.ps1` | Faz tudo acima de uma vez (pasta + cópia + painel + tarefa) | Primeira configuração |
+| `instalar_tarefa_windows.ps1` | Cria a tarefa **Robô Base Diária** no Agendador: roda no logon e repete a cada 30 min | Só a tarefa (pasta já configurada) |
 | `criar_atalho_inicializacao.ps1` | Atalho na pasta Iniciar: roda `pythonw robo.py --automatico --intervalo 300` a cada login | Alternativa sem tarefa agendada |
 | `robo_automatico.bat` | Inicia o modo automático agora, em segundo plano | Teste rápido |
 
 Todos usam `pythonw`, então nenhuma janela preta fica aberta; o resultado
 fica em `data/base_diaria/robo_base_diaria.log`. Para mudar o intervalo da
 tarefa antes de instalar: `$env:ROTA_INTERVALO_MIN = 15`. Para remover:
-`Unregister-ScheduledTask -TaskName "Robo Base Diaria" -Confirm:$false`.
+`Unregister-ScheduledTask -TaskName "Robô Base Diária" -Confirm:$false`.
 
 ### Pelo PowerShell / manual
 
 ```powershell
 python robo.py                      # copia a base mais recente
 python robo.py --sem-copiar --json  # só informa o arquivo mais novo
+python robo.py --configurar                   # acha a pasta, copia e grava a secrets.toml
 python robo.py --automatico --intervalo 300   # fica vigiando a pasta
 python robo.py --pasta "D:\Base Diária" --destino "D:\rota\data\base_diaria"
 ```
