@@ -81,7 +81,9 @@ grava a seção `[robo]` da `secrets.toml` e cria a tarefa agendada:
 powershell -ExecutionPolicy Bypass -File .\configurar_windows.ps1
 ```
 
-O script pede o caminho só quando não encontra sozinho. Dá para apontar tudo:
+O script pede o caminho só quando não encontra sozinho. Para simular a
+descoberta sem alterar nada: `python robo.py --configurar --sem-copiar --json`
+(mostra a pasta que seria usada). Dá para apontar tudo:
 
 ```powershell
 .\configurar_windows.ps1 -Pasta "D:\Base Diária" -IntervaloMinutos 15 -IntervaloPainel 120
