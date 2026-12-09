@@ -259,10 +259,42 @@ def add_derived_columns(activities: pd.DataFrame) -> pd.DataFrame:
 def summarize_by(
     activities: pd.DataFrame, group_column: str, group_label: str
 ) -> pd.DataFrame:
-    """Resume as atividades por técnico ou cidade, das maiores para as menores."""
-    rows = activities[activities[group_column] != ""]
+    """Resume O.S. distintas por técnico ou cidade, das maiores para as menores."""
+    work_orders = activities["Número da WO"].astype("string").str.strip()
+    group_values = activities[group_column].astype("string").str.strip()
+    valid_order = (
+        work_orders.notna()
+        & work_orders.ne("")
+        & ~work_orders.str.casefold().isin({"nan", "none", "null", "<na>"})
+    )
+    has_group = (
+        group_values.notna()
+        & group_values.ne("")
+        & ~group_values.str.casefold().isin({"nan", "none", "null", "<na>"})
+    )
+    rows = activities.loc[valid_order].copy()
     if rows.empty:
         return pd.DataFrame(columns=[group_label, *SUMMARY_COLUMNS])
+
+    rows["_SummaryWO"] = work_orders.loc[rows.index]
+    rows["_SummaryHasGroup"] = has_group.loc[rows.index]
+    rows["_SummaryStatusPriority"] = (
+        rows["Grupo de status"]
+        .map({status: position for position, status in enumerate(STATUS_GROUPS)})
+        .fillna(len(STATUS_GROUPS))
+    )
+    rows = (
+        rows.sort_values(
+            ["_SummaryHasGroup", "_SummaryStatusPriority"],
+            ascending=[False, True],
+            kind="stable",
+        )
+        .drop_duplicates("_SummaryWO", keep="first")
+    )
+    rows = rows.loc[rows["_SummaryHasGroup"]].copy()
+    if rows.empty:
+        return pd.DataFrame(columns=[group_label, *SUMMARY_COLUMNS])
+    rows[group_column] = group_values.loc[rows.index]
 
     counts = pd.crosstab(rows[group_column], rows["Grupo de status"])
     summary = pd.DataFrame(index=counts.index)

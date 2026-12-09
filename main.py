@@ -4,6 +4,7 @@ from html import escape
 from math import cos, log2, radians, sqrt
 from pathlib import Path
 import re
+from runpy import run_path
 from typing import Any, NamedTuple, cast
 import unicodedata
 from zipfile import BadZipFile
@@ -83,6 +84,7 @@ HEATMAP_PERIODS = (
 UNLISTED_NAME_LIMIT = 10
 # Fatias da rosca menores que esta fração não recebem o número dentro dela.
 PIE_LABEL_MIN_SHARE = 0.04
+PROJECTED_ORDERS_PER_TECHNICIAN = 7
 MAP_HEIGHT = 460
 # Largura estimada do mapa na tela, usada apenas para calcular o zoom inicial.
 MAP_WIDTH = 980
@@ -605,6 +607,9 @@ def address_map(
     located = located.loc[valid_rows].copy()
     if located.empty:
         return None, missing_coordinates
+    located = prepare_dashboard_orders(located)
+    if located.empty:
+        return None, missing_coordinates
 
     address_key = address_column
     group_columns = [address_key, "Cidade", "_latitude", "_longitude"]
@@ -612,7 +617,7 @@ def address_map(
     for (address, city, latitude, longitude), group in located.groupby(
         group_columns, sort=False, dropna=False
     ):
-        total = count_orders(group) or len(group)
+        total = count_orders(group)
         completed = count_orders(
             group,
             group["Grupo de status"].eq("Concluída"),
@@ -920,8 +925,220 @@ def render_assets_page() -> None:
     )
 
 
-def task_count_column(frame: pd.DataFrame) -> str | None:
-    return find_column(list(frame.columns), "total de tarefas")
+def eligible_projection_activities(activities: pd.DataFrame) -> pd.DataFrame:
+    """Remove retornos, cancelamentos e atividades suspensas da volumetria."""
+    status_key = activities["Status da Atividade"].map(normalize_header)
+    os_type_column = find_column(list(activities.columns), "Tipo de OS")
+    os_type_key = (
+        activities[os_type_column].map(normalize_header)
+        if os_type_column
+        else pd.Series("", index=activities.index, dtype="string")
+    )
+    excluded = status_key.map(
+        lambda value: isinstance(value, str)
+        and any(
+            marker in value
+            for marker in ("cancel", "retorn", "suspens", "nao conclu")
+        )
+    ) | os_type_key.isin({"cancelado", "saiu do toa", "retorno"})
+    return activities.loc[~excluded].copy()
+
+
+def volume_counts(
+    frame: pd.DataFrame, contract_column: str | None
+) -> dict[str, int]:
+    """Métricas observadas e estimadas com base no número de técnicos do upload."""
+    order_count = len(entity_set(frame, "Número da WO"))
+    technician_count = len(entity_set(frame, "Recurso"))
+    contract_count = (
+        len(entity_set(frame, contract_column)) if contract_column else 0
+    )
+    projected_orders = technician_count * PROJECTED_ORDERS_PER_TECHNICIAN
+    orders_per_contract = contract_count / order_count if order_count else 0
+    return {
+        "Técnicos": technician_count,
+        "Contratos": contract_count,
+        "Total de tarefas": order_count,
+        "Projeção contratos": round(projected_orders * orders_per_contract),
+        "Projeção total de tarefas": projected_orders,
+    }
+
+
+def volumetry_by_monitor(
+    activities: pd.DataFrame, contract_column: str | None
+) -> pd.DataFrame:
+    """Resume contratos, tarefas observadas e projeções por monitor."""
+    columns = [
+        "Monitor",
+        "Técnicos",
+        "Contratos",
+        "Total de tarefas",
+        "Projeção contratos",
+        "Projeção total de tarefas",
+    ]
+    rows = []
+    for monitor, group in activities.groupby("_EquipeMonitor", dropna=False):
+        counts = volume_counts(group, contract_column)
+        rows.append(
+            {
+                "Monitor": monitor,
+                "Técnicos": counts["Técnicos"],
+                "Contratos": counts["Contratos"] if contract_column else "—",
+                "Total de tarefas": counts["Total de tarefas"],
+                "Projeção contratos": (
+                    counts["Projeção contratos"] if contract_column else "—"
+                ),
+                "Projeção total de tarefas": counts["Projeção total de tarefas"],
+            }
+        )
+
+    if not rows:
+        return pd.DataFrame(columns=columns)
+    total = volume_counts(activities, contract_column)
+    rows.append(
+        {
+            "Monitor": "Total",
+            "Técnicos": total["Técnicos"],
+            "Contratos": total["Contratos"] if contract_column else "—",
+            "Total de tarefas": total["Total de tarefas"],
+            "Projeção contratos": (
+                total["Projeção contratos"] if contract_column else "—"
+            ),
+            "Projeção total de tarefas": total["Projeção total de tarefas"],
+        }
+    )
+    return pd.DataFrame(rows, columns=columns).reset_index(drop=True)
+
+
+def render_volumetria_page(uploaded_file) -> None:
+    """Exibe contratos, tarefas e projeções calculadas a partir do upload."""
+    st.title("Volumetria", icon=":material/monitoring:")
+    st.caption(
+        "Contratos, total de tarefas e projeções da base diária enviada."
+    )
+    if uploaded_file is None:
+        st.info("Carregue um arquivo CSV ou XLSX na sidebar para calcular a volumetria.")
+        return
+
+    try:
+        activities = load_activities(uploaded_file.getvalue(), uploaded_file.name)
+    except (
+        UnicodeDecodeError,
+        pd.errors.ParserError,
+        pd.errors.EmptyDataError,
+        InvalidFileException,
+        BadZipFile,
+        ValueError,
+    ) as error:
+        st.error(f"Não foi possível interpretar o arquivo enviado: {error}")
+        return
+
+    missing_columns = [column for column in REQUIRED_COLUMNS if column not in activities]
+    if missing_columns:
+        st.error(
+            "O arquivo não contém todas as colunas necessárias para calcular a "
+            "volumetria: " + ", ".join(missing_columns)
+        )
+        return
+
+    prepared = prepare_activities(activities)
+    data = eligible_projection_activities(prepared.data)
+    if data.empty:
+        st.info("Não há registros válidos para calcular a volumetria.")
+        return
+
+    dates = sorted(
+        (value for value in data["Data"].unique() if str(value).strip()),
+        key=lambda value: (
+            pd.to_datetime(value, dayfirst=True, errors="coerce")
+            if not pd.isna(pd.to_datetime(value, dayfirst=True, errors="coerce"))
+            else pd.Timestamp.min
+        ),
+    )
+    if not dates:
+        st.info("O arquivo não contém datas para calcular a volumetria.")
+        return
+    selected_date = cast(
+        str,
+        (
+            st.selectbox("Data da volumetria", dates, index=len(dates) - 1)
+            if len(dates) > 1
+            else dates[-1]
+        ),
+    )
+    day = data.loc[data["Data"].eq(selected_date)].copy()
+
+    assets = load_asset_snapshot()
+    if assets is None:
+        st.warning(
+            "A Lista de Ativos não pôde ser lida; o resumo por monitor ficará "
+            "como “Sem cadastro”."
+        )
+    else:
+        st.caption(
+            f"Equipe vinculada à [Lista de Ativos]({ASSETS_SHEET_URL}) "
+            f"(snapshot {ASSETS_FILE.name})."
+        )
+    day = add_team_metadata(day, assets)
+    counts = volume_counts(day, prepared.contract_column)
+    metric_specs = [
+        ("Contratos", str(counts["Contratos"]) if prepared.contract_column else "—", "navy"),
+        ("Total de tarefas", counts["Total de tarefas"], "blue"),
+        ("Técnicos no upload", counts["Técnicos"], "green"),
+        (
+            "Projeção de contratos",
+            str(counts["Projeção contratos"]) if prepared.contract_column else "—",
+            "navy",
+        ),
+        ("Projeção total de tarefas", counts["Projeção total de tarefas"], "orange"),
+    ]
+    st.caption(
+        f"Arquivo: {uploaded_file.name} · Data: {selected_date} · "
+        f"Projeção de {PROJECTED_ORDERS_PER_TECHNICIAN} O.S. por técnico, "
+        "com projeção de tarefas igual à projeção de O.S. e contratos pela proporção do upload."
+    )
+    st.caption("Total de tarefas = O.S. distintas identificadas pelo Número da WO.")
+    for offset in (0, 3):
+        metric_columns = st.columns(3)
+        for column, (label, value, accent) in zip(
+            metric_columns, metric_specs[offset : offset + 4]
+        ):
+            with column:
+                render_totale_metric_card(
+                    label,
+                    format_integer(value) if isinstance(value, int) else value,
+                    accent=accent,
+                )
+
+    st.subheader("Volumetria e projeção por monitor")
+    summary = volumetry_by_monitor(day, prepared.contract_column)
+    numeric_columns = [
+        "Técnicos",
+        "Total de tarefas",
+        "Projeção total de tarefas",
+    ]
+    if prepared.contract_column:
+        numeric_columns.extend(["Contratos", "Projeção contratos"])
+    render_professional_dataframe(
+        summary,
+        alt="Contratos, tarefas e projeções por monitor, com total da equipe",
+        column_config={
+            column: st.column_config.NumberColumn(column, format="localized")
+            for column in numeric_columns
+        },
+    )
+    st.download_button(
+        "Baixar volumetria",
+        data=summary.to_csv(index=False).encode("utf-8-sig"),
+        file_name="volumetria_contratos_tarefas.csv",
+        mime="text/csv",
+        icon=":material/download:",
+    )
+    if not prepared.contract_column:
+        st.warning(
+            "O upload não contém uma coluna de contrato; a volumetria e projeção "
+            "de contratos não estão disponíveis."
+        )
 
 
 def count_orders(
@@ -933,21 +1150,34 @@ def count_orders(
     if identity_column:
         return len(entity_set(selected, identity_column))
 
-    count_column = task_count_column(selected)
-    if count_column:
-        values = selected[count_column].astype("string").str.strip()
-        values = values.str.replace(".", "", regex=False).str.replace(",", ".", regex=False)
-        numeric = pd.to_numeric(values, errors="coerce")
-        if numeric.notna().any():
-            return int(numeric.fillna(0).sum())
-
     order_ids = selected["Número da WO"].astype("string").str.strip()
-    return int(order_ids[order_ids.ne("")].nunique())
+    valid_orders = (
+        order_ids.notna()
+        & order_ids.ne("")
+        & ~order_ids.str.casefold().isin(EMPTY_VALUES)
+    )
+    return int(order_ids[valid_orders].nunique())
 
 
 def entity_set(frame: pd.DataFrame, column: str) -> set[str]:
     values = frame[column].astype("string").str.strip()
     return set(values[values.ne("")].tolist())
+
+
+def count_orders_without_value(frame: pd.DataFrame, column: str) -> int:
+    """Conta O.S. sem valor válido em uma dimensão, sem repetir números da WO."""
+    work_orders = frame["Número da WO"].astype("string").str.strip()
+    valid_order = (
+        work_orders.notna()
+        & work_orders.ne("")
+        & ~work_orders.str.casefold().isin(EMPTY_VALUES)
+    )
+    values = frame[column].astype("string").str.strip()
+    has_value = values.notna() & values.ne("") & ~values.str.casefold().isin(EMPTY_VALUES)
+    assignments = pd.DataFrame(
+        {"WO": work_orders[valid_order], "HasValue": has_value[valid_order]}
+    )
+    return int((~assignments.groupby("WO")["HasValue"].any()).sum())
 
 
 def break_rate(frame: pd.DataFrame, contract_column: str | None) -> tuple[float, int, int]:
@@ -1074,11 +1304,19 @@ def demand_heatmap(activities: pd.DataFrame) -> tuple[pd.DataFrame, int, int]:
     for label, start, end in HEATMAP_PERIODS:
         data.loc[minutes.ge(start) & minutes.lt(end), "_FaixaHoraria"] = label
 
-    valid_date = data["Data"].astype("string").str.strip().ne("")
+    dates = data["Data"].astype("string").str.strip()
+    valid_date = dates.notna() & dates.ne("")
     valid_time = data["_FaixaHoraria"].notna()
-    valid_wo = ~data["Número da WO"].astype("string").str.strip().str.casefold().isin(EMPTY_VALUES)
+    work_orders = data["Número da WO"].astype("string").str.strip()
+    valid_wo = (
+        work_orders.notna()
+        & work_orders.ne("")
+        & ~work_orders.str.casefold().isin(EMPTY_VALUES)
+    )
     usable = data.loc[valid_date & valid_time & valid_wo].copy()
-    usable = usable.drop_duplicates(["Data", "_FaixaHoraria", "Número da WO"])
+    usable = usable.sort_values("_MinutosInicio", kind="stable").drop_duplicates(
+        ["Data", "Número da WO"]
+    )
     if usable.empty:
         matrix = pd.DataFrame(columns=period_labels)
         return matrix, int((~valid_time).sum()), int((valid_time & ~valid_date).sum())
@@ -1542,10 +1780,26 @@ def render_projection_page(
     day = data.loc[data["Data"].eq(selected_date)].copy()
     route_technicians = entity_set(day, "Recurso")
     technician_count = len(route_technicians)
-    total_orders = count_orders(day)
-    executed_orders = count_orders(day, day["_Executada"])
-    unproductive_orders = count_orders(day, day["_Improdutiva"])
-    pending_orders = count_orders(day, day["_Pendente"])
+    day_orders = day.assign(
+        _ProjectionPriority=day["_Executada"].astype(int) * 2
+        + day["_Improdutiva"].astype(int)
+    )
+    day_orders = (
+        day_orders.sort_values("_ProjectionPriority", ascending=False, kind="stable")
+        .drop_duplicates("Número da WO", keep="first")
+        .drop(columns="_ProjectionPriority")
+    )
+    order_ids = day_orders["Número da WO"].astype("string").str.strip()
+    valid_order_ids = (
+        order_ids.notna()
+        & order_ids.ne("")
+        & ~order_ids.str.casefold().isin(EMPTY_VALUES)
+    )
+    day_orders = day_orders.loc[valid_order_ids].copy()
+    total_orders = count_orders(day_orders)
+    executed_orders = count_orders(day_orders, day_orders["_Executada"])
+    unproductive_orders = count_orders(day_orders, day_orders["_Improdutiva"])
+    pending_orders = count_orders(day_orders, day_orders["_Pendente"])
     route_completion = executed_orders / total_orders if total_orders else 0.0
     projected_orders = round(technician_count * projected_average)
     area_column = find_column(list(day.columns), "area") or "Cidade"
@@ -1554,12 +1808,10 @@ def render_projection_page(
 
     if contract_column:
         overall_break, executed_contracts, unproductive_contracts = break_rate(
-            day, contract_column
+            day_orders, contract_column
         )
     else:
-        overall_break, executed_contracts, unproductive_contracts = break_rate(
-            day, None
-        )
+        overall_break, executed_contracts, unproductive_contracts = break_rate(day_orders, None)
     route_entity_label = "contratos" if contract_column else "O.S."
 
     area_chip_label = "cidades" if area_column == "Cidade" else "áreas"
@@ -1592,15 +1844,15 @@ def render_projection_page(
         text=f"{executed_contracts} {route_entity_label} executados · {unproductive_contracts} improdutivos",
     )
 
-    type_key = data["_TipoNormalizado"]
+    type_key = day_orders["_TipoNormalizado"]
     executed_adhesion = count_orders(
-        day,
-        day["_Executada"] & day["_NovosDomicilios"],
+        day_orders,
+        day_orders["_Executada"] & day_orders["_NovosDomicilios"],
     )
     executed_slots = count_orders(
-        day,
-        day["_Executada"]
-        & type_key.loc[day.index].str.contains("encaix", regex=False),
+        day_orders,
+        day_orders["_Executada"]
+        & type_key.str.contains("encaix", regex=False),
     )
     detail_columns = st.columns(4)
     detail_metrics = [
@@ -1624,8 +1876,8 @@ def render_projection_page(
     ]
     category_columns = st.columns(3)
     for column, (title, category_column, accent) in zip(category_columns, category_specs):
-        category_mask = day[category_column].fillna(False)
-        category_rows = day.loc[category_mask]
+        category_mask = day_orders[category_column].fillna(False)
+        category_rows = day_orders.loc[category_mask]
         category_executed = count_orders(category_rows, category_rows["_Executada"])
         category_unproductive = count_orders(category_rows, category_rows["_Improdutiva"])
         denominator = category_executed + category_unproductive
@@ -1654,9 +1906,11 @@ def render_projection_page(
         return "Não mapeado"
 
     day["_Monitor"] = day.apply(monitor_for_technician, axis=1)
+    day_orders["_Monitor"] = day_orders.apply(monitor_for_technician, axis=1)
+    technicians_by_monitor = day.groupby("_Monitor")["Recurso"].nunique()
     monitor_rows: list[dict[str, object]] = []
-    for monitor, group in day.groupby("_Monitor", dropna=False):
-        techs = len(entity_set(group, "Recurso"))
+    for monitor, group in day_orders.groupby("_Monitor", dropna=False):
+        techs = int(technicians_by_monitor.get(monitor, 0))
         group_executed = count_orders(group, group["_Executada"])
         group_unproductive = count_orders(group, group["_Improdutiva"])
         group_pending = count_orders(group, group["_Pendente"])
@@ -1726,7 +1980,7 @@ def render_overview(activities: pd.DataFrame) -> None:
     typed_activities = activities.loc[
         activities["Tipo de Atividade.1"] != "", "Tipo de Atividade.1"
     ]
-    untyped_count = len(activities) - len(typed_activities)
+    untyped_count = count_orders_without_value(activities, "Tipo de Atividade.1")
     activity_data = (
         typed_activities.value_counts()
         .rename_axis("Tipo de atividade")
@@ -1848,7 +2102,7 @@ def render_technicians(activities: pd.DataFrame) -> None:
         else []
     )
 
-    missing_count = len(activities) - int(summary["Total"].sum())
+    missing_count = count_orders_without_value(activities, "Recurso")
     if missing_count:
         st.caption(
             f"{format_integer(missing_count)} OS sem técnico informado "
@@ -1962,7 +2216,7 @@ def render_cities(activities: pd.DataFrame) -> None:
         .astype(int)
     )
 
-    missing_count = len(activities) - int(summary["Total"].sum())
+    missing_count = count_orders_without_value(activities, "Cidade")
     if missing_count:
         st.caption(
             f"{format_integer(missing_count)} OS sem cidade informada "
@@ -2826,19 +3080,37 @@ def main() -> None:
 
     selected_page = st.sidebar.radio(
         "Navegação",
-        ["Atividades", "Acompanhamento e projeção"],
+        [
+            "Atividades",
+            "Acompanhamento e projeção",
+            "Volumetria",
+            "Diário de Bordo",
+        ],
         horizontal=False,
         format_func=lambda page: {
             "Atividades": ":material/assignment: Atividades",
             "Acompanhamento e projeção": ":material/monitoring: Acompanhamento e projeção",
+            "Volumetria": ":material/monitoring: Volumetria",
+            "Diário de Bordo": ":material/event_note: Diário de Bordo",
         }[page],
         captions=[
             "Ordens de serviço",
             "Rota e previsões",
+            "Equipe e O.S.",
+            "Status diário da equipe",
         ],
         label_visibility="collapsed",
     )
+
+    if selected_page == "Diário de Bordo":
+        run_path(str(Path(__file__).with_name("diario_bordo.py")), run_name="diario_bordo")
+        return
+
     uploaded_file = render_upload_sidebar()
+
+    if selected_page == "Volumetria":
+        render_volumetria_page(uploaded_file)
+        return
 
     if selected_page == "Acompanhamento e projeção":
         st.title("Acompanhamento e projeção", icon=":material/monitoring:")

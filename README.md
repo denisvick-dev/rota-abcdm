@@ -13,6 +13,14 @@ a base diária em CSV ou XLSX pela sidebar. A página **Lista de ativos** já in
 um snapshot da planilha vinculada e aceita uma exportação CSV mais recente para
 atualização.
 
+A página **Volumetria** calcula contratos e total de tarefas (igual ao número de
+O.S. distintas) por data selecionada no arquivo enviado. Também projeta tarefas
+usando a meta de 7 O.S. por técnico e estima contratos pela proporção observada no
+upload, com detalhamento por monitor vinculado ao snapshot `data/ativos.csv` e link para a
+[Lista de Ativos original](https://docs.google.com/spreadsheets/d/1LQKDcLshC6XSXLBVWaEYSpxrro6uydyU9pwDLc38pEg).
+Em todo o painel, O.S. e total de tarefas são contados por Número da WO distinta;
+a coluna “Total de tarefas” do upload não altera essas contagens.
+
 O painel oferece filtros por status, tipo de atividade, cidade, código e situação
 da baixa, busca por técnico/endereço/contrato/ordem de serviço, indicadores,
 gráficos, total de O.S. distintas e exportação dos resultados filtrados. A

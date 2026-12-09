@@ -60,6 +60,16 @@ def test_sidebar_usa_upload_de_arquivo():
     assert 'st.info("Carregue um arquivo CSV ou XLSX pela sidebar para visualizar os dados.")' in fonte
 
 
+def test_diario_de_bordo_integra_navegacao_principal():
+    fonte = ler("main.py")
+    diario = ler("diario_bordo.py")
+
+    assert '"Diário de Bordo"' in fonte
+    assert 'run_path(str(Path(__file__).with_name("diario_bordo.py"))' in fonte
+    assert "def carregar_planilha(nome_aba: str)" in diario
+    assert "1cczU9zFmfylM7NnG-RR07wJXMIReUdxZU-GXqS4CMw8" in diario
+
+
 def test_painel_abre_sem_arquivo_e_pede_o_upload():
     from streamlit.testing.v1 import AppTest
 
@@ -71,6 +81,82 @@ def test_painel_abre_sem_arquivo_e_pede_o_upload():
     assert [t.value for t in at.title] == ["Painel de atividades ABCDM"]
     # O painel parou antes de montar os indicadores.
     assert at.session_state.get("robot_sent_file") is None
+
+
+def test_volumetria_abre_sem_base_diaria():
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_file(str(PROJETO / "main.py"), default_timeout=180)
+    at.run()
+    at.sidebar.radio[0].set_value("Volumetria")
+    at.run()
+
+    assert [e.value for e in at.exception] == []
+    assert [t.value for t in at.title] == ["Volumetria"]
+    assert any("Carregue" in info.value for info in at.info)
+
+
+def test_contagem_global_de_tarefas_e_os_usa_wo_distinta():
+    import pandas as pd
+
+    import main
+
+    activities = pd.DataFrame(
+        {
+            "Recurso": ["Ana", "Ana", "Bia"],
+            "Número da WO": ["WO1", "WO1", "WO2"],
+            "Total de tarefas": ["3", "3", "2"],
+            "Contrato": ["C1", "C1", "C2"],
+        }
+    )
+
+    counts = main.volume_counts(activities, "Contrato")
+
+    assert main.count_orders(activities) == 2
+    assert main.count_orders(activities, activities["Recurso"].eq("Ana")) == 1
+    assert counts["Técnicos"] == 2
+    assert counts["Total de tarefas"] == 2
+    assert counts["Projeção total de tarefas"] == 14
+    assert counts["Projeção contratos"] == 14
+
+
+def test_resumo_por_tecnico_deduplica_os_e_prefere_status_concluido():
+    import pandas as pd
+
+    from atividades import summarize_by
+
+    activities = pd.DataFrame(
+        {
+            "Recurso": ["Ana", "Bia", "Ana"],
+            "Número da WO": ["WO1", "WO1", "WO2"],
+            "Grupo de status": ["Pendente", "Concluída", "Pendente"],
+            "Duração (min)": [20, 30, 40],
+        }
+    )
+
+    summary = summarize_by(activities, "Recurso", "Técnico")
+
+    assert summary["Total"].sum() == 2
+    assert summary.set_index("Técnico").loc["Bia", "Concluída"] == 1
+    assert summary.set_index("Técnico").loc["Ana", "Pendente"] == 1
+
+
+def test_demanda_conta_uma_os_em_uma_unica_faixa_horaria():
+    import pandas as pd
+
+    import main
+
+    activities = pd.DataFrame(
+        {
+            "Data": ["09/12/26", "09/12/26", "09/12/26"],
+            "Início": ["08:30", "13:15", "09:15"],
+            "Número da WO": ["WO1", "WO1", "WO2"],
+        }
+    )
+
+    matrix, _, _ = main.demand_heatmap(activities)
+
+    assert int(matrix.to_numpy().sum()) == 2
 
 
 def test_amostra_de_csv_continua_valida_para_upload():
