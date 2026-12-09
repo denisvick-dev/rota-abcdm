@@ -751,8 +751,14 @@ def unlisted_message(names: list[str]) -> str:
     return f"{format_integer(len(names))} técnicos com OS não estão na lista de ativos: {shown}."
 
 
-def robot_auto_config() -> tuple[bool, int]:
-    """Atualização automática do painel e intervalo de checagem, em segundos."""
+def robot_auto_config() -> tuple[bool, int, bool]:
+    """Atualização automática do painel, intervalo de checagem e busca na origem.
+
+    Com ``sincronizar_na_origem`` ligado (padrão), o painel roda o próprio robô
+    na abertura e a cada verificação: a base é copiada da pasta do OneDrive sem
+    depender de tarefa agendada. Se a origem não existir (ex.: servidor Linux),
+    ele usa a última cópia local normalmente.
+    """
     try:
         settings = dict(st.secrets.get("robo", {}))
     except FileNotFoundError:
@@ -768,7 +774,14 @@ def robot_auto_config() -> tuple[bool, int]:
         interval = int(settings.get("intervalo_painel", 60))
     except (TypeError, ValueError):
         interval = 60
-    return enabled, max(15, interval)
+    sync = str(settings.get("sincronizar_na_origem", True)).strip().casefold() not in (
+        "false",
+        "0",
+        "nao",
+        "não",
+        "off",
+    )
+    return enabled, max(15, interval), sync
 
 
 def maybe_auto_load(destination: Path) -> bool:
@@ -792,15 +805,33 @@ def maybe_auto_load(destination: Path) -> bool:
     return True
 
 
-def auto_reload_fragment(destination: Path, interval: int) -> None:
-    """Checa a pasta do robô periodicamente e recarrega a base quando ela muda."""
+def auto_reload_fragment(
+    folder: Path,
+    destination: Path,
+    extra_folders: list[str],
+    interval: int,
+) -> None:
+    """Roda o robô e recarrega a base periodicamente quando ela muda."""
 
     @st.fragment(run_every=interval)
     def _check() -> None:
-        if maybe_auto_load(destination):
+        changed = sync_and_reload(folder, destination, extra_folders)
+        if maybe_auto_load(destination) or changed:
             st.rerun()
 
     _check()
+
+
+def sync_and_reload(folder: Path, destination: Path, extra_folders: list[str]) -> bool:
+    """Copia a base mais recente da origem se ela existir; devolve se algo mudou."""
+    if not folder.is_dir():
+        return False
+    try:
+        result = robo.run(folder, destination=destination, extra_folders=extra_folders)
+    except robo.RobotError:
+        return False
+    st.session_state["robot_result"] = result
+    return result.copied
 
 
 def robot_config() -> tuple[Path, Path, list[str], str | None]:
@@ -3000,8 +3031,10 @@ def main() -> None:
         label_visibility="collapsed",
     )
     folder, destination, extra_folders, robot_problem = robot_config()
-    auto_enabled, auto_interval = robot_auto_config()
+    auto_enabled, auto_interval, auto_sync = robot_auto_config()
     if auto_enabled:
+        if auto_sync:
+            sync_and_reload(folder, destination, extra_folders)
         maybe_auto_load(destination)
     with st.sidebar:
         st.subheader("Base de dados", icon=":material/upload_file:")
@@ -3018,7 +3051,12 @@ def main() -> None:
         receive_robot_file(destination, "page_robot_file")
         manual_activities_upload()
     if auto_enabled:
-        auto_reload_fragment(destination, auto_interval)
+        auto_reload_fragment(
+            folder if auto_sync else Path(""),
+            destination,
+            extra_folders,
+            auto_interval,
+        )
 
     if selected_page == "Acompanhamento e projeção":
         st.title("Acompanhamento e projeção", icon=":material/monitoring:")
