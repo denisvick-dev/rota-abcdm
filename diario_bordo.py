@@ -1,9 +1,15 @@
+import calendar
 from datetime import date
 
+import gspread
+from gspread.exceptions import WorksheetNotFound
+from gspread_dataframe import set_with_dataframe
+from gspread_formatting.dataframe import format_with_dataframe
 import pandas as pd
 
 import streamlit as st
-from streamlit_gsheets import GSheetsConnection
+
+st.set_page_config(page_title="Diário de Bordo — Dezembro 2026 a Dezembro 2027")
 
 st.markdown(
     """
@@ -44,6 +50,16 @@ ABAS_MESES = [
     "Dezembro",
 ]
 
+ANO_INICIAL = 2026
+ANO_FINAL = 2027
+PERIODO_MENSAL = [(ANO_INICIAL, 12)] + [
+    (ANO_FINAL, mes) for mes in range(1, 13)
+]
+NOME_ABAS_PERIODO = [
+    f"{ABAS_MESES[mes - 1]} {ano}"
+    for ano, mes in PERIODO_MENSAL
+]
+
 STATUS_OPCOES = [
     "",
     "ATIVO",
@@ -54,19 +70,44 @@ STATUS_OPCOES = [
     "INOP.",
 ]
 
+STATUS_SIGLAS = {
+    "ATIVO": "T",
+    "FALTA": "F",
+    "ATESTADO": "AT",
+    "FOLGA": "FO",
+    "TREINAMENTO": "TR",
+    "INOP.": "INOP.",
+    "SUSPENSÃO": "SU",
+    "SUSPENSAO": "SU",
+    "LICENÇA": "LC",
+    "LICENCA": "LC",
+    "FÉRIAS": "FE",
+    "FERIAS": "FE",
+}
+
 st.title("📋 Diário de Bordo — Clique na Célula para Lançar")
 
-conn = st.connection("gsheets", type=GSheetsConnection)
-
 FIXED_COLUMNS = ["RE", "Técnico", "Monitor"]
+IDENTITY_COLUMNS = ["Login", *FIXED_COLUMNS]
+
+
+@st.cache_resource
+def abrir_planilha():
+    credenciais = dict(st.secrets["gcp_service_account"])
+    cliente = gspread.service_account_from_dict(credenciais)
+    return cliente.open_by_url(SPREADSHEET_URL)
+
+
+@st.cache_data(ttl=30)
+def ler_aba(nome_aba: str) -> pd.DataFrame:
+    valores = abrir_planilha().worksheet(nome_aba).get_all_values()
+    if not valores:
+        return pd.DataFrame()
+    return pd.DataFrame(valores[1:], columns=valores[0])
 
 
 def carregar_planilha(nome_aba: str) -> pd.DataFrame:
-    df = conn.read(
-        spreadsheet=SPREADSHEET_URL,
-        worksheet=nome_aba,
-        ttl=30,
-    )
+    df = ler_aba(nome_aba)
     df = df.dropna(how="all").copy()
 
     missing = [column for column in FIXED_COLUMNS if column not in df.columns]
@@ -79,19 +120,85 @@ def carregar_planilha(nome_aba: str) -> pd.DataFrame:
     df["RE"] = df["RE"].str.strip().str.replace(r"\.0$", "", regex=True)
     df["Técnico"] = df["Técnico"].str.strip()
     df["Monitor"] = df["Monitor"].str.strip()
+    if "Login" in df.columns:
+        df["Login"] = df["Login"].fillna("").astype(str).str.strip()
+    colunas_equipe = [column for column in IDENTITY_COLUMNS if column in df.columns]
+    equipe_preenchida = df[colunas_equipe].apply(
+        lambda coluna: coluna.astype(str).str.strip() != ""
+    ).any(axis=1)
+    df = df.loc[equipe_preenchida].copy()
 
-    day_columns = [column for column in df.columns if column not in FIXED_COLUMNS]
+    day_columns = [column for column in df.columns if column not in IDENTITY_COLUMNS]
     for column in day_columns:
         df[column] = df[column].fillna("").astype(str).str.strip()
     return df
 
 
 def salvar_planilha(nome_aba: str, df_atualizado: pd.DataFrame) -> None:
-    conn.update(
-        spreadsheet=SPREADSHEET_URL,
-        worksheet=nome_aba,
-        data=df_atualizado,
+    worksheet = abrir_planilha().worksheet(nome_aba)
+    worksheet.clear()
+    set_with_dataframe(
+        worksheet,
+        df_atualizado,
+        include_index=False,
+        include_column_header=True,
     )
+    format_with_dataframe(worksheet, df_atualizado, include_column_header=True)
+    ler_aba.clear()
+
+
+def criar_template_mensal(ano: int, mes: int, equipe: pd.DataFrame) -> pd.DataFrame:
+    dias = calendar.monthrange(ano, mes)[1]
+    mes_abrev = (
+        "jan.", "fev.", "mar.", "abr.", "mai.", "jun.",
+        "jul.", "ago.", "set.", "out.", "nov.", "dez.",
+    )[mes - 1]
+    colunas_dias = [f"{dia}/{mes_abrev}" for dia in range(1, dias + 1)]
+    colunas_equipe = [column for column in IDENTITY_COLUMNS if column in equipe.columns]
+    template = equipe[colunas_equipe].copy()
+    for coluna in colunas_dias:
+        template[coluna] = ""
+    if template.empty:
+        template = pd.DataFrame(
+            [{coluna: "" for coluna in colunas_equipe + colunas_dias}]
+        )
+    return template[colunas_equipe + colunas_dias]
+
+
+def carregar_aba_base(mes: int) -> pd.DataFrame:
+    try:
+        return carregar_planilha(ABAS_MESES[mes - 1])
+    except WorksheetNotFound:
+        for nome_aba in ABAS_MESES:
+            if nome_aba == ABAS_MESES[mes - 1]:
+                continue
+            try:
+                return carregar_planilha(nome_aba)
+            except WorksheetNotFound:
+                continue
+        raise ValueError(
+            "Nenhuma aba mensal existente foi encontrada para copiar a equipe."
+        )
+
+
+def criar_aba_mensal(ano: int, mes: int) -> pd.DataFrame:
+    nome_aba = f"{ABAS_MESES[mes - 1]} {ano}"
+    equipe = carregar_aba_base(mes)
+    template = criar_template_mensal(ano, mes, equipe)
+    worksheet = abrir_planilha().add_worksheet(
+        title=nome_aba,
+        rows=max(len(template) + 1, 2),
+        cols=len(template.columns),
+    )
+    set_with_dataframe(
+        worksheet,
+        template,
+        include_index=False,
+        include_column_header=True,
+    )
+    format_with_dataframe(worksheet, template, include_column_header=True)
+    ler_aba.clear()
+    return carregar_planilha(nome_aba)
 
 
 def encontrar_nome_coluna(df: pd.DataFrame, colunas_dias: list[str], coluna):
@@ -122,7 +229,7 @@ def abrir_popup_edicao(aba, df_completo, re_tec, nome_tec, monitor_tec, dia_col,
     )
 
     col_salvar, col_cancelar = st.columns(2)
-    if col_salvar.button("💾 Salvar no Sheets", type="primary", use_container_width=True):
+    if col_salvar.button("Salvar no Sheets", icon=":material/save:", type="primary", width="stretch"):
         try:
             df_atualizado = df_completo.copy()
             mascara = df_atualizado["RE"].astype(str).str.strip() == str(re_tec).strip()
@@ -136,7 +243,7 @@ def abrir_popup_edicao(aba, df_completo, re_tec, nome_tec, monitor_tec, dia_col,
         except Exception as exc:
             st.error(f"Não foi possível salvar: {exc}")
 
-    if col_cancelar.button("Cancelar", use_container_width=True):
+    if col_cancelar.button("Cancelar", width="stretch"):
         st.rerun()
 
 
@@ -153,27 +260,46 @@ def colorir_status(val):
     return cores.get(str(val).strip(), "")
 
 
+def abreviar_status(val):
+    status = str(val).strip()
+    return STATUS_SIGLAS.get(status.upper(), status)
+
+
 # --- BARRA LATERAL ---
 with st.sidebar:
     st.header("1. Período e Equipe")
-    indice_mes_atual = date.today().month - 1
+    hoje = date.today()
+    indice_atual = 0
+    if ANO_INICIAL <= hoje.year <= ANO_FINAL:
+        if hoje.year == ANO_INICIAL and hoje.month == 12:
+            indice_atual = 0
+        elif hoje.year == ANO_FINAL:
+            indice_atual = hoje.month
+
     aba_selecionada = st.selectbox(
-        "Mês (Aba da Planilha)",
-        ABAS_MESES,
-        index=indice_mes_atual,
+        "Mês e ano",
+        NOME_ABAS_PERIODO,
+        index=indice_atual,
     )
+    ano_selecionado = int(aba_selecionada.rsplit(" ", 1)[1])
+    mes_selecionado = ABAS_MESES.index(aba_selecionada.rsplit(" ", 1)[0]) + 1
 
     try:
         df_original = carregar_planilha(aba_selecionada)
-    except Exception as exc:
-        st.error(
-            f"Não foi possível abrir a aba '{aba_selecionada}'. "
-            f"Verifique o nome e as colunas no Google Sheets. Detalhe: {exc}"
-        )
-        st.stop()
+    except WorksheetNotFound:
+        try:
+            df_original = criar_aba_mensal(ano_selecionado, mes_selecionado)
+            st.success(f"Aba '{aba_selecionada}' criada com a equipe cadastrada.")
+        except Exception as create_exc:
+            st.error(f"Não foi possível criar a aba '{aba_selecionada}': {create_exc}")
+            st.stop()
 
-    colunas_fixas = FIXED_COLUMNS.copy()
-    colunas_dias = [column for column in df_original.columns if column not in colunas_fixas]
+    colunas_fixas = [
+        column for column in df_original.columns if column in IDENTITY_COLUMNS
+    ]
+    colunas_dias = [
+        column for column in df_original.columns if column not in IDENTITY_COLUMNS
+    ]
 
     monitores = sorted(
         monitor
@@ -191,14 +317,20 @@ with st.sidebar:
             "jan.", "fev.", "mar.", "abr.", "mai.", "jun.",
             "jul.", "ago.", "set.", "out.", "nov.", "dez.",
         ]
-        hoje_label = f"{date.today().day}/{meses_abrev[date.today().month - 1]}"
-        idx_hoje = colunas_dias.index(hoje_label) if hoje_label in colunas_dias else len(colunas_dias) - 1
+        hoje = date.today()
+        dia_padrao = (
+            hoje.day
+            if (ano_selecionado, mes_selecionado) == (hoje.year, hoje.month)
+            else 1
+        )
+        dia_label = f"{dia_padrao}/{meses_abrev[mes_selecionado - 1]}"
+        idx_hoje = colunas_dias.index(dia_label) if dia_label in colunas_dias else 0
 
         dia_lote = st.selectbox("Data para Preencher", colunas_dias, index=idx_hoje)
         sobrescrever = st.checkbox("Sobrescrever status já preenchidos", value=False)
         status_lote = st.selectbox("Status em lote", STATUS_OPCOES[1:])
 
-        if st.button("⚡ Aplicar Status ao Time Filtrado", use_container_width=True):
+        if st.button("Aplicar status ao time filtrado", icon=":material/bolt:", width="stretch"):
             try:
                 df_temp = df_original.copy()
                 cond_mon = df_temp["Monitor"].isin(filtro_monitor)
@@ -222,8 +354,28 @@ with st.sidebar:
                 st.error(f"Não foi possível aplicar o status em lote: {exc}")
 
     st.divider()
-    if st.button("🔄 Recarregar da Planilha", use_container_width=True):
+    if st.button("Recarregar da planilha", icon=":material/refresh:", width="stretch"):
         st.rerun()
+
+    if st.button("Criar abas de dezembro/2026 a dezembro/2027", width="stretch"):
+        criadas = 0
+        existentes = 0
+        try:
+            for ano, mes in PERIODO_MENSAL:
+                nome_aba = f"{ABAS_MESES[mes - 1]} {ano}"
+                try:
+                    carregar_planilha(nome_aba)
+                    existentes += 1
+                    continue
+                except WorksheetNotFound:
+                    criar_aba_mensal(ano, mes)
+                criadas += 1
+            st.success(
+                f"{criadas} aba(s) criada(s); {existentes} já existia(m)."
+            )
+            st.rerun()
+        except Exception as create_exc:
+            st.error(f"Não foi possível criar todas as abas: {create_exc}")
 
 # --- FILTRAGEM ---
 df_filtrado = df_original[df_original["Monitor"].isin(filtro_monitor)].reset_index(drop=True)
@@ -256,24 +408,37 @@ if colunas_dias:
 st.divider()
 
 # --- ABAS PRINCIPAIS ---
-aba_grade, aba_resumo = st.tabs([f"📅 Grade Diária — {aba_selecionada}", "📊 Resumo por Técnico"])
+aba_grade, aba_resumo = st.tabs(
+    [
+        f"Grade diária — {aba_selecionada}",
+        "Resumo por técnico",
+    ]
+)
 
 with aba_grade:
-    st.info("👆 **Clique diretamente em qualquer célula de data** para abrir o pop-up de preenchimento.")
+    st.info(
+        "Clique diretamente em qualquer célula de data para abrir o pop-up de preenchimento.",
+        icon=":material/touch_app:",
+    )
 
-    df_estilizado = df_filtrado.style.map(
+    df_exibicao = df_filtrado.copy()
+    subset_dias = pd.IndexSlice[:, colunas_dias]
+    df_estilizado = df_exibicao.style.map(
         colorir_status,
-        subset=colunas_dias,  # pyright: ignore[reportArgumentType]
+        subset=subset_dias,
+    ).format(
+        abreviar_status,
+        subset=subset_dias,
     )
 
     evento = st.dataframe(
         df_estilizado,
-        use_container_width=True,
         hide_index=True,
         height=560,
         on_select="rerun",
         selection_mode="single-cell",
         key=f"tabela_clique_{aba_selecionada}",
+        alt=f"Grade diária de lançamentos da equipe em {aba_selecionada}",
     )
 
     # Verifica se o usuário clicou em alguma célula
@@ -327,13 +492,18 @@ with aba_resumo:
             if status not in resumo.columns:
                 resumo[status] = 0
         resumo["Total lançado"] = resumo[[s for s in STATUS_OPCOES[1:] if s in resumo]].sum(axis=1)
-        st.dataframe(resumo, use_container_width=True, hide_index=True)
+        st.dataframe(
+            resumo,
+            hide_index=True,
+            alt=f"Resumo dos status lançados por técnico em {aba_selecionada}",
+        )
         st.download_button(
-            "⬇️ Baixar resumo em CSV",
+            "Baixar resumo em CSV",
             data=resumo.to_csv(index=False).encode("utf-8-sig"),
             file_name=f"resumo_diario_bordo_{aba_selecionada.lower()}.csv",
             mime="text/csv",
-            use_container_width=True,
+            icon=":material/download:",
+            width="stretch",
         )
     else:
         st.info("Nenhum status preenchido nesta aba.")
