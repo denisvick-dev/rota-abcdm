@@ -80,7 +80,17 @@ C:\Users\denis.vick\OneDrive - TOTALE TECNOLOGIA\Área de Trabalho\Base Diária
 e o painel está em `sincronizar_na_origem = true`: **ele mesmo copia a base**
 da pasta do OneDrive ao abrir e a cada 60 s, sem depender da tarefa agendada.
 O `configurar_base_diaria.bat` faz a instalação completa com duplo clique:
-confere a pasta, copia a base, cria a tarefa do Windows e abre o painel.
+encontra o Python, instala as bibliotecas que faltarem, confere a pasta, copia a
+base, cria a tarefa do Windows e abre o painel. O Python é procurado no PATH,
+no launcher `py`, em `%LocalAppData%\Programs\Python`, `Program Files`,
+Anaconda e `.venv` do projeto; se não achar, o próprio `.bat` mostra como
+instalar (`instalar_python.bat` usa o `winget`).
+
+Se o Python estiver em outro lugar, não precisa mexer no PATH:
+
+```powershell
+configurar_base_diaria.bat "C:\Python313\python.exe"
+```
 
 ### Configurar a máquina (recomendado)
 
