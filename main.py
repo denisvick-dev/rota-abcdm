@@ -38,6 +38,7 @@ from atividades import (
     summary_csv,
     summary_table,
 )
+import robo
 
 REQUIRED_COLUMNS = [
     "Recurso",
@@ -750,6 +751,126 @@ def unlisted_message(names: list[str]) -> str:
     return f"{format_integer(len(names))} técnicos com OS não estão na lista de ativos: {shown}."
 
 
+def robot_config() -> tuple[Path, Path, list[str], str | None]:
+    """Pastas do robô (origem, destino), pastas extras e aviso quando o caminho falha."""
+    try:
+        settings = dict(st.secrets.get("robo", {}))
+    except FileNotFoundError:
+        settings = {}
+    extra = settings.get("pastas_extras", [])
+    extra = [str(item) for item in ([extra] if isinstance(extra, str) else (extra or []))]
+    try:
+        folder = robo.base_folder_from(settings.get("pasta_base_diaria"))
+        destination = robo.destination_folder_from(settings.get("pasta_destino"))
+    except robo.RobotError as error:
+        # Ex.: variável de ambiente do Windows ausente no servidor Linux do painel.
+        return Path(""), robo.destination_folder_from(robo.DEFAULT_DESTINATION_FOLDER), extra, str(error)
+    return folder, destination, extra, None
+
+
+def latest_robot_file(destination: Path) -> Path | None:
+    """Arquivo mais recente já copiado pelo robô para a pasta local."""
+    if not destination.is_dir():
+        return None
+    extension = {value.casefold() for value in robo.SUPPORTED_EXTENSIONS}
+    candidates = sorted(
+        (
+            item
+            for item in destination.glob("*")
+            if item.is_file() and item.suffix.casefold() in extension
+        ),
+        key=lambda item: (item.stat().st_mtime, item.name.casefold()),
+    )
+    return candidates[-1] if candidates else None
+
+
+def run_robot(folder: Path, destination: Path, extra: list[str]) -> robo.RobotResult | None:
+    """Executa o robô e guarda a última base encontrada no session_state."""
+    try:
+        with st.spinner("Procurando a planilha mais recente..."):
+            result = robo.run(folder, destination=destination, extra_folders=extra)
+    except robo.RobotError as error:
+        st.error(str(error))
+        st.session_state.pop("robot_result", None)
+        return None
+    st.session_state["robot_result"] = result
+    return result
+
+
+def robot_button(
+    folder: Path,
+    destination: Path,
+    extra: list[str],
+    key: str,
+    problem: str | None = None,
+) -> robo.RobotResult | None:
+    """Botão que copia a base mais recente; devolve o resultado da execução."""
+    if st.button(
+        "Buscar base mais recente",
+        icon=":material/folder_open:",
+        key=key,
+        help="Lê as pastas da Base Diária e copia a planilha mais recente para o painel.",
+    ):
+        if problem:
+            st.error(problem)
+            return None
+        return run_robot(folder, destination, extra)
+    return st.session_state.get("robot_result")
+
+
+def robot_result_caption(result: robo.RobotResult | None) -> None:
+    """Resumo compacto da última base encontrada pelo robô."""
+    if result is None:
+        return
+    action = "cópia atualizada" if result.copied else "cópia já estava atualizada"
+    st.caption(f"Arquivo: {result.source.path.name} · {result.source.modified_label} · {action}")
+
+
+def receive_robot_file(destination: Path, key: str) -> None:
+    """Guarda no session_state o conteúdo da última cópia do robô."""
+    latest = latest_robot_file(destination)
+    if latest is None:
+        st.caption("Nenhuma planilha copiada ainda; use o envio manual do arquivo.")
+        return
+    if st.session_state.get("robot_sent_file") is not None:
+        st.caption(f"Arquivo do robô carregado: {latest.name}")
+        return
+    if st.button(
+        f"Carregar {latest.name}",
+        icon=":material/task:",
+        key=key,
+        help="Lê a planilha mais recente já copiada pelo robô e atualiza os painéis.",
+    ):
+        st.session_state["robot_sent_file"] = latest.read_bytes()
+        st.session_state["robot_sent_name"] = latest.name
+        st.rerun()
+    else:
+        st.caption(f"Pronto para carregar: {latest.name}")
+
+
+def manual_activities_upload() -> None:
+    """Envio manual do arquivo, alternativa ao robô."""
+    uploaded_file = st.file_uploader(
+        "Arquivo CSV ou XLSX",
+        type=["csv", "xlsx"],
+        help="Selecione o arquivo de atividades para usar em Atividades e em Acompanhamento e projeção.",
+        key="shared_activities_csv",
+    )
+    if uploaded_file is not None:
+        if uploaded_file.file_id != st.session_state.get("manual_upload_id"):
+            st.session_state["robot_sent_file"] = uploaded_file.getvalue()
+            st.session_state["robot_sent_name"] = uploaded_file.name
+            st.session_state["manual_upload_id"] = uploaded_file.file_id
+
+
+def robot_page_inputs() -> tuple[bytes, str] | None:
+    """Conteúdo e nome do arquivo escolhido pelo robô, se houver."""
+    contents = st.session_state.get("robot_sent_file")
+    if contents is None:
+        return None
+    return contents, st.session_state.get("robot_sent_name", "arquivo do robô")
+
+
 def render_assets_page() -> None:
     st.title("Lista de ativos", icon=":material/groups:")
     st.caption("Técnicos, logins, bases e situação cadastral da operação.")
@@ -759,9 +880,21 @@ def render_assets_page() -> None:
         help="Envie a exportação mais recente da aba Ativos da planilha vinculada.",
         key="assets_csv_uploader",
     )
+    folder, destination, extra_folders, robot_problem = robot_config()
+    with st.sidebar:
+        st.subheader("Robô da Base Diária", icon=":material/smart_toy:")
+        robot_result_caption(
+            robot_button(
+                folder, destination, extra_folders, "assets_robot_run", robot_problem
+            )
+        )
+        receive_robot_file(destination, "assets_robot_file")
+
     if uploaded_assets:
         contents = uploaded_assets.getvalue()
         source_name = uploaded_assets.name
+    elif robot_file := robot_page_inputs():
+        contents, source_name = robot_file
     else:
         contents = ASSETS_FILE.read_bytes()
         source_name = "snapshot incluído no painel"
@@ -2824,15 +2957,16 @@ def main() -> None:
         ],
         label_visibility="collapsed",
     )
+    folder, destination, extra_folders, robot_problem = robot_config()
     with st.sidebar:
         st.subheader("Base de dados", icon=":material/upload_file:")
         st.caption("O mesmo arquivo é usado nas duas abas.")
-        uploaded_file = st.file_uploader(
-            "Arquivo CSV ou XLSX",
-            type=["csv", "xlsx"],
-            help="Selecione o arquivo de atividades para usar em Atividades e em Acompanhamento e projeção.",
-            key="shared_activities_csv",
+        robot_result = robot_button(
+            folder, destination, extra_folders, "page_robot_run", robot_problem
         )
+        robot_result_caption(robot_result)
+        receive_robot_file(destination, "page_robot_file")
+        manual_activities_upload()
 
     if selected_page == "Acompanhamento e projeção":
         st.title("Acompanhamento e projeção", icon=":material/monitoring:")
@@ -2841,12 +2975,17 @@ def main() -> None:
         st.title("Painel de atividades ABCDM", icon=":material/assignment:")
         st.caption("Acompanhamento das ordens de serviço da base TOTALE.")
 
-    if uploaded_file is None:
-        st.info("Carregue um arquivo CSV ou XLSX pela sidebar para visualizar os dados.")
+    chosen_file = robot_page_inputs()
+    if chosen_file is None:
+        st.info(
+            "Carregue um arquivo CSV ou XLSX pela sidebar, ou use "
+            "“Buscar base mais recente” para o robô localizar a Base Diária."
+        )
         st.stop()
 
+    file_contents, file_name = chosen_file
     try:
-        activities = load_activities(uploaded_file.getvalue(), uploaded_file.name)
+        activities = load_activities(file_contents, file_name)
     except (
         UnicodeDecodeError,
         pd.errors.ParserError,
@@ -2877,7 +3016,7 @@ def main() -> None:
 
     if selected_page == "Acompanhamento e projeção":
         render_projection_page(
-            team_filtered, contract_column, baixa_column, uploaded_file.name
+            team_filtered, contract_column, baixa_column, file_name
         )
         return
 
@@ -2888,7 +3027,7 @@ def main() -> None:
         value for value in activities["Data"].unique() if value and value.strip()
     ]
     date_caption = f" · {', '.join(date_values)}" if date_values else ""
-    st.caption(f"Arquivo: {uploaded_file.name}{date_caption}")
+    st.caption(f"Arquivo: {file_name}{date_caption}")
     show_date = len(date_values) > 1
     if contract_column:
         st.caption(f"Contratos vazios removidos: {prepared.removed_empty_contracts}")
@@ -2946,7 +3085,7 @@ def main() -> None:
                 render_cities(filtered)
             with management_tab:
                 render_management_summary(
-                    filtered, uploaded_file.name, report_filters
+                    filtered, file_name, report_filters
                 )
 
         with team_tab:

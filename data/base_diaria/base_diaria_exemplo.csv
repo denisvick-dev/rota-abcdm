@@ -1,0 +1,3 @@
+Recurso,Data,Status da Atividade,Endereço,Cidade,Início,Fim,Tipo de Atividade.1,Número da WO,Contrato,Cód.Baixa,Login do Técnico
+EXEMPLO TECNICO,09/12/2026,Concluída,Rua Exemplo 100,Santo André,08:10,09:00,Instalação,WO-0001,CT-0001,101 - Concluída,Z000001
+EXEMPLO TECNICO,09/12/2026,Pendente,Rua Exemplo 200,Diadema,,,Reparo,WO-0002,CT-0002,,
