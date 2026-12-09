@@ -18,10 +18,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import re
 import shutil
 import sys
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -33,6 +35,10 @@ DEFAULT_BASE_FOLDER = (
 DEFAULT_DESTINATION_FOLDER = str(Path(__file__).resolve().parent / "data" / "base_diaria")
 BASE_FOLDER_ENV = "ROTA_BASE_DIARIA"
 DESTINATION_ENV = "ROTA_BASE_DIARIA_DESTINO"
+EXTRA_FOLDERS_ENV = "ROTA_BASE_DIARIA_EXTRAS"
+INTERVAL_ENV = "ROTA_BASE_DIARIA_INTERVALO"
+DEFAULT_INTERVAL_SECONDS = 300
+LOG_FILE_NAME = "robo_base_diaria.log"
 SUPPORTED_EXTENSIONS = (".csv", ".xlsx")
 # Arquivos que o Excel e o LibreOffice deixam abertos enquanto a planilha é editada.
 TEMPORARY_PREFIXES = ("~$",)
@@ -103,6 +109,29 @@ def destination_folder_from(value: str | None = None) -> Path:
     """Resolve a pasta onde a cópia local da base é guardada."""
     raw = value or os.environ.get(DESTINATION_ENV) or DEFAULT_DESTINATION_FOLDER
     return expand_path(raw).resolve()
+
+
+def extra_folders_from(value: str | Sequence[str] | None = None) -> list[str]:
+    """Pastas extras (aceita lista ou vários caminhos separados por ``;``)."""
+    if value:
+        items = [value] if isinstance(value, str) else list(value)
+    else:
+        items = re.split(r"\s*[;|]\s*", os.environ.get(EXTRA_FOLDERS_ENV, "").strip())
+    return [str(item).strip() for item in items if str(item).strip()]
+
+
+def interval_from(value: str | int | None = None, default: int = DEFAULT_INTERVAL_SECONDS) -> int:
+    """Intervalo do modo automático, em segundos (mínimo de 30)."""
+    raw = value if value not in (None, "") else os.environ.get(INTERVAL_ENV, default)
+    try:
+        seconds = int(str(raw).strip())
+    except (TypeError, ValueError):
+        raise RobotError(f"Intervalo inválido para o modo automático: {raw}") from None
+    if seconds < 30:
+        raise RobotError(
+            f"Intervalo muito curto para o modo automático: {seconds}s (mínimo: 30s)."
+        )
+    return seconds
 
 
 def is_temporary(file_name: str) -> bool:
@@ -238,6 +267,7 @@ def run(
     started_at = datetime.now(timezone.utc)
     source_folder = base_folder_from(str(folder) if folder else None)
     destination_folder = destination_folder_from(str(destination) if destination else None)
+    extra_folders = extra_folders_from(extra_folders)
 
     latest, others = find_latest(source_folder)
     for value in extra_folders:
@@ -318,6 +348,69 @@ def describe(result: RobotResult) -> str:
     return "\n".join(lines)
 
 
+def setup_logging(destination: Path | None, verbose: bool = False) -> logging.Logger:
+    """Log em arquivo na pasta de destino e, se pedido, também no console."""
+    logger = logging.getLogger("robo_base_diaria")
+    logger.setLevel(logging.INFO)
+    if logger.handlers:
+        return logger
+    formatter = logging.Formatter("%(asctime)s %(levelname)s %(message)s")
+    if destination is not None:
+        try:
+            destination.mkdir(parents=True, exist_ok=True)
+            file_handler = logging.FileHandler(
+                destination / LOG_FILE_NAME, encoding="utf-8"
+            )
+            file_handler.setFormatter(formatter)
+            logger.addHandler(file_handler)
+        except OSError:
+            # Sem permissão de escrita o robô continua funcionando, só sem log.
+            pass
+    if verbose:
+        console_handler = logging.StreamHandler()
+        console_handler.setFormatter(formatter)
+        logger.addHandler(console_handler)
+    return logger
+
+
+def sync_once(
+    folder: Path | str | None,
+    destination: Path | str | None,
+    extra_folders: Sequence[str] = (),
+    logger: logging.Logger | None = None,
+) -> RobotResult | None:
+    """Uma rodada do robô; devolve None e registra o erro quando a pasta falha."""
+    try:
+        result = run(folder, destination=destination, extra_folders=extra_folders)
+    except RobotError as error:
+        if logger is not None:
+            logger.warning("Falha ao buscar a base: %s", error)
+        return None
+    if logger is not None:
+        if result.copied:
+            logger.info("Base atualizada: %s (origem: %s)", result.destination.name, result.source.path)
+        else:
+            logger.debug("Base sem mudanças: %s", result.destination.name)
+    return result
+
+
+def watch(
+    folder: Path | str | None = None,
+    *,
+    destination: Path | str | None = None,
+    extra_folders: Sequence[str] = (),
+    interval: int | str | None = None,
+    logger: logging.Logger | None = None,
+) -> None:
+    """Modo automático: confere a pasta periodicamente e copia quando a base muda."""
+    seconds = interval_from(interval)
+    if logger is not None:
+        logger.info("Modo automático ativo: conferindo a cada %s s", seconds)
+    while True:
+        sync_once(folder, destination, extra_folders, logger)
+        time.sleep(seconds)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Busca a base diária mais recente e copia para a pasta local.",
@@ -344,13 +437,68 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Imprime o resultado em JSON.",
     )
+    parser.add_argument(
+        "--extras",
+        dest="extra_folders",
+        help="Pastas extras para comparar, separadas por ponto e vírgula.",
+    )
+    parser.add_argument(
+        "--intervalo",
+        dest="interval",
+        help=f"Segundos entre as verificações do modo automático (padrão: {DEFAULT_INTERVAL_SECONDS}).",
+    )
+    parser.add_argument(
+        "--automatico",
+        dest="watch",
+        action="store_true",
+        help="Roda continuamente, copiando a base sempre que uma mais nova aparecer.",
+    )
+    parser.add_argument(
+        "--log",
+        dest="log",
+        action="store_true",
+        help="Mostra o log no console (o arquivo de log é sempre gravado no destino).",
+    )
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        result = run(args.folder, destination=args.destination, copy=args.copy)
+        destination = destination_folder_from(args.destination)
+        extra_folders = extra_folders_from(args.extra_folders)
+        if args.watch:
+            interval_from(args.interval)
+    except RobotError as error:
+        print(f"ERRO: {error}", file=sys.stderr)
+        return 1
+
+    if args.watch:
+        logger = setup_logging(destination, verbose=True)
+        print(f"Modo automático: verificando {args.folder or 'a pasta padrão'} "
+              f"a cada {interval_from(args.interval)} s. Encerre com Ctrl+C.")
+        try:
+            watch(
+                args.folder,
+                destination=destination,
+                extra_folders=extra_folders,
+                interval=args.interval,
+                logger=logger,
+            )
+        except KeyboardInterrupt:
+            print("Modo automático encerrado.")
+            return 0
+        return 0
+
+    if args.log:
+        setup_logging(destination, verbose=False)
+    try:
+        result = run(
+            args.folder,
+            destination=destination,
+            copy=args.copy,
+            extra_folders=extra_folders,
+        )
     except RobotError as error:
         print(f"ERRO: {error}", file=sys.stderr)
         return 1

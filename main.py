@@ -751,6 +751,58 @@ def unlisted_message(names: list[str]) -> str:
     return f"{format_integer(len(names))} técnicos com OS não estão na lista de ativos: {shown}."
 
 
+def robot_auto_config() -> tuple[bool, int]:
+    """Atualização automática do painel e intervalo de checagem, em segundos."""
+    try:
+        settings = dict(st.secrets.get("robo", {}))
+    except FileNotFoundError:
+        settings = {}
+    enabled = str(settings.get("atualizacao_automatica", True)).strip().casefold() not in (
+        "false",
+        "0",
+        "nao",
+        "não",
+        "off",
+    )
+    try:
+        interval = int(settings.get("intervalo_painel", 60))
+    except (TypeError, ValueError):
+        interval = 60
+    return enabled, max(15, interval)
+
+
+def maybe_auto_load(destination: Path) -> bool:
+    """Carrega a base do robô automaticamente quando ela aparece ou muda."""
+    if st.session_state.get("robot_sent_source") == "manual":
+        return False
+    latest = latest_robot_file(destination)
+    if latest is None:
+        return False
+    try:
+        stat = latest.stat()
+    except OSError:
+        return False
+    token = f"{latest.name}|{stat.st_size}|{stat.st_mtime_ns}"
+    if st.session_state.get("robot_loaded_id") == token:
+        return False
+    st.session_state["robot_sent_file"] = latest.read_bytes()
+    st.session_state["robot_sent_name"] = latest.name
+    st.session_state["robot_sent_source"] = "robo"
+    st.session_state["robot_loaded_id"] = token
+    return True
+
+
+def auto_reload_fragment(destination: Path, interval: int) -> None:
+    """Checa a pasta do robô periodicamente e recarrega a base quando ela muda."""
+
+    @st.fragment(run_every=interval)
+    def _check() -> None:
+        if maybe_auto_load(destination):
+            st.rerun()
+
+    _check()
+
+
 def robot_config() -> tuple[Path, Path, list[str], str | None]:
     """Pastas do robô (origem, destino), pastas extras e aviso quando o caminho falha."""
     try:
@@ -843,6 +895,7 @@ def receive_robot_file(destination: Path, key: str) -> None:
     ):
         st.session_state["robot_sent_file"] = latest.read_bytes()
         st.session_state["robot_sent_name"] = latest.name
+        st.session_state["robot_sent_source"] = "robo"
         st.rerun()
     else:
         st.caption(f"Pronto para carregar: {latest.name}")
@@ -860,6 +913,7 @@ def manual_activities_upload() -> None:
         if uploaded_file.file_id != st.session_state.get("manual_upload_id"):
             st.session_state["robot_sent_file"] = uploaded_file.getvalue()
             st.session_state["robot_sent_name"] = uploaded_file.name
+            st.session_state["robot_sent_source"] = "manual"
             st.session_state["manual_upload_id"] = uploaded_file.file_id
 
 
@@ -880,21 +934,9 @@ def render_assets_page() -> None:
         help="Envie a exportação mais recente da aba Ativos da planilha vinculada.",
         key="assets_csv_uploader",
     )
-    folder, destination, extra_folders, robot_problem = robot_config()
-    with st.sidebar:
-        st.subheader("Robô da Base Diária", icon=":material/smart_toy:")
-        robot_result_caption(
-            robot_button(
-                folder, destination, extra_folders, "assets_robot_run", robot_problem
-            )
-        )
-        receive_robot_file(destination, "assets_robot_file")
-
     if uploaded_assets:
         contents = uploaded_assets.getvalue()
         source_name = uploaded_assets.name
-    elif robot_file := robot_page_inputs():
-        contents, source_name = robot_file
     else:
         contents = ASSETS_FILE.read_bytes()
         source_name = "snapshot incluído no painel"
@@ -2958,6 +3000,9 @@ def main() -> None:
         label_visibility="collapsed",
     )
     folder, destination, extra_folders, robot_problem = robot_config()
+    auto_enabled, auto_interval = robot_auto_config()
+    if auto_enabled:
+        maybe_auto_load(destination)
     with st.sidebar:
         st.subheader("Base de dados", icon=":material/upload_file:")
         st.caption("O mesmo arquivo é usado nas duas abas.")
@@ -2965,8 +3010,15 @@ def main() -> None:
             folder, destination, extra_folders, "page_robot_run", robot_problem
         )
         robot_result_caption(robot_result)
+        if auto_enabled:
+            st.caption(
+                "Modo automático: a base do robô é carregada sozinha "
+                f"e verificada a cada {auto_interval} s."
+            )
         receive_robot_file(destination, "page_robot_file")
         manual_activities_upload()
+    if auto_enabled:
+        auto_reload_fragment(destination, auto_interval)
 
     if selected_page == "Acompanhamento e projeção":
         st.title("Acompanhamento e projeção", icon=":material/monitoring:")

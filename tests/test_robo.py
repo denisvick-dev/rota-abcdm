@@ -1,5 +1,6 @@
 """Testes do robô da base diária (robo.py) e do painel quando ele está configurado."""
 
+import logging
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -191,3 +192,72 @@ def test_painel_importa_o_robo():
     source = PANEL_PATH.read_text(encoding="utf-8")
     assert "import robo" in source
     assert "Buscar base mais recente" in source
+
+
+def test_pastas_extras_via_ambiente(monkeypatch, tmp_path):
+    extra = tmp_path / "desktop"
+    extra.mkdir()
+    monkeypatch.setenv("ROTA_BASE_DIARIA_EXTRAS", f"{extra};{tmp_path / 'outra'}")
+    assert robo.extra_folders_from() == [str(extra), str(tmp_path / "outra")]
+
+
+@pytest.mark.parametrize("intervalo", ["10", 0, "abc", None])
+def test_intervalo_invalido_da_erro(intervalo, monkeypatch):
+    monkeypatch.delenv("ROTA_BASE_DIARIA_INTERVALO", raising=False)
+    if intervalo == "abc":
+        with pytest.raises(robo.RobotError, match="Intervalo inválido"):
+            robo.interval_from(intervalo)
+    elif intervalo is not None:
+        with pytest.raises(robo.RobotError, match="muito curto"):
+            robo.interval_from(intervalo)
+    else:
+        assert robo.interval_from() == robo.DEFAULT_INTERVAL_SECONDS
+
+
+def test_sync_once_nao_derruba_quando_a_pasta_some(tmp_path, caplog):
+    logger = robo.setup_logging(tmp_path / "logs")
+    assert robo.sync_once(tmp_path / "nao-existe", tmp_path / "destino", logger=logger) is None
+
+
+def test_watch_copia_e_registra_log(tmp_path, monkeypatch):
+    origem = tmp_path / "origem"
+    destino = tmp_path / "destino"
+    origem.mkdir()
+    make_file(origem, "base 02-12.csv", 5)
+    # Logger próprio do teste: o logger global é criado uma única vez por processo.
+    logger = logging.getLogger("robo_base_diaria_teste_watch")
+    logger.setLevel(logging.INFO)
+    destino.mkdir()
+    handler = logging.FileHandler(destino / robo.LOG_FILE_NAME, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    logger.handlers = [handler]
+
+    def stop_after_first_sleep(_seconds):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(robo.time, "sleep", stop_after_first_sleep)
+    with pytest.raises(KeyboardInterrupt):
+        robo.watch(origem, destination=destino, interval=30, logger=logger)
+
+    assert (destino / "base 02-12.csv").exists()
+    log = (destino / robo.LOG_FILE_NAME).read_text(encoding="utf-8")
+    assert "Base atualizada: base 02-12.csv" in log
+
+
+def test_painel_carrega_a_base_do_robo_automaticamente(tmp_path, monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    destino = PANEL_PATH.parent / "data" / "base_diaria"
+    amostra = PANEL_PATH.parent / "data" / "base_diaria" / "base_diaria_exemplo.csv"
+    nome = "teste_auto_robo.csv"
+    alvo = destino / nome
+    alvo.write_bytes(amostra.read_bytes())
+    try:
+        at = AppTest.from_file(str(PANEL_PATH), default_timeout=180)
+        at.run()
+        assert [e.value for e in at.exception] == []
+        captions = [c.value for c in at.caption if c.value.startswith("Arquivo:")]
+        assert any(nome in value for value in captions), captions
+        assert at.session_state["robot_sent_source"] == "robo"
+    finally:
+        alvo.unlink(missing_ok=True)

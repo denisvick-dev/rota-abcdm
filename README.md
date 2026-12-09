@@ -46,7 +46,8 @@ os parâmetros podem ser ajustados na interface.
 O painel usa a planilha de atividades carregada na sidebar. Para não precisar
 procurar o arquivo toda vez, o script `robo.py` localiza a base mais recente na
 pasta do OneDrive, copia para `data/base_diaria` e registra a escolha em
-`data/base_diaria/robo_base_diaria.json`.
+`data/base_diaria/robo_base_diaria.json` (com histórico no
+`data/base_diaria/robo_base_diaria.log`).
 
 Pasta padrão (o `%USERPROFILE%` evita fixar o usuário do Windows):
 
@@ -54,25 +55,43 @@ Pasta padrão (o `%USERPROFILE%` evita fixar o usuário do Windows):
 %USERPROFILE%\OneDrive - TOTALE TECNOLOGIA\Área de Trabalho\Base Diária
 ```
 
-### Pelo painel
+### Automático no painel (sem cliques)
 
-Na sidebar de **Atividades** e **Acompanhamento e projeção** clique em
-**Buscar base mais recente** e depois em **Carregar <arquivo>** — o mesmo
-arquivo continua valendo nas duas abas. Na página **Lista de ativos**, o mesmo
-botão fica em *Robô da Base Diária* e a planilha encontrada substitui o
-snapshot enquanto estiver carregada.
+Com `atualizacao_automatica = true` na `[robo]` da `secrets.toml`, o painel:
 
-### Pelo PowerShell / Agendador de Tarefas
+1. na abertura, carrega a base mais recente que o robô já copiou;
+2. confere a pasta a cada `intervalo_painel` segundos e recarrega sozinho
+   quando o robô copia uma planilha mais nova;
+3. mostra no rodapé da sidebar o arquivo em uso; se você enviar um arquivo
+   manualmente, ele vale até a próxima base do robô aparecer.
+
+Na página **Lista de ativos** o mesmo comportamento vale para o CSV de ativos.
+Os botões **Buscar base mais recente** e **Carregar <arquivo>** continuam lá
+para forçar uma atualização imediata.
+
+### Automático no Windows
+
+| Arquivo | O que faz | Quando usar |
+| --- | --- | --- |
+| `instalar_tarefa_windows.ps1` | Cria a tarefa **Robô Base Diária** no Agendador: roda no logon e repete a cada 30 min | Recomendado (não precisa deixar nada aberto) |
+| `criar_atalho_inicializacao.ps1` | Atalho na pasta Iniciar: roda `pythonw robo.py --automatico --intervalo 300` a cada login | Alternativa sem tarefa agendada |
+| `robo_automatico.bat` | Inicia o modo automático agora, em segundo plano | Teste rápido |
+
+Todos usam `pythonw`, então nenhuma janela preta fica aberta; o resultado
+fica em `data/base_diaria/robo_base_diaria.log`. Para mudar o intervalo da
+tarefa antes de instalar: `$env:ROTA_INTERVALO_MIN = 15`. Para remover:
+`Unregister-ScheduledTask -TaskName "Robo Base Diaria" -Confirm:$false`.
+
+### Pelo PowerShell / manual
 
 ```powershell
 python robo.py                      # copia a base mais recente
 python robo.py --sem-copiar --json  # só informa o arquivo mais novo
+python robo.py --automatico --intervalo 300   # fica vigiando a pasta
 python robo.py --pasta "D:\Base Diária" --destino "D:\rota\data\base_diaria"
 ```
 
-O `atualizar_base.bat` faz o mesmo com duplo clique. Para rodar sozinho no
-login do Windows, execute uma vez o `criar_atalho_inicializacao.ps1`
-(botão direito → *Executar com PowerShell*).
+O `atualizar_base.bat` faz uma cópia com duplo clique.
 
 Regras da escolha do arquivo: entram apenas `.csv` e `.xlsx`; são ignorados
 temporários do Office (`~$...`, `.tmp`, `.crdownload`) e subpastas. Vence a
@@ -94,8 +113,15 @@ pastas_extras = ["%USERPROFILE%\\OneDrive - TOTALE TECNOLOGIA\\Desktop\\Base Di�
 pasta_destino = "data/base_diaria"
 ```
 
-Também é possível usar as variáveis de ambiente `ROTA_BASE_DIARIA` e
-`ROTA_BASE_DIARIA_DESTINO`, que têm precedência sobre o padrão.
+```toml
+# Automático no painel
+atualizacao_automatica = true
+intervalo_painel = 60   # segundos entre as verificações (mínimo 15)
+```
+
+Também é possível usar as variáveis de ambiente `ROTA_BASE_DIARIA`,
+`ROTA_BASE_DIARIA_DESTINO`, `ROTA_BASE_DIARIA_EXTRAS` (pastas separadas por
+`;`) e `ROTA_BASE_DIARIA_INTERVALO`, que têm precedência sobre o padrão.
 
 ### Testes
 
