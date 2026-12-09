@@ -48,11 +48,16 @@ Escrever "Python: $python"
 
 # ---- 2. Encontra a pasta da Base Diária -----------------------------------------
 if (-not $Pasta) {
-    $pastaPadrao = Join-Path $env:USERPROFILE "OneDrive - TOTALE TECNOLOGIA\Área de Trabalho\Base Diária"
-    if (Test-Path $pastaPadrao) {
+    $candidatos = @(
+        "C:\Users\denis.vick\OneDrive - TOTALE TECNOLOGIA\Área de Trabalho\Base Diária",
+        (Join-Path $env:USERPROFILE "OneDrive - TOTALE TECNOLOGIA\Área de Trabalho\Base Diária"),
+        (Join-Path $env:USERPROFILE "OneDrive - TOTALE TECNOLOGIA\Desktop\Base Diária")
+    )
+    $pastaPadrao = $candidatos | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if ($pastaPadrao) {
         $Pasta = $pastaPadrao
     } else {
-        Escrever "A pasta padrão não existe: $pastaPadrao" "Yellow"
+        Escrever "Nenhuma das pastas conhecidas existe; procurando no perfil..." "Yellow"
         Escrever "Procurando 'Base Diária' no perfil do usuário..." "Yellow"
         $achado = Get-ChildItem -Path $env:USERPROFILE -Directory -Recurse -Depth 4 -Filter "Base Diária" `
             -ErrorAction SilentlyContinue | Select-Object -First 1

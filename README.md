@@ -69,6 +69,19 @@ Na página **Lista de ativos** o mesmo comportamento vale para o CSV de ativos.
 Os botões **Buscar base mais recente** e **Carregar <arquivo>** continuam lá
 para forçar uma atualização imediata.
 
+### Já configurado nesta máquina
+
+A `secrets.toml` já aponta para a pasta real:
+
+```
+C:\Users\denis.vick\OneDrive - TOTALE TECNOLOGIA\Área de Trabalho\Base Diária
+```
+
+e o painel está em `sincronizar_na_origem = true`: **ele mesmo copia a base**
+da pasta do OneDrive ao abrir e a cada 60 s, sem depender da tarefa agendada.
+O `configurar_base_diaria.bat` faz a instalação completa com duplo clique:
+confere a pasta, copia a base, cria a tarefa do Windows e abre o painel.
+
 ### Configurar a máquina (recomendado)
 
 Um único comando encontra a pasta real do OneDrive, copia a base mais recente,
@@ -99,6 +112,7 @@ OneDrive de outra conta (`OneDrive - Contoso`) e pastas extras.
 
 | Arquivo | O que faz | Quando usar |
 | --- | --- | --- |
+| `configurar_base_diaria.bat` | Duplo clique: configura a pasta já definida, cria a tarefa e abre o painel | Uso do dia a dia |
 | `configurar_windows.ps1` | Faz tudo acima de uma vez (pasta + cópia + painel + tarefa) | Primeira configuração |
 | `instalar_tarefa_windows.ps1` | Cria a tarefa **Robô Base Diária** no Agendador: roda no logon e repete a cada 30 min | Só a tarefa (pasta já configurada) |
 | `criar_atalho_inicializacao.ps1` | Atalho na pasta Iniciar: roda `pythonw robo.py --automatico --intervalo 300` a cada login | Alternativa sem tarefa agendada |
@@ -145,6 +159,7 @@ pasta_destino = "data/base_diaria"
 # Automático no painel
 atualizacao_automatica = true
 intervalo_painel = 60   # segundos entre as verificações (mínimo 15)
+sincronizar_na_origem = true  # o painel roda o robô sozinho
 ```
 
 Também é possível usar as variáveis de ambiente `ROTA_BASE_DIARIA`,

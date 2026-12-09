@@ -421,3 +421,65 @@ def test_cli_configurar_tambem_aceita_sem_copiar(tmp_path, monkeypatch, capsys):
     assert exit_code == 0
     assert "Pasta da Base Diária" in saida.out
     assert not (destino / "base 02-12.csv").exists()
+
+
+def test_painel_sincroniza_da_origem_sem_tarefa_agendada(tmp_path):
+    """Com sincronizar_na_origem, o painel copia a base da pasta do OneDrive sozinho.
+
+    Roda em subprocesso: o cache de secrets do Streamlit é global ao processo.
+    """
+    import shutil
+    import subprocess
+    import sys
+
+    projeto = tmp_path / "projeto"
+    (projeto / ".streamlit").mkdir(parents=True)
+    (projeto / "data").mkdir()
+    for arquivo in ("main.py", "atividades.py", "robo.py"):
+        shutil.copy(PANEL_PATH.parent / arquivo, projeto / arquivo)
+    for arquivo in ("baixas.tsv", "ativos.csv"):
+        shutil.copy(PANEL_PATH.parent / "data" / arquivo, projeto / "data" / arquivo)
+    origem = tmp_path / "origem"
+    origem.mkdir()
+    amostra = PANEL_PATH.parent / "data" / "base_diaria" / "base_diaria_exemplo.csv"
+    (projeto / "data" / "base_diaria").mkdir()
+    shutil.copy(amostra, projeto / "data" / "base_diaria" / "antiga.csv")
+    (projeto / ".streamlit" / "secrets.toml").write_text(
+        "[robo]\n"
+        f'pasta_base_diaria = "{origem.as_posix()}"\n'
+        'pasta_destino = "data/base_diaria"\n'
+        "sincronizar_na_origem = true\n"
+        "atualizacao_automatica = true\n"
+        "intervalo_painel = 30\n",
+        encoding="utf-8",
+    )
+
+    verificador = projeto / "verificar.py"
+    verificador.write_text(
+        "from pathlib import Path\n"
+        "import shutil, time\n"
+        "from streamlit.testing.v1 import AppTest\n"
+        "at = AppTest.from_file(str(Path(__file__).parent / 'main.py'), default_timeout=180)\n"
+        "at.run()\n"
+        "print('primeira:', at.session_state['robot_sent_name'])\n"
+        f"shutil.copy({str(amostra)!r}, {str(origem / 'Base Diária 09-12-2026.csv')!r})\n"
+        "at.run()\n"
+        "print('segunda:', at.session_state['robot_sent_name'])\n"
+        "print('excecoes:', [e.value for e in at.exception])\n",
+        encoding="utf-8",
+    )
+    # O Streamlit procura a .streamlit/secrets.toml no diretório de trabalho.
+    resultado = subprocess.run(
+        [sys.executable, str(verificador)],
+        capture_output=True,
+        text=True,
+        timeout=300,
+        cwd=str(projeto),
+    )
+
+    saida = resultado.stdout
+    assert resultado.returncode == 0, resultado.stderr
+    assert "primeira: antiga.csv" in saida, saida
+    assert "segunda: Base Diária 09-12-2026.csv" in saida, saida
+    assert "excecoes: []" in saida, saida
+    assert (projeto / "data" / "base_diaria" / "Base Diária 09-12-2026.csv").exists()

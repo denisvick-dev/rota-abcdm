@@ -361,7 +361,10 @@ def write_panel_settings(
     def block() -> str:
         lines = ["[robo]"]
         lines.append(
-            "# Pasta da Base Diária no OneDrive (%USERPROFILE% evita fixar o usuário do Windows)."
+            "# Pasta da Base Diária no OneDrive. Use %USERPROFILE% para não fixar"
+        )
+        lines.append(
+            "# o usuário do Windows (o caminho absoluto também funciona)."
         )
         lines.append(
             "# No TOML, barra invertida precisa ser escrita em dobro (ou use barra normal)."
