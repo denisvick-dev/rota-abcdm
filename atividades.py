@@ -37,6 +37,24 @@ LISTED_LABEL = "Na lista"
 NOT_LISTED_LABEL = "Fora da lista"
 MISSING_ASSET_VALUE = "—"
 
+EMPTY_VALUES = frozenset({"", "nan", "none", "null", "<na>"})
+
+
+def clean_text(series: pd.Series) -> pd.Series:
+    """Normaliza valores textuais: string do pandas, sem espaços nas pontas."""
+    return series.astype("string").str.strip()
+
+
+def is_missing(series: pd.Series) -> pd.Series:
+    """Verdadeiro para valores vazios ou sentinelas (nan/none/null/<na>)."""
+    cleaned = clean_text(series)
+    return cleaned.isna() | cleaned.str.casefold().isin(EMPTY_VALUES)
+
+
+def is_present(series: pd.Series) -> pd.Series:
+    """Verdadeiro quando há conteúdo útil (não vazio e não sentinela)."""
+    return ~is_missing(series)
+
 MINUTES_PER_DAY = 24 * 60
 MAX_OVERNIGHT_MINUTES = 12 * 60
 
@@ -154,13 +172,19 @@ def build_asset_index(assets: pd.DataFrame) -> AssetIndex:
     """Indexa a lista de ativos, deixando os cadastros ativos em primeiro lugar."""
     records = assets.copy()
     for column in ("Técnico", *ASSET_JOIN_COLUMNS):
-        records[column] = records[column].astype("string").str.strip()
+        if column in records.columns:
+            records[column] = clean_text(records[column])
+        else:
+            records[column] = pd.Series("", index=records.index, dtype="string")
     # O mesmo nome pode aparecer mais de uma vez; o cadastro ativo prevalece.
-    priority = records["Situação"].map(normalize_person).ne("ATIVO").astype(int)
+    situation = clean_text(records["Situação"]) if "Situação" in records.columns else pd.Series("", index=records.index, dtype="string")
+    priority = situation.map(normalize_person).ne("ATIVO").astype(int)
     records = records.iloc[priority.argsort(kind="stable")]
 
     def index_by(column: str) -> dict[str, dict[str, str]]:
         index: dict[str, dict[str, str]] = {}
+        if column not in records.columns:
+            return index
         keys = records[column].map(normalize_person)
         for key, record in zip(keys, records.to_dict("records")):
             if key and key not in index:
@@ -185,14 +209,31 @@ def attach_assets(
         return summary
 
     index = build_asset_index(assets)
-    records: list[dict[str, str] | None] = []
-    for _, row in summary.iterrows():
-        login = normalize_person(row.get(login_column, "")) if login_column else ""
-        if login:
-            records.append(index.by_login.get(login))
-        else:
-            records.append(index.lookup(str(row["Técnico"])))
     enriched = summary.copy()
+    if enriched.empty:
+        for column in ASSET_JOIN_COLUMNS:
+            enriched[column] = pd.Series(dtype="string")
+        enriched[ASSET_FLAG_COLUMN] = pd.Series(dtype="string")
+        return enriched
+
+    technicians = (
+        clean_text(enriched["Técnico"])
+        if "Técnico" in enriched.columns
+        else pd.Series("", index=enriched.index, dtype="string")
+    )
+    if login_column and login_column in enriched.columns:
+        login_values = clean_text(enriched[login_column])
+    else:
+        login_values = pd.Series("", index=enriched.index, dtype="string")
+
+    records: list[dict[str, str] | None] = []
+    for technician, raw_login in zip(technicians, login_values):
+        login_key = normalize_person(raw_login)
+        if login_key:
+            records.append(index.by_login.get(login_key))
+        else:
+            records.append(index.lookup(str(technician)))
+
     for column in ASSET_JOIN_COLUMNS:
         enriched[column] = pd.array(
             [record[column] if record else MISSING_ASSET_VALUE for record in records],
@@ -260,60 +301,58 @@ def summarize_by(
     activities: pd.DataFrame, group_column: str, group_label: str
 ) -> pd.DataFrame:
     """Resume O.S. distintas por técnico ou cidade, das maiores para as menores."""
-    work_orders = activities["Número da WO"].astype("string").str.strip()
-    group_values = activities[group_column].astype("string").str.strip()
-    valid_order = (
-        work_orders.notna()
-        & work_orders.ne("")
-        & ~work_orders.str.casefold().isin({"nan", "none", "null", "<na>"})
-    )
-    has_group = (
-        group_values.notna()
-        & group_values.ne("")
-        & ~group_values.str.casefold().isin({"nan", "none", "null", "<na>"})
-    )
+    if activities.empty:
+        return pd.DataFrame(columns=[group_label, *SUMMARY_COLUMNS])
+
+    work_orders = clean_text(activities["Número da WO"])
+    group_values = clean_text(activities[group_column])
+    valid_order = is_present(work_orders)
+    has_group = is_present(group_values)
+
     rows = activities.loc[valid_order].copy()
     if rows.empty:
         return pd.DataFrame(columns=[group_label, *SUMMARY_COLUMNS])
 
     rows["_SummaryWO"] = work_orders.loc[rows.index]
+    rows["_SummaryGroup"] = group_values.loc[rows.index]
     rows["_SummaryHasGroup"] = has_group.loc[rows.index]
+    status_priority = {
+        status: position for position, status in enumerate(STATUS_GROUPS)
+    }
     rows["_SummaryStatusPriority"] = (
-        rows["Grupo de status"]
-        .map({status: position for position, status in enumerate(STATUS_GROUPS)})
-        .fillna(len(STATUS_GROUPS))
+        rows["Grupo de status"].map(status_priority).fillna(len(STATUS_GROUPS))
     )
-    rows = (
-        rows.sort_values(
-            ["_SummaryHasGroup", "_SummaryStatusPriority"],
-            ascending=[False, True],
-            kind="stable",
-        )
-        .drop_duplicates("_SummaryWO", keep="first")
-    )
+    rows = rows.sort_values(
+        ["_SummaryHasGroup", "_SummaryStatusPriority"],
+        ascending=[False, True],
+        kind="stable",
+    ).drop_duplicates("_SummaryWO", keep="first")
     rows = rows.loc[rows["_SummaryHasGroup"]].copy()
     if rows.empty:
         return pd.DataFrame(columns=[group_label, *SUMMARY_COLUMNS])
-    rows[group_column] = group_values.loc[rows.index]
 
-    counts = pd.crosstab(rows[group_column], rows["Grupo de status"])
+    counts = pd.crosstab(rows["_SummaryGroup"], rows["Grupo de status"])
     summary = pd.DataFrame(index=counts.index)
     for group in STATUS_GROUPS:
-        summary[group] = counts[group] if group in counts.columns else 0
-    summary["Total"] = summary[list(STATUS_GROUPS)].sum(axis=1)
-    summary["Conclusão"] = summary["Concluída"] / summary["Total"]
+        summary[group] = (
+            counts[group].astype(int) if group in counts.columns else 0
+        )
+    summary["Total"] = summary[list(STATUS_GROUPS)].sum(axis=1).astype(int)
+    summary["Conclusão"] = (
+        summary["Concluída"] / summary["Total"].where(summary["Total"].ne(0))
+    ).fillna(0.0)
 
-    durations = rows.groupby(group_column)["Duração (min)"].agg(
+    durations = rows.groupby("_SummaryGroup")["Duração (min)"].agg(
         ["mean", "median", "sum", "count"]
     )
     summary["Tempo médio (min)"] = durations["mean"]
     summary["Tempo mediano (min)"] = durations["median"]
     summary["Horas em atendimento"] = durations["sum"] / 60
-    summary["OS com horário"] = durations["count"]
+    summary["OS com horário"] = durations["count"].astype(int)
 
     summary = (
         summary.reset_index()
-        .rename(columns={group_column: group_label})
+        .rename(columns={"_SummaryGroup": group_label})
         .sort_values(["Total", group_label], ascending=[False, True], kind="stable")
         .reset_index(drop=True)
     )
@@ -322,22 +361,32 @@ def summarize_by(
 
 def most_frequent_type(activities: pd.DataFrame, group_column: str) -> pd.Series:
     """Tipo de atividade mais frequente por técnico ou cidade."""
-    rows = activities[
-        (activities[group_column] != "") & (activities["Tipo de Atividade.1"] != "")
-    ]
-    if rows.empty:
-        return pd.Series(dtype="string")
-    return pd.crosstab(rows[group_column], rows["Tipo de Atividade.1"]).idxmax(axis=1)
+    groups = clean_text(activities[group_column])
+    types = clean_text(activities["Tipo de Atividade.1"])
+    valid = is_present(groups) & is_present(types)
+    if not valid.any():
+        return pd.Series(dtype="string", name="Tipo de Atividade.1")
+    rows = pd.DataFrame({"_Group": groups[valid], "_Type": types[valid]})
+    result = pd.crosstab(rows["_Group"], rows["_Type"]).idxmax(axis=1)
+    result.index.name = group_column
+    result.name = "Tipo de Atividade.1"
+    return result
 
 
 def distinct_values(
     activities: pd.DataFrame, group_column: str, value_column: str
 ) -> pd.Series:
     """Quantidade de valores distintos por técnico ou cidade."""
-    rows = activities[
-        (activities[group_column] != "") & (activities[value_column] != "")
-    ]
-    return rows.groupby(group_column)[value_column].nunique()
+    groups = clean_text(activities[group_column])
+    values = clean_text(activities[value_column])
+    valid = is_present(groups) & is_present(values)
+    if not valid.any():
+        return pd.Series(dtype="int64", name=value_column)
+    rows = pd.DataFrame({"_Group": groups[valid], "_Value": values[valid]})
+    result = rows.groupby("_Group")["_Value"].nunique()
+    result.index.name = group_column
+    result.name = value_column
+    return result
 
 
 def status_groups(summary: pd.DataFrame) -> list[str]:

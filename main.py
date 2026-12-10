@@ -17,6 +17,7 @@ import streamlit as st
 from atividades import (
     ASSET_FLAG_COLUMN,
     ASSET_JOIN_COLUMNS,
+    EMPTY_VALUES,
     NOT_LISTED_LABEL,
     COMPLETION_COLORS,
     STATUS_COLORS,
@@ -24,12 +25,15 @@ from atividades import (
     add_derived_columns,
     attach_assets,
     build_asset_index,
+    clean_text,
     completion_color,
     distinct_values,
     format_decimal,
     format_duration,
     format_integer,
     format_percent,
+    is_missing,
+    is_present,
     most_frequent_type,
     normalize_person,
     normalize_time,
@@ -68,7 +72,6 @@ ASSET_COLUMNS = [
     "Situação",
     "Ultima_Modificacao",
 ]
-EMPTY_VALUES = {"", "nan", "none", "null", "<na>"}
 
 CHART_ROW_LIMIT = 15
 TOTALE_NAVY = "#012869"
@@ -119,17 +122,22 @@ def load_baixas() -> dict[str, tuple[str, str]]:
 
 
 def baixa_label(value: str, mapping: dict[str, tuple[str, str]]) -> str:
-    value = value.strip()
+    value = str(value).strip()
+    if not value or value.casefold() in EMPTY_VALUES:
+        return "Não informado"
     match = re.search(r"\b(\d{3})\b", value)
     if match and match.group(1) in mapping:
         description = mapping[match.group(1)][0]
         return f"{match.group(1)} - {description}"
-    return value or "Não informado"
+    return value
 
 
 def baixa_status(value: str, mapping: dict[str, tuple[str, str]]) -> str:
+    value = str(value).strip()
+    if not value or value.casefold() in EMPTY_VALUES:
+        return "Não mapeado"
     match = re.search(r"\b(\d{3})\b", value)
-    key = match.group(1) if match else normalize_header(value.strip())
+    key = match.group(1) if match else normalize_header(value)
     return mapping.get(key, ("", "Não mapeado"))[1]
 
 
@@ -137,30 +145,38 @@ def baixa_status(value: str, mapping: dict[str, tuple[str, str]]) -> str:
 def load_activities(contents: bytes, file_name: str) -> pd.DataFrame:
     file_extension = Path(file_name).suffix.casefold()
     if file_extension == ".xlsx":
-        return pd.read_excel(
+        data = pd.read_excel(
             BytesIO(contents),
             dtype=str,
             keep_default_na=False,
             engine="openpyxl",
         )
-    if file_extension == ".csv":
-        return pd.read_csv(
+    elif file_extension == ".csv":
+        data = pd.read_csv(
             BytesIO(contents),
             encoding="utf-8-sig",
             dtype=str,
             keep_default_na=False,
+            sep=None,
+            engine="python",
         )
-    raise ValueError("Formato de arquivo não suportado.")
+    else:
+        raise ValueError("Formato de arquivo não suportado.")
+
+    data.columns = [str(column).strip() for column in data.columns]
+    return data
 
 
 @st.cache_data(show_spinner=False)
 def load_assets(contents: bytes) -> pd.DataFrame:
-    return pd.read_csv(
+    data = pd.read_csv(
         BytesIO(contents),
         encoding="utf-8-sig",
         dtype=str,
         keep_default_na=False,
     )
+    data.columns = [str(column).strip() for column in data.columns]
+    return data
 
 
 @st.cache_data(show_spinner=False)
@@ -191,37 +207,44 @@ class PreparedActivities(NamedTuple):
 
 def prepare_activities(activities: pd.DataFrame) -> PreparedActivities:
     """Limpa a base, descarta contratos vazios e OS suspensas e calcula os derivados."""
+    cleaned = activities.copy()
     for column in REQUIRED_COLUMNS:
-        activities[column] = activities[column].astype("string").str.strip()
+        if column in cleaned.columns:
+            cleaned[column] = clean_text(cleaned[column])
+        else:
+            cleaned[column] = pd.Series("", index=cleaned.index, dtype="string")
 
     # Contratos sem identificação não representam uma ordem válida para este painel.
-    contract_column = find_column(list(activities.columns), "contrato")
+    contract_column = find_column(list(cleaned.columns), "contrato")
     removed_empty_contracts = 0
     if contract_column:
-        contract_values = activities[contract_column].astype("string").str.strip()
-        activities[contract_column] = contract_values
-        has_contract = ~contract_values.str.casefold().isin(EMPTY_VALUES)
+        contract_values = clean_text(cleaned[contract_column])
+        cleaned[contract_column] = contract_values
+        has_contract = is_present(contract_values)
         removed_empty_contracts = int((~has_contract).sum())
-        activities = activities[has_contract]
+        cleaned = cleaned.loc[has_contract].copy()
+    else:
+        cleaned = cleaned.copy()
 
-    activities = activities[
-        ~activities["Status da Atividade"].str.casefold().str.contains(
+    cleaned = cleaned.loc[
+        ~clean_text(cleaned["Status da Atividade"]).str.casefold().str.contains(
             "suspens", regex=False
         )
     ].copy()
 
-    baixa_column = find_column(list(activities.columns), "baixa")
+    baixa_column = find_column(list(cleaned.columns), "baixa")
     if baixa_column:
         baixa_descriptions = load_baixas()
-        activities["_Baixa"] = activities[baixa_column].map(
+        baixa_source = clean_text(cleaned[baixa_column])
+        cleaned["_Baixa"] = baixa_source.map(
             lambda value: baixa_label(str(value), baixa_descriptions)
         )
-        activities["_StatusBaixa"] = activities[baixa_column].map(
+        cleaned["_StatusBaixa"] = baixa_source.map(
             lambda value: baixa_status(str(value), baixa_descriptions)
         )
 
     return PreparedActivities(
-        add_derived_columns(activities),
+        add_derived_columns(cleaned),
         contract_column,
         baixa_column,
         removed_empty_contracts,
@@ -237,13 +260,19 @@ def filter_activities(
     """Aplica os filtros selecionados na barra lateral."""
     filtered = activities
     for column, values in selections.items():
-        if values:
+        if values and column in filtered.columns:
             filtered = filtered[filtered[column].isin(values)]
     # Sem linhas, a redução linha a linha falha nas colunas de texto do pandas 3.
-    if filtered.empty or not search.strip():
+    search_text = search.strip()
+    if filtered.empty or not search_text:
         return filtered
-    matches = filtered[searchable_columns].apply(
-        lambda column: column.str.contains(search.strip(), case=False, regex=False)
+    existing = [column for column in searchable_columns if column in filtered.columns]
+    if not existing:
+        return filtered
+    matches = filtered[existing].apply(
+        lambda column: clean_text(column).str.contains(
+            search_text, case=False, regex=False, na=False
+        )
     )
     return filtered[matches.any(axis=1)]
 
@@ -265,15 +294,19 @@ def add_team_metadata(
     if login_column is None:
         login_column = find_column(list(data.columns), "Login Técnico")
 
-    if login_column:
-        source_logins = data[login_column].astype("string").str.strip()
+    if login_column and login_column in data.columns:
+        source_logins = clean_text(data[login_column])
     else:
         source_logins = pd.Series("", index=data.index, dtype="string")
+    resources = (
+        clean_text(data["Recurso"])
+        if "Recurso" in data.columns
+        else pd.Series("", index=data.index, dtype="string")
+    )
 
     asset_index = build_asset_index(assets) if assets is not None else None
     matched_records: list[dict[str, str] | None] = []
-    for resource, raw_login_value in zip(data["Recurso"], source_logins):
-        raw_login = str(raw_login_value).strip()
+    for resource, raw_login in zip(resources, source_logins):
         login_key = normalize_person(raw_login)
         if asset_index is not None and login_key:
             matched_records.append(asset_index.by_login.get(login_key))
@@ -282,34 +315,35 @@ def add_team_metadata(
         else:
             matched_records.append(None)
 
-    def asset_values(column: str) -> list[str]:
-        values: list[str] = []
-        for record in matched_records:
-            value = str(record.get(column, "")).strip() if record else ""
-            values.append(value if value.casefold() not in EMPTY_VALUES else "Sem cadastro")
-        return values
+    def asset_value(record: dict[str, str] | None, column: str) -> str:
+        if not record:
+            return ""
+        value = str(record.get(column, "")).strip()
+        return "" if value.casefold() in EMPTY_VALUES else value
 
+    login_present = is_present(source_logins)
     data["_EquipeLogin"] = [
-        (str(raw).strip() if str(raw).strip().casefold() not in EMPTY_VALUES else "")
-        or (str(record.get("Login", "")).strip() if record else "")
+        (str(raw).strip() if bool(present) else "")
+        or asset_value(record, "Login")
         or "Não informado"
-        for raw, record in zip(source_logins, matched_records)
+        for raw, present, record in zip(source_logins, login_present, matched_records)
     ]
     data["_EquipeTecnico"] = [
-        (str(record.get("Técnico", "")).strip() if record else "")
-        or str(resource).strip()
-        or "Sem cadastro"
-        for resource, record in zip(data["Recurso"], matched_records)
+        asset_value(record, "Técnico") or str(resource).strip() or "Sem cadastro"
+        for resource, record in zip(resources, matched_records)
     ]
     data["_EquipeIdentificador"] = [
-        login
-        if login != "Não informado"
-        else str(resource).strip() or "Não informado"
-        for login, resource in zip(data["_EquipeLogin"], data["Recurso"])
+        login if login != "Não informado" else (str(resource).strip() or "Não informado")
+        for login, resource in zip(data["_EquipeLogin"], resources)
     ]
-    data["_EquipeMonitor"] = asset_values("Monitor")
-    data["_EquipeBase"] = asset_values("Base")
-    data["_EquipeSituacao"] = asset_values("Situação")
+    for output, column in (
+        ("_EquipeMonitor", "Monitor"),
+        ("_EquipeBase", "Base"),
+        ("_EquipeSituacao", "Situação"),
+    ):
+        data[output] = [
+            asset_value(record, column) or "Sem cadastro" for record in matched_records
+        ]
     return data
 
 
@@ -346,6 +380,197 @@ def chart_height(row_count: int) -> int:
     return min(900, max(340, 110 + 30 * row_count))
 
 
+def _blend_hex(start: str, end: str, ratio: float) -> str:
+    """Mistura duas cores hexadecimais (0=início, 1=fim)."""
+    ratio = min(max(float(ratio), 0.0), 1.0)
+    start_rgb = [int(start[i : i + 2], 16) for i in (1, 3, 5)]
+    end_rgb = [int(end[i : i + 2], 16) for i in (1, 3, 5)]
+    mixed = [round(a + (b - a) * ratio) for a, b in zip(start_rgb, end_rgb)]
+    return "#" + "".join(f"{value:02X}" for value in mixed)
+
+
+def _column_style(column: str, value: object, stripe: bool) -> str:
+    """Estilo CSS por coluna/valor para dar leitura visual rápida à tabela."""
+    base_bg = "#F7FAFF" if stripe else "#FFFFFF"
+    text = str(value).strip()
+    lowered = text.casefold()
+
+    def style(bg: str, fg: str = "#122033", weight: int = 500) -> str:
+        return (
+            f"background-color: {bg}; color: {fg}; font-weight: {weight}; "
+            "border-bottom: 1px solid #E6EDF5;"
+        )
+
+    # Status/cadastro textuais.
+    if column == ASSET_FLAG_COLUMN:
+        if lowered == "na lista":
+            return style("#EAF8F1", "#166534", 700)
+        if lowered == "fora da lista":
+            return style("#FFF1F2", "#BE123C", 700)
+
+    if column in {"Situação", "Situação do técnico"}:
+        if lowered == "ativo":
+            return style("#EAF8F1", "#166534", 700)
+        if "ferias" in lowered or "férias" in lowered:
+            return style("#FFF7ED", "#C2410C", 700)
+        if lowered in {"afastado", "inoperante", "desligado"}:
+            return style("#FEF2F2", "#B91C1C", 700)
+        if lowered and lowered not in {"sem cadastro", "não informado", "nao informado"}:
+            return style("#EEF4FF", "#1E3A8A", 600)
+
+    if column in {"Carga relativa", "Faixa de carga"}:
+        if lowered.startswith("alta"):
+            return style("#FFF1E8", "#C2410C", 700)
+        if lowered.startswith("baixa"):
+            return style("#EEF4FF", "#1D4ED8", 700)
+        if lowered.startswith("equilibrada"):
+            return style("#ECFDF5", "#047857", 700)
+
+    # Colunas de identidade/dimensão.
+    if column in {
+        "Técnico",
+        "Cidade",
+        "Monitor",
+        "Base",
+        "Data",
+        "Grupo",
+        "Recurso",
+        "Tipo de atividade",
+        "Tipo de Atividade.1",
+        "Motivo",
+        "Motivo de quebra",
+        "_MotivoQuebra",
+    }:
+        return style("#F8FAFF" if stripe else "#FFFFFF", "#0F2747", 600)
+
+    # Status (atividade / baixa / resultado).
+    if column in {
+        "Status",
+        "Status da Atividade",
+        "Grupo de status",
+        "_StatusBaixa",
+        "Situação da baixa",
+        "Resultado",
+        "_ResultadoOSError",
+    }:
+        if "conclu" in lowered or lowered in {"executada", "executado", "produtiva"} or ("execut" in lowered and "nao" not in lowered and "não" not in lowered):
+            return style("#DCFCE7", "#166534", 700)
+        if "improdut" in lowered or (("nao execut" in lowered) or ("não execut" in lowered)):
+            return style("#FEE2E2", "#B91C1C", 700)
+        if "pend" in lowered or "não mape" in lowered or "nao mape" in lowered:
+            return style("#FEF3C7", "#B45309", 700)
+        if "em rota" in lowered or lowered == "rota":
+            return style("#DBEAFE", "#1D4ED8", 700)
+        if "cancel" in lowered:
+            return style("#F1F5F9", "#64748B", 700)
+        if lowered in {"", "nan", "none", "null", "<na>", "—", "não informado", "nao informado"}:
+            return style(base_bg, "#94A3B8", 500)
+        return style("#F5F3FF", "#5B21B6", 600)
+
+    # Métricas numéricas.
+    numeric_value: float | None = None
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        try:
+            numeric_value = float(value)
+        except (TypeError, ValueError):
+            numeric_value = None
+
+    if column in {"OS", "O.S. total", "Total", "Técnicos", "Cidades", "Dias analisados"}:
+        if numeric_value is not None and numeric_value > 0:
+            return style("#EEF4FF", "#0B3B8F", 700)
+        return style(base_bg, "#64748B", 500)
+
+    if column in {"Concluída", "O.S. executadas", "Executadas", "Executadas/dia"}:
+        if numeric_value is not None and numeric_value > 0:
+            return style("#EDF7F2", "#166534", 700)
+        return style(base_bg, "#64748B", 500)
+
+    if column in {"Pendente", "O.S. pendentes"}:
+        if numeric_value is not None and numeric_value > 0:
+            return style("#FFF7ED", "#C2410C", 700)
+        return style(base_bg, "#64748B", 500)
+
+    if column in {"Em rota"}:
+        if numeric_value is not None and numeric_value > 0:
+            return style("#EFF6FF", "#1D4ED8", 700)
+        return style(base_bg, "#64748B", 500)
+
+    if column in {"Outros"}:
+        if numeric_value is not None and numeric_value > 0:
+            return style("#F8FAFC", "#475569", 700)
+        return style(base_bg, "#64748B", 500)
+
+    if column in {"O.S. improdutivas"}:
+        if numeric_value is not None and numeric_value > 0:
+            return style("#FFF1F2", "#BE123C", 700)
+        return style("#F0FDF4" if not stripe else "#ECF9F1", "#166534", 600)
+
+    if column in {"O.S. avaliadas"}:
+        return style("#F8FAFF" if stripe else "#FFFFFF", "#334155", 600)
+
+    if column in {"Taxa de quebra"}:
+        if numeric_value is None:
+            return style(base_bg, "#64748B", 500)
+        bg = _blend_hex("#F0FDF4", "#FEE2E2", min(numeric_value * 1.4, 1.0))
+        fg = "#166534" if numeric_value <= 0.2 else ("#B45309" if numeric_value <= 0.4 else "#B91C1C")
+        return style(bg, fg, 700)
+
+    if column in {"Taxa de conclusão", "Conclusão (%)"}:
+        if numeric_value is None:
+            return style(base_bg, "#64748B", 500)
+        bg = _blend_hex("#FEF3C7", "#DCFCE7", min(max(numeric_value, 0.0), 1.0))
+        fg = "#92400E" if numeric_value < 0.5 else ("#166534" if numeric_value >= 0.8 else "#1D4ED8")
+        return style(bg, fg, 700)
+
+    if column in {"Índice de carga"}:
+        if numeric_value is None:
+            return style(base_bg, "#64748B", 500)
+        if numeric_value > 1.3:
+            return style("#FFF1E8", "#C2410C", 700)
+        if numeric_value < 0.7:
+            return style("#EEF4FF", "#1D4ED8", 700)
+        return style("#ECFDF5", "#047857", 700)
+
+    if column in {"Dias de carga alta"}:
+        if numeric_value is not None and numeric_value > 0:
+            return style("#FFF1E8", "#C2410C", 700)
+        return style(base_bg, "#64748B", 500)
+
+    if column in {"Dias de carga baixa"}:
+        if numeric_value is not None and numeric_value > 0:
+            return style("#EEF4FF", "#1D4ED8", 700)
+        return style(base_bg, "#64748B", 500)
+
+    if column in {"Tempo médio (min)", "Tempo mediano (min)", "Horas em atendimento", "Tempo médio", "Horas"}:
+        if numeric_value is not None and numeric_value > 0:
+            return style("#FFF7ED", "#9A3412", 600)
+        return style(base_bg, "#64748B", 500)
+
+    # Progresso (ProgressColumn) — não pintar o fundo para não brigar com a barra.
+    if column == "Conclusão":
+        return "background-color: transparent; color: #0F2747; font-weight: 600;"
+
+    # IDs/códigos (texto).
+    if column in {"RE", "Login", "Número da WO", "O.S.", "Contrato", "Contrato do Cliente", "Endereço", "Nº OS"}:
+        if numeric_value is None:
+            return style("#FBFCFE" if stripe else "#FFFFFF", "#334155", 500)
+
+    # Contagens/projeções genéricas (numéricas).
+    if numeric_value is not None:
+        if column in {"Contratos", "Total de tarefas", "Projeção contratos", "Projeção total de tarefas", "O.S./dia ativo"}:
+            if numeric_value > 0:
+                return style("#EEF4FF", "#0B3B8F", 700)
+            return style(base_bg, "#64748B", 500)
+        if numeric_value > 0:
+            return style("#F5F8FF" if stripe else "#FAFCFF", "#1E3A5F", 600)
+        return style(base_bg, "#94A3B8", 500)
+
+    if lowered in {"nan", "none", "null", "<na>", "—", "não informado", "nao informado", "sem cadastro", "sem data"}:
+        return style(base_bg, "#94A3B8", 500)
+
+    return style(base_bg, "#122033", 500)
+
+
 def render_professional_dataframe(
     data: pd.DataFrame,
     *,
@@ -355,53 +580,89 @@ def render_professional_dataframe(
     highlight_column: str | None = None,
 ) -> None:
     """Renderiza uma tabela com cabeçalho Totale, linhas alternadas e foco visual."""
-    cell_styles = pd.DataFrame(
-        "background-color: #FFFFFF; color: #122033;",
-        index=data.index,
-        columns=data.columns,
-    )
-    for row_index in range(1, len(data), 2):
-        cell_styles.iloc[row_index, :] = "background-color: #F4F7FB; color: #122033;"
+    display_data = data.reset_index(drop=True)
+    cell_styles = pd.DataFrame("", index=display_data.index, columns=display_data.columns)
 
-    if highlight_column is not None and highlight_column in data.columns:
-        highlight_position = list(data.columns).index(highlight_column)
-        for row_index, value in enumerate(data[highlight_column].astype(str)):
-            if value.casefold().startswith("alta"):
-                cell_styles.iat[row_index, highlight_position] = (
-                    "background-color: #FFF0E1; color: #9A3412; font-weight: 700;"
+    progress_columns: set[str] = set()
+    for column, config in (column_config or {}).items():
+        if isinstance(config, dict):
+            type_config = config.get("type_config", {})
+            if isinstance(type_config, dict) and type_config.get("type") == "progress":
+                progress_columns.add(column)
+        elif config.__class__.__name__ == "ProgressColumn":
+            progress_columns.add(column)
+
+    for row_index in range(len(display_data)):
+        stripe = row_index % 2 == 1
+        for col_index, column in enumerate(display_data.columns):
+            if column in progress_columns:
+                cell_styles.iat[row_index, col_index] = (
+                    "background-color: transparent; color: #0F2747; font-weight: 600;"
                 )
-            elif value.casefold().startswith("baixa"):
+                continue
+            value = display_data.iat[row_index, col_index]
+            cell_styles.iat[row_index, col_index] = _column_style(column, value, stripe)
+
+    # Compatibilidade: destaque explícito (além da regra automática).
+    if highlight_column is not None and highlight_column in display_data.columns:
+        highlight_position = list(display_data.columns).index(highlight_column)
+        for row_index, value in enumerate(display_data[highlight_column].astype(str)):
+            lowered = value.casefold()
+            if lowered.startswith("alta"):
                 cell_styles.iat[row_index, highlight_position] = (
-                    "background-color: #EAF1FB; color: #012869; font-weight: 700;"
+                    "background-color: #FFF1E8; color: #C2410C; font-weight: 700; "
+                    "border-bottom: 1px solid #FED7AA;"
                 )
-            elif value.casefold().startswith("equilibrada"):
+            elif lowered.startswith("baixa"):
                 cell_styles.iat[row_index, highlight_position] = (
-                    "background-color: #EAF6F1; color: #047857; font-weight: 700;"
+                    "background-color: #EEF4FF; color: #1D4ED8; font-weight: 700; "
+                    "border-bottom: 1px solid #BFDBFE;"
+                )
+            elif lowered.startswith("equilibrada"):
+                cell_styles.iat[row_index, highlight_position] = (
+                    "background-color: #ECFDF5; color: #047857; font-weight: 700; "
+                    "border-bottom: 1px solid #A7F3D0;"
                 )
 
-    styled = data.style.apply(lambda _: cell_styles, axis=None).set_table_styles(
-        [
-            {
-                "selector": "th",
-                "props": [
-                    ("background-color", TOTALE_NAVY),
-                    ("color", "#FFFFFF"),
-                    ("font-weight", "700"),
-                    ("border-bottom", f"2px solid {TOTALE_ORANGE}"),
-                    ("padding", "9px 12px"),
-                ],
-            },
-            {
-                "selector": "td",
-                "props": [
-                    ("border-bottom", "1px solid #E6EDF5"),
-                    ("padding", "8px 12px"),
-                    ("vertical-align", "middle"),
-                ],
-            },
-        ],
-        overwrite=False,
+    styled = (
+        display_data.style.apply(lambda _: cell_styles, axis=None)
+        .set_table_styles(
+            [
+                {
+                    "selector": "th",
+                    "props": [
+                        ("background-color", TOTALE_NAVY),
+                        ("color", "#FFFFFF"),
+                        ("font-weight", "700"),
+                        ("border-bottom", f"3px solid {TOTALE_ORANGE}"),
+                        ("border-right", "1px solid rgba(255,255,255,0.12)"),
+                        ("padding", "10px 12px"),
+                        ("font-size", "13px"),
+                        ("text-transform", "none"),
+                    ],
+                },
+                {
+                    "selector": "td",
+                    "props": [
+                        ("border-bottom", "1px solid #E6EDF5"),
+                        ("border-right", "1px solid #F1F5F9"),
+                        ("padding", "8px 12px"),
+                        ("vertical-align", "middle"),
+                        ("font-size", "13px"),
+                    ],
+                },
+                {
+                    "selector": "tbody tr:hover td",
+                    "props": [
+                        ("filter", "brightness(0.985)"),
+                    ],
+                },
+            ],
+            overwrite=False,
+        )
+        .set_properties(**{"white-space": "nowrap"})
     )
+
     dataframe_options: dict[str, Any] = {
         "hide_index": True,
         "width": "stretch",
@@ -583,21 +844,15 @@ def address_map(
 
     located = activities.copy()
     located["_latitude"] = pd.to_numeric(
-        located[latitude_column]
-        .astype("string")
-        .str.strip()
-        .str.replace(",", ".", regex=False),
+        clean_text(located[latitude_column]).str.replace(",", ".", regex=False),
         errors="coerce",
     )
     located["_longitude"] = pd.to_numeric(
-        located[longitude_column]
-        .astype("string")
-        .str.strip()
-        .str.replace(",", ".", regex=False),
+        clean_text(located[longitude_column]).str.replace(",", ".", regex=False),
         errors="coerce",
     )
-    addresses = located[address_column].astype("string").str.strip()
-    has_address = addresses.str.casefold().ne("") & ~addresses.str.casefold().isin(EMPTY_VALUES)
+    addresses = clean_text(located[address_column])
+    has_address = is_present(addresses)
     valid_coordinates = (
         located["_latitude"].between(-90, 90)
         & located["_longitude"].between(-180, 180)
@@ -800,7 +1055,8 @@ def render_assets_page() -> None:
         st.stop()
 
     for column in ASSET_COLUMNS:
-        assets[column] = assets[column].astype("string").str.strip()
+        if column in assets.columns:
+            assets[column] = clean_text(assets[column])
 
     status_key = assets["Situação"].map(normalize_header)
     totals = {
@@ -1146,38 +1402,35 @@ def count_orders(
     mask: pd.Series | None = None,
     identity_column: str | None = None,
 ) -> int:
+    """Conta O.S. (ou outra identidade) distintas, ignorando valores vazios."""
     selected = frame if mask is None else frame.loc[mask]
+    if selected.empty:
+        return 0
     if identity_column:
         return len(entity_set(selected, identity_column))
 
-    order_ids = selected["Número da WO"].astype("string").str.strip()
-    valid_orders = (
-        order_ids.notna()
-        & order_ids.ne("")
-        & ~order_ids.str.casefold().isin(EMPTY_VALUES)
-    )
-    return int(order_ids[valid_orders].nunique())
+    order_ids = clean_text(selected["Número da WO"])
+    return int(order_ids[is_present(order_ids)].nunique())
 
 
 def entity_set(frame: pd.DataFrame, column: str) -> set[str]:
-    values = frame[column].astype("string").str.strip()
-    return set(values[values.ne("")].tolist())
+    """Valores distintos preenchidos de uma coluna (sem sentinelas vazias)."""
+    values = clean_text(frame[column])
+    return set(values[is_present(values)].tolist())
 
 
 def count_orders_without_value(frame: pd.DataFrame, column: str) -> int:
     """Conta O.S. sem valor válido em uma dimensão, sem repetir números da WO."""
-    work_orders = frame["Número da WO"].astype("string").str.strip()
-    valid_order = (
-        work_orders.notna()
-        & work_orders.ne("")
-        & ~work_orders.str.casefold().isin(EMPTY_VALUES)
-    )
-    values = frame[column].astype("string").str.strip()
-    has_value = values.notna() & values.ne("") & ~values.str.casefold().isin(EMPTY_VALUES)
+    work_orders = clean_text(frame["Número da WO"])
+    valid_order = is_present(work_orders)
+    if not valid_order.any():
+        return 0
+    values = clean_text(frame[column])
+    has_value = is_present(values)
     assignments = pd.DataFrame(
         {"WO": work_orders[valid_order], "HasValue": has_value[valid_order]}
     )
-    return int((~assignments.groupby("WO")["HasValue"].any()).sum())
+    return int((~assignments.groupby("WO", sort=False)["HasValue"].any()).sum())
 
 
 def break_rate(frame: pd.DataFrame, contract_column: str | None) -> tuple[float, int, int]:
@@ -1207,20 +1460,31 @@ def prepare_dashboard_orders(
 ) -> pd.DataFrame:
     """Classifica O.S.; `by_date` conta a mesma O.S. em dias de rota distintos."""
     data = activities.copy()
-    work_orders = data["Número da WO"].astype("string").str.strip()
-    valid_wo = work_orders.notna() & ~work_orders.str.casefold().isin(EMPTY_VALUES)
+    work_orders = clean_text(data["Número da WO"])
+    valid_wo = is_present(work_orders)
     data = data.loc[valid_wo].copy()
+    if data.empty:
+        data["_DashboardWO"] = pd.Series(dtype="string")
+        data["_ResultadoOSError"] = pd.Series(dtype="string")
+        data["_PrioridadeResultado"] = pd.Series(dtype="int64")
+        data["_MotivoQuebra"] = pd.Series(dtype="string")
+        return data
+
     data["_DashboardWO"] = work_orders.loc[data.index]
 
     baixa_status = (
-        data["_StatusBaixa"].map(normalize_header)
-        if "_StatusBaixa" in data
+        clean_text(data["_StatusBaixa"]).map(normalize_header)
+        if "_StatusBaixa" in data.columns
         else pd.Series("", index=data.index, dtype="string")
     )
-    status = data["Status da Atividade"].map(normalize_header)
+    status = (
+        clean_text(data["Status da Atividade"]).map(normalize_header)
+        if "Status da Atividade" in data.columns
+        else pd.Series("", index=data.index, dtype="string")
+    )
     os_type_column = find_column(list(data.columns), "Tipo de OS")
     os_type = (
-        data[os_type_column].map(normalize_header)
+        clean_text(data[os_type_column]).map(normalize_header)
         if os_type_column
         else pd.Series("", index=data.index, dtype="string")
     )
@@ -1240,24 +1504,27 @@ def prepare_dashboard_orders(
 
     # Uma O.S. é uma unidade. Quando há linhas repetidas, a concluída prevalece;
     # caso contrário, conserva-se a primeira linha que permite detalhar a quebra.
-    data["_PrioridadeResultado"] = data["_ResultadoOSError"].map(
-        {"Pendente": 0, "Improdutiva": 1, "Executada": 2}
+    data["_PrioridadeResultado"] = (
+        data["_ResultadoOSError"]
+        .map({"Pendente": 0, "Improdutiva": 1, "Executada": 2})
+        .fillna(0)
+        .astype(int)
     )
     data = data.sort_values("_PrioridadeResultado", ascending=False, kind="stable")
     identity_columns = ["_DashboardWO"]
-    if by_date and "Data" in data:
+    if by_date and "Data" in data.columns:
         identity_columns.insert(0, "Data")
     data = data.drop_duplicates(identity_columns, keep="first").copy()
 
     reason_column = find_column(list(data.columns), "baixa")
-    if "_Baixa" in data:
-        reason = data["_Baixa"].astype("string").str.strip()
+    if "_Baixa" in data.columns:
+        reason = clean_text(data["_Baixa"])
     elif reason_column:
-        reason = data[reason_column].astype("string").str.strip()
+        reason = clean_text(data[reason_column])
     else:
         reason = pd.Series("", index=data.index, dtype="string")
     data["_MotivoQuebra"] = reason.where(
-        reason.notna() & ~reason.str.casefold().isin(EMPTY_VALUES),
+        is_present(reason),
         "Sem código / motivo informado",
     )
     return data
@@ -1265,31 +1532,52 @@ def prepare_dashboard_orders(
 
 def break_summary(orders: pd.DataFrame, dimension: str) -> pd.DataFrame:
     """Volume e taxa de quebra por motivo, técnico ou cidade."""
-    columns = [dimension, "O.S. improdutivas", "O.S. executadas", "O.S. avaliadas", "Taxa de quebra"]
+    columns = [
+        dimension,
+        "O.S. improdutivas",
+        "O.S. executadas",
+        "O.S. avaliadas",
+        "Taxa de quebra",
+    ]
+    if orders.empty or "_ResultadoOSError" not in orders.columns:
+        return pd.DataFrame(columns=columns)
     eligible = orders.loc[
         orders["_ResultadoOSError"].isin(["Executada", "Improdutiva"])
     ].copy()
     if eligible.empty:
         return pd.DataFrame(columns=columns)
-    labels = eligible[dimension].astype("string").str.strip()
-    eligible[dimension] = labels.where(
-        labels.notna() & ~labels.str.casefold().isin(EMPTY_VALUES), "Não informado"
+
+    labels = (
+        clean_text(eligible[dimension])
+        if dimension in eligible.columns
+        else pd.Series("Não informado", index=eligible.index, dtype="string")
     )
+    eligible[dimension] = labels.where(is_present(labels), "Não informado")
     counts = (
-        eligible.groupby([dimension, "_ResultadoOSError"])["_DashboardWO"]
+        eligible.groupby([dimension, "_ResultadoOSError"], sort=False)["_DashboardWO"]
         .nunique()
         .unstack(fill_value=0)
     )
     summary = pd.DataFrame(index=counts.index)
-    summary["O.S. improdutivas"] = counts.get("Improdutiva", 0)
-    summary["O.S. executadas"] = counts.get("Executada", 0)
-    summary["O.S. avaliadas"] = summary["O.S. improdutivas"] + summary["O.S. executadas"]
+    improdutivas = counts["Improdutiva"] if "Improdutiva" in counts.columns else 0
+    executadas = counts["Executada"] if "Executada" in counts.columns else 0
+    summary["O.S. improdutivas"] = improdutivas
+    summary["O.S. executadas"] = executadas
+    summary["O.S. avaliadas"] = (
+        summary["O.S. improdutivas"] + summary["O.S. executadas"]
+    )
+    for column in ("O.S. improdutivas", "O.S. executadas", "O.S. avaliadas"):
+        summary[column] = pd.to_numeric(summary[column], errors="coerce").fillna(0).astype(int)
     summary["Taxa de quebra"] = summary["O.S. improdutivas"].div(
         summary["O.S. avaliadas"].where(summary["O.S. avaliadas"].ne(0))
-    ).fillna(0)
+    ).fillna(0.0)
     return (
         summary.reset_index()
-        .sort_values(["O.S. improdutivas", "Taxa de quebra", dimension], ascending=[False, False, True])
+        .sort_values(
+            ["O.S. improdutivas", "Taxa de quebra", dimension],
+            ascending=[False, False, True],
+            kind="stable",
+        )
         .reset_index(drop=True)[columns]
     )
 
@@ -1304,22 +1592,22 @@ def demand_heatmap(activities: pd.DataFrame) -> tuple[pd.DataFrame, int, int]:
     for label, start, end in HEATMAP_PERIODS:
         data.loc[minutes.ge(start) & minutes.lt(end), "_FaixaHoraria"] = label
 
-    dates = data["Data"].astype("string").str.strip()
-    valid_date = dates.notna() & dates.ne("")
+    dates = clean_text(data["Data"])
+    valid_date = is_present(dates)
     valid_time = data["_FaixaHoraria"].notna()
-    work_orders = data["Número da WO"].astype("string").str.strip()
-    valid_wo = (
-        work_orders.notna()
-        & work_orders.ne("")
-        & ~work_orders.str.casefold().isin(EMPTY_VALUES)
-    )
+    work_orders = clean_text(data["Número da WO"])
+    valid_wo = is_present(work_orders)
+
     usable = data.loc[valid_date & valid_time & valid_wo].copy()
+    usable["Data"] = dates.loc[usable.index]
+    usable["Número da WO"] = work_orders.loc[usable.index]
     usable = usable.sort_values("_MinutosInicio", kind="stable").drop_duplicates(
         ["Data", "Número da WO"]
     )
     if usable.empty:
         matrix = pd.DataFrame(columns=period_labels)
         return matrix, int((~valid_time).sum()), int((valid_time & ~valid_date).sum())
+
     ordered_dates = sorted(
         usable["Data"].unique(),
         key=lambda value: pd.to_datetime(value, dayfirst=True, errors="coerce"),
@@ -1340,9 +1628,12 @@ def workload_summary(activities: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFra
     orders = prepare_dashboard_orders(activities, by_date=True)
     eligible = orders.copy()
     for column in ("Recurso", "Data"):
-        eligible[column] = eligible[column].astype("string").str.strip()
+        if column in eligible.columns:
+            eligible[column] = clean_text(eligible[column])
+        else:
+            eligible[column] = pd.Series("", index=eligible.index, dtype="string")
     eligible = eligible.loc[
-        eligible["Recurso"].ne("") & eligible["Data"].ne("")
+        is_present(eligible["Recurso"]) & is_present(eligible["Data"])
     ].copy()
     if eligible.empty:
         return pd.DataFrame(), pd.DataFrame()
@@ -1413,31 +1704,25 @@ def management_group_table(
     group_columns = [column for _, column in dimensions]
     grouped_orders = orders.copy()
     for label, column in dimensions:
-        if column not in grouped_orders:
+        if column not in grouped_orders.columns:
             grouped_orders[column] = "Não informado"
-        values = grouped_orders[column].astype("string").str.strip()
+        values = clean_text(grouped_orders[column])
         missing_label = "Sem data" if label == "Data" else "Não informado"
-        grouped_orders[column] = values.where(
-            values.notna() & ~values.str.casefold().isin(EMPTY_VALUES), missing_label
-        )
+        grouped_orders[column] = values.where(is_present(values), missing_label)
+
     rows: list[dict[str, Any]] = []
-    grouping: str | list[str] = group_columns[0] if len(group_columns) == 1 else group_columns
+    grouping: str | list[str] = (
+        group_columns[0] if len(group_columns) == 1 else group_columns
+    )
     for group_key, group in grouped_orders.groupby(grouping, dropna=False, sort=False):
         keys = group_key if isinstance(group_key, tuple) else (group_key,)
         record: dict[str, Any] = {
-            label: str(value).strip()
-            for (label, _), value in zip(dimensions, keys)
+            label: str(value).strip() for (label, _), value in zip(dimensions, keys)
         }
         total = count_orders(group)
-        executed = count_orders(
-            group, group["_ResultadoOSError"].eq("Executada")
-        )
-        unproductive = count_orders(
-            group, group["_ResultadoOSError"].eq("Improdutiva")
-        )
-        pending = count_orders(
-            group, group["_ResultadoOSError"].eq("Pendente")
-        )
+        executed = count_orders(group, group["_ResultadoOSError"].eq("Executada"))
+        unproductive = count_orders(group, group["_ResultadoOSError"].eq("Improdutiva"))
+        pending = count_orders(group, group["_ResultadoOSError"].eq("Pendente"))
         evaluated = executed + unproductive
         record.update(
             {
@@ -1450,26 +1735,27 @@ def management_group_table(
             }
         )
         if count_technicians:
-            technician_ids = group["_EquipeIdentificador"].astype("string").str.strip()
-            technician_ids = technician_ids[
-                technician_ids.ne("") & ~technician_ids.str.casefold().isin(EMPTY_VALUES)
-            ]
-            record["Técnicos"] = int(technician_ids.nunique())
-        if count_cities:
-            city_values = group["Cidade"].astype("string").str.strip()
-            record["Cidades"] = int(
-                city_values[city_values.ne("") & ~city_values.str.casefold().isin(EMPTY_VALUES)].nunique()
+            technician_ids = clean_text(group["_EquipeIdentificador"])
+            record["Técnicos"] = int(
+                technician_ids[is_present(technician_ids)].nunique()
             )
+        if count_cities:
+            city_values = clean_text(group["Cidade"])
+            record["Cidades"] = int(city_values[is_present(city_values)].nunique())
         rows.append(record)
 
     summary = pd.DataFrame(rows, columns=[*display_columns, *metric_columns])
-    if "Data" in summary:
+    if "Data" in summary.columns:
         summary["_DataOrdenacao"] = pd.to_datetime(
             summary["Data"], dayfirst=True, errors="coerce"
         )
-        sort_columns = ["_DataOrdenacao", *[column for column in display_columns if column != "Data"]]
-        summary = summary.sort_values(sort_columns, kind="stable", na_position="last")
-        summary = summary.drop(columns="_DataOrdenacao")
+        sort_columns = [
+            "_DataOrdenacao",
+            *[column for column in display_columns if column != "Data"],
+        ]
+        summary = summary.sort_values(
+            sort_columns, kind="stable", na_position="last"
+        ).drop(columns="_DataOrdenacao")
     return summary.reset_index(drop=True)
 
 
@@ -1491,11 +1777,17 @@ def management_report_tables(
         "_EquipeIdentificador": "Não informado",
     }
     for column, value in fallback_values.items():
-        if column not in orders:
+        if column not in orders.columns:
             orders[column] = value
         else:
-            orders[column] = orders[column].astype("string").fillna(value).replace("", value)
-    orders["Data"] = orders["Data"].astype("string").str.strip().replace("", "Sem data")
+            cleaned = clean_text(orders[column])
+            orders[column] = cleaned.where(is_present(cleaned), value)
+    date_values = (
+        clean_text(orders["Data"])
+        if "Data" in orders.columns
+        else pd.Series("Sem data", index=orders.index, dtype="string")
+    )
+    orders["Data"] = date_values.where(is_present(date_values), "Sem data")
 
     daily = management_group_table(
         orders,
@@ -1789,12 +2081,8 @@ def render_projection_page(
         .drop_duplicates("Número da WO", keep="first")
         .drop(columns="_ProjectionPriority")
     )
-    order_ids = day_orders["Número da WO"].astype("string").str.strip()
-    valid_order_ids = (
-        order_ids.notna()
-        & order_ids.ne("")
-        & ~order_ids.str.casefold().isin(EMPTY_VALUES)
-    )
+    order_ids = clean_text(day_orders["Número da WO"])
+    valid_order_ids = is_present(order_ids)
     day_orders = day_orders.loc[valid_order_ids].copy()
     total_orders = count_orders(day_orders)
     executed_orders = count_orders(day_orders, day_orders["_Executada"])
@@ -1803,8 +2091,8 @@ def render_projection_page(
     route_completion = executed_orders / total_orders if total_orders else 0.0
     projected_orders = round(technician_count * projected_average)
     area_column = find_column(list(day.columns), "area") or "Cidade"
-    area_values = day[area_column].astype("string").str.strip()
-    areas_count = int(area_values[area_values.notna() & area_values.ne("")].nunique())
+    area_values = clean_text(day[area_column]) if area_column in day.columns else pd.Series(dtype="string")
+    areas_count = int(area_values[is_present(area_values)].nunique())
 
     if contract_column:
         overall_break, executed_contracts, unproductive_contracts = break_rate(
@@ -1964,22 +2252,26 @@ def render_projection_page(
 
 def render_overview(activities: pd.DataFrame) -> None:
     chart_columns = st.columns(2)
+    status_series = clean_text(activities["Status da Atividade"])
+    status_series = status_series.where(is_present(status_series), "Não informado")
     status_data = (
-        activities["Status da Atividade"]
-        .replace("", "Não informado")
+        status_series
         .value_counts()
         .rename_axis("Status")
         .reset_index(name="Atividades")
     )
     # Fatias pequenas não cabem no rótulo; o número delas fica só no tooltip.
-    status_share = status_data["Atividades"] / status_data["Atividades"].sum()
+    status_share = (
+        status_data["Atividades"] / status_data["Atividades"].sum()
+        if not status_data.empty
+        else pd.Series(dtype="float64")
+    )
     status_data["Rótulo"] = status_data["Atividades"].astype(str).where(
         status_share >= PIE_LABEL_MIN_SHARE, ""
     )
 
-    typed_activities = activities.loc[
-        activities["Tipo de Atividade.1"] != "", "Tipo de Atividade.1"
-    ]
+    type_series = clean_text(activities["Tipo de Atividade.1"])
+    typed_activities = type_series[is_present(type_series)]
     untyped_count = count_orders_without_value(activities, "Tipo de Atividade.1")
     activity_data = (
         typed_activities.value_counts()
@@ -2082,11 +2374,8 @@ def render_technicians(activities: pd.DataFrame) -> None:
     technician_login_column = find_column(list(activities.columns), "Login do Técnico")
     login_join_column: str | None = None
     if technician_login_column:
-        login_values = activities[technician_login_column].astype("string").str.strip()
-        login_rows = activities.loc[
-            login_values.ne("") & ~login_values.str.casefold().isin(EMPTY_VALUES),
-            ["Recurso"],
-        ].copy()
+        login_values = clean_text(activities[technician_login_column])
+        login_rows = activities.loc[is_present(login_values), ["Recurso"]].copy()
         login_rows["_LoginAtividade"] = login_values.loc[login_rows.index]
         login_by_resource = login_rows.drop_duplicates("Recurso").set_index("Recurso")[
             "_LoginAtividade"
