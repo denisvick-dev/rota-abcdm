@@ -52,10 +52,16 @@ baixa e fila priorizada de backoffice) e **Auditoria** (como as linhas
 carregadas viraram O.S. classificadas, com conferência da coluna de status da
 planilha). A página usa fonte única de dados: a base diária já carregada, com o
 segmento vindo da coluna **Tipo O.S 1** e o cálculo feito em **tarefas** (coluna
-`Total de tarefas`, contada uma única vez por Número da WO). A quebra é sempre
+`Total de tarefas`, contada uma única vez por contrato). A quebra é sempre
 **Tarefas não executadas ÷ (Tarefas não executadas + Tarefas executadas)** —
 pendentes e em rota ficam fora do denominador e entram apenas nas projeções.
-Toda seção permite baixar o resultado em CSV.
+
+A nomenclatura da página segue a da operação, e não a da torre:
+**O.S. = Contratos** (coluna `Contrato`, 1:1 com o `Número da WO`) e
+**Tarefas = O.S.** (`Total de tarefas` = quantidade de colunas "Número da O.S k"
+preenchidas na planilha). Por isso a matriz mostra as colunas “Tarefas” e
+“Contratos”, e a quebra é sempre percentual de tarefas (O.S.), nunca de
+contratos. Toda seção permite baixar o resultado em CSV.
 
 O painel **Acompanhamento e projeção** usa a mesma base de atividades diária,
 com data selecionável, projeção configurável por técnico, comparação de entrada e

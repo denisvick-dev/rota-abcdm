@@ -139,10 +139,10 @@ def test_preparar_base_sem_wo_retorna_vazio():
 def test_matriz_executiva_tem_segmentos_total_geral_e_taxa_correta():
     matriz = matriz_executiva(preparar_base(base_exemplo()))
     assert list(matriz.columns) == [
-        "Monitor", "Novos Domicílios", "PME", "Migração", "Outros", "Quebra Geral", "Tarefas", "O.S.",
+        "Monitor", "Novos Domicílios", "PME", "Migração", "Outros", "Quebra Geral", "Tarefas", "Contratos",
     ]
     assert matriz["Monitor"].iloc[-1] == "TOTAL GERAL"
-    assert matriz["O.S."].iloc[-1] == 10
+    assert matriz["Contratos"].iloc[-1] == 10
     assert matriz["Tarefas"].iloc[-1] == 12
     # TOTAL GERAL em tarefas: 3 não executadas / (3 + 6) = 33,3%.
     assert np.isclose(float(matriz["Quebra Geral"].iloc[-1]), 3 / 9)
@@ -269,3 +269,16 @@ def test_contar_os_vs_contar_tarefas():
     assert contar_os(base) == 10
     assert contar(base) == 12
     assert contar(base, base["Status Quebra"].eq("Executada")) == 6
+
+
+def test_nomenclatura_os_contratos_tarefas_os():
+    """O.S. = Contratos e Tarefas = O.S.: os rótulos da tela seguem essa regra."""
+    from quebra_geral import NOMENCLATURA_TELA, PESO_TAREFAS
+
+    assert PESO_TAREFAS == "Total de tarefas"
+    assert NOMENCLATURA_TELA == "Nomenclatura: O.S. = Contratos · Tarefas = O.S."
+    matriz = matriz_executiva(preparar_base(base_exemplo()))
+    # A matriz mostra contratos e tarefas (nunca "O.S." solto como quantidade).
+    assert {"Tarefas", "Contratos"} <= set(matriz.columns)
+    fonte = (ROOT / "quebra_geral.py").read_text(encoding="utf-8")
+    assert "{NOMENCLATURA_TELA}" in fonte

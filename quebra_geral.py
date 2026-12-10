@@ -7,11 +7,16 @@ com colunas próprias (``TOTAL DE TAREFAS``, ``Status Contrato``, ``MONITOR``),
 aproveita a base já tratada em ``main.py`` (:func:`prepare_activities`,
 :func:`prepare_dashboard_orders`) e a lista de ativos ``data/ativos.csv``.
 
-A unidade de cálculo é a **tarefa** (coluna ``Total de tarefas``), como na página
-de referência: cada O.S. contribui com o seu Total de tarefas, e a quebra é
-``tarefas não executadas ÷ (tarefas não executadas + tarefas executadas)``.
-A classificação de cada O.S. (executada, não executada ou pendente) segue os
-códigos de baixa de ``data/baixas.tsv``.
+Nomenclatura da operação (diferente da usada pela torre):
+
+* **O.S. = Contratos**: cada contrato é a coluna ``Contrato`` (1:1 com o
+  ``Número da WO`` na base diária);
+* **Tarefas = O.S.**: cada contrato carrega o seu ``Total de tarefas``, que é o
+  número de O.S. da planilha (colunas ``Número da O.S 1..10``).
+
+O cálculo da quebra é por **tarefas** (O.S. da planilha) e a classificação de
+cada contrato (executada, não executada ou pendente) segue os códigos de baixa
+de ``data/baixas.tsv``.
 
 Estrutura herdada da página de referência:
 
@@ -55,8 +60,10 @@ DIMENSOES = {
 }
 #: Coluna usada como fonte única do segmento (ND, PME, Migração, Outros).
 TIPO_OS_OFICIAL = "Tipo O.S 1"
-#: Coluna que define o peso de cada O.S. no cálculo (unidade = tarefa).
+#: Coluna que define o peso de cada contrato no cálculo (unidade = tarefa/O.S.).
 PESO_TAREFAS = "Total de tarefas"
+#: Nomenclatura exibida na tela: O.S. = Contratos e Tarefas = O.S.
+NOMENCLATURA_TELA = "Nomenclatura: O.S. = Contratos · Tarefas = O.S."
 #: Fórmula da quebra, exibida nas legendas para não deixar dúvida.
 FORMULA_QUEBRA = (
     "Quebra = Tarefas não executadas ÷ (Tarefas não executadas + Tarefas executadas)"
@@ -108,7 +115,7 @@ def _coluna_com_valor(data: pd.DataFrame, palavras: tuple[str, ...]) -> str | No
 
 
 def classificar_segmento(tipo_os: Any, habilidade: Any) -> str:
-    """Segmenta a O.S. em Novos Domicílios, PME, Migração ou Outros.
+    """Segmenta o contrato (O.S.) em Novos Domicílios, PME, Migração ou Outros.
 
     Mesma lógica de ``main.render_projection_page`` para a base ABCDM
     (código do Tipo O.S. + Habilidade de Trabalho).
@@ -150,7 +157,7 @@ def classificar_segmento(tipo_os: Any, habilidade: Any) -> str:
 
 
 def _peso_tarefas(data: pd.DataFrame) -> pd.Series:
-    """Total de tarefas da O.S.; usa 1 quando a coluna não existe ou vem vazia."""
+    """Tarefas (O.S. da planilha) do contrato; usa 1 se a coluna não existir/vier vazia."""
     if PESO_TAREFAS in data.columns:
         peso = pd.to_numeric(
             clean_text(data[PESO_TAREFAS]).str.replace(",", ".", regex=False),
@@ -162,7 +169,10 @@ def _peso_tarefas(data: pd.DataFrame) -> pd.Series:
 
 
 def preparar_base(activities: pd.DataFrame) -> pd.DataFrame:
-    """Classifica cada O.S. em Executada / Não Executada / Pendente por segmento.
+    """Classifica cada contrato (O.S.) em Executada / Não Executada / Pendente.
+
+    Cada linha da base diária é um contrato (``Contrato`` = ``Número da WO``) com
+    o seu ``Total de tarefas`` (= quantidade de O.S. da planilha).
 
     ``activities`` já vem de ``main.prepare_activities`` (contratos vazios e
     suspensos removidos, ``_StatusBaixa`` e ``_Baixa`` calculados).
@@ -177,7 +187,7 @@ def preparar_base(activities: pd.DataFrame) -> pd.DataFrame:
         return pd.DataFrame()
 
     # Fonte única do segmento: a coluna "Tipo O.S 1" da base diária (o campo
-    # "Tipo de O.S" original vem vazio e "Tipo de Atividade" é a janela/tarefa).
+    # "Tipo de O.S" original vem vazio e "Tipo de Atividade" é a janela de agenda).
     tipo_coluna = _coluna_com_valor(data, (TIPO_OS_OFICIAL,))
     habilidade_coluna = _coluna_com_valor(
         data, ("Habilidade de Trabalho", "Habilidade")
@@ -234,7 +244,7 @@ def preparar_base(activities: pd.DataFrame) -> pd.DataFrame:
     data.loc[nao_executada, "Status Quebra"] = "Não Executada"
     data.loc[executada, "Status Quebra"] = "Executada"
 
-    # Uma O.S. tem uma única classificação: a conclusão prevalece; depois a
+    # Um contrato tem uma única classificação: a conclusão prevalece; depois a
     # quebra (com o motivo registrado); por último o que segue pendente.
     data["_Prioridade"] = (
         data["Status Quebra"].map({"Pendente": 0, "Não Executada": 1, "Executada": 2}).fillna(0).astype(int)
@@ -242,8 +252,8 @@ def preparar_base(activities: pd.DataFrame) -> pd.DataFrame:
     data = data.sort_values("_Prioridade", ascending=False, kind="stable")
     data = data.drop_duplicates("Número da WO", keep="first").drop(columns="_Prioridade")
 
-    # O peso vale por O.S.: Total de tarefas repetido em cada linha da mesma WO
-    # é o mesmo número, então basta a linha que sobrou (nunca somar de novo).
+    # O peso vale por contrato: o Total de tarefas repetido em cada linha da
+    # mesma WO é o mesmo número, então basta a linha que sobrou (nunca somar de novo).
     data["Tarefas executadas"] = np.where(
         data["Status Quebra"].eq("Executada"), data["_Tarefas"], 0
     ).astype(int)
@@ -269,7 +279,7 @@ def preparar_base(activities: pd.DataFrame) -> pd.DataFrame:
 
 
 def contar(frame: pd.DataFrame, mask: pd.Series | None = None) -> int:
-    """Tarefas (``Total de tarefas``) do recorte informado, já por O.S. única."""
+    """Tarefas (O.S. da planilha) do recorte, contadas por contrato único."""
     if frame is None or frame.empty or "_Tarefas" not in frame.columns:
         return 0
     selected = frame if mask is None else frame.loc[mask]
@@ -279,7 +289,7 @@ def contar(frame: pd.DataFrame, mask: pd.Series | None = None) -> int:
 
 
 def contar_os(frame: pd.DataFrame, mask: pd.Series | None = None) -> int:
-    """O.S. distintas (por Número da WO) no recorte informado."""
+    """Contratos (O.S. na nomenclatura da operação) no recorte informado."""
     if frame is None or frame.empty:
         return 0
     selected = frame if mask is None else frame.loc[mask]
@@ -295,7 +305,7 @@ def taxa_quebra(
 ) -> float | pd.Series:
     """Fórmula única da quebra: não executadas ÷ (não executadas + executadas).
 
-    Os valores são tarefas (``Total de tarefas``), não O.S.
+    Os valores são tarefas — as O.S. da planilha —, não os contratos.
     """
     if not isinstance(nao_executadas, pd.Series):
         nao_executadas = pd.Series([float(nao_executadas)])
@@ -322,14 +332,14 @@ def divisao_segura(numerador: pd.Series, denominador: pd.Series, padrao: float =
 
 
 def matriz_executiva(df: pd.DataFrame) -> pd.DataFrame:
-    """Quebra (em tarefas) por monitor × segmento, com linha TOTAL GERAL."""
-    colunas = ["Monitor", *SEGMENTOS, "Quebra Geral", "Tarefas", "O.S."]
+    """Quebra em tarefas por monitor × segmento, com linha TOTAL GERAL."""
+    colunas = ["Monitor", *SEGMENTOS, "Quebra Geral", "Tarefas", "Contratos"]
     if df is None or df.empty:
         return pd.DataFrame(columns=colunas)
     validos = df.loc[df["Status Quebra"].isin([*ESTADOS_VALIDOS])].copy()
     if validos.empty:
         return pd.DataFrame(columns=colunas)
-    # Tarefas, não O.S.: cada O.S. pesa o seu Total de tarefas.
+    # Tarefas, não contratos: cada contrato pesa o seu Total de tarefas.
     validos["_Executada"] = validos["Tarefas executadas"]
     validos["_NaoExecutada"] = validos["Tarefas não executadas"]
 
@@ -365,7 +375,7 @@ def matriz_executiva(df: pd.DataFrame) -> pd.DataFrame:
         total["nao_executada"], total["executada"], padrao=np.nan
     )
     matriz["Tarefas"] = total["tarefas"].astype(int)
-    matriz["O.S."] = total["os"].astype(int)
+    matriz["Contratos"] = total["os"].astype(int)
     matriz = matriz.reset_index().rename(columns={"_QuebraMonitor": "Monitor"})
     matriz = matriz.sort_values("Quebra Geral", ascending=False, na_position="last", kind="stable")
 
@@ -377,7 +387,7 @@ def matriz_executiva(df: pd.DataFrame) -> pd.DataFrame:
             padrao=np.nan,
         ),
         "Tarefas": int(validos["_Tarefas"].sum()),
-        "O.S.": int(validos["Número da WO"].nunique()),
+        "Contratos": int(validos["Número da WO"].nunique()),
     }
     for segmento in SEGMENTOS:
         recorte = validos.loc[validos["_Segmento"].eq(segmento)]
@@ -696,7 +706,7 @@ def _badge_matriz(valor: Any, meta: float) -> str:
 def render_matriz_executiva(matriz: pd.DataFrame) -> None:
     """Tabela matriz por monitor × segmento, com selos de meta."""
     if matriz.empty:
-        st.info("Sem O.S. executadas ou não executadas para montar a matriz.")
+        st.info("Sem tarefas executadas ou não executadas para montar a matriz.")
         return
     st.markdown(
         """
@@ -727,7 +737,7 @@ def render_matriz_executiva(matriz: pd.DataFrame) -> None:
             valor = linha[coluna]
             if coluna in metas:
                 linhas.append(_badge_matriz(valor, metas[coluna]))
-            elif coluna in {"Tarefas", "O.S."}:
+            elif coluna in {"Tarefas", "Contratos"}:
                 linhas.append(f"<td><strong>{format_integer(int(valor))}</strong></td>")
             else:
                 texto = str(valor).strip()
@@ -739,7 +749,8 @@ def render_matriz_executiva(matriz: pd.DataFrame) -> None:
     st.markdown("".join(linhas), unsafe_allow_html=True)
     st.caption(
         f"Segmento pela coluna {TIPO_OS_OFICIAL} · metas: quebra ≤ 20% (≤ 25% em Migração) · "
-        f"{FORMULA_QUEBRA} · uma O.S. por Número da WO."
+        f"{FORMULA_QUEBRA} · uma linha por contrato (Contrato = Número da WO) · "
+        f"{NOMENCLATURA_TELA}"
     )
 
 
@@ -822,8 +833,8 @@ def render_resumo_executivo(df: pd.DataFrame) -> None:
     render_tabela(
         segmentos,
         "Segmentos da operação",
-        "Migração tem meta própria (25%). Valores em tarefas (Total de tarefas); "
-        "segmentos sem tarefas avaliadas aparecem como ‘Sem base’.",
+        "Migração tem meta própria (25%). Valores em tarefas (O.S. da planilha), "
+        "somadas de Total de tarefas; segmentos sem tarefas avaliadas aparecem como ‘Sem base’.",
         colunas_percentuais=("Quebra", "Meta"),
     )
 
@@ -842,10 +853,10 @@ def render_resumo_executivo(df: pd.DataFrame) -> None:
     render_grafico_barras(
         tabela,
         dimensao,
-        f"Tarefas não executadas por {dimensao.lower()}",
+        f"Tarefas (O.S.) não executadas por {dimensao.lower()}",
         [
             {
-                "name": "Tarefas não executadas",
+                "name": "Tarefas (O.S.) não executadas",
                 "type": "bar",
                 "data": tabela["Tarefas não executadas"].astype(int).tolist(),
                 "barMaxWidth": 26,
@@ -953,7 +964,7 @@ def render_analise_detalhada(df: pd.DataFrame) -> None:
                 "Pareto de motivos de quebra",
                 [
                     {
-                        "name": "Tarefas não executadas",
+                        "name": "Tarefas (O.S.) não executadas",
                         "type": "bar",
                         "data": pareto["Tarefas"].astype(int).tolist(),
                         "barMaxWidth": 26,
@@ -980,7 +991,7 @@ def render_analise_detalhada(df: pd.DataFrame) -> None:
         render_tabela(
             fila,
             "Fila priorizada",
-            "Tudo em tarefas. Prioridade = 2 × não executadas + 1 × pendentes. "
+            "Tudo em tarefas (O.S.). Prioridade = 2 × não executadas + 1 × pendentes. "
             "Crítico ≥ 20 · Alta ≥ 10 · Média ≥ 5.",
             colunas_percentuais=(),
         )
@@ -998,7 +1009,7 @@ def render_analise_detalhada(df: pd.DataFrame) -> None:
 def render_auditoria(df: pd.DataFrame, source_name: str) -> None:
     """Rastreabilidade do tratamento aplicado à base carregada."""
     st.subheader("Auditoria", icon=":material/rule:")
-    st.caption("Como as linhas carregadas se transformaram em O.S. classificadas.")
+    st.caption("Como as linhas carregadas se transformaram em contratos (O.S.) classificados.")
 
     work_orders = clean_text(df["Número da WO"])
     total_os = int(work_orders.nunique())
@@ -1012,41 +1023,44 @@ def render_auditoria(df: pd.DataFrame, source_name: str) -> None:
     tabela = pd.DataFrame(
         [
             ("Arquivo de origem", source_name),
-            ("O.S. analisadas (Número da WO distinto)", format_integer(total_os)),
-            ("Linhas repetidas da mesma O.S. consolidadas", format_integer(max(duplicadas, 0))),
+            ("Contratos (O.S.) analisados — Número da WO distinto", format_integer(total_os)),
+            ("Linhas repetidas do mesmo contrato consolidadas", format_integer(max(duplicadas, 0))),
             (
-                f"Tarefas da coluna {PESO_TAREFAS} (soma)",
+                f"Tarefas (O.S.) da coluna {PESO_TAREFAS} (soma)",
                 format_integer(int(df["_Tarefas"].sum())),
             ),
             ("Tarefas executadas", format_integer(contar(df, df["Status Quebra"].eq("Executada")))),
             (
-                "Tarefas não executadas (quebra)",
+                "Tarefas (O.S.) não executadas — quebra",
                 format_integer(contar(df, df["Status Quebra"].eq("Não Executada"))),
             ),
             ("Tarefas pendentes / em rota", format_integer(contar(df, df["Status Quebra"].eq("Pendente")))),
-            (f"O.S. no segmento Outros (fonte: {TIPO_OS_OFICIAL})", format_integer(sem_tipo)),
-            ("O.S. sem código de baixa (quebra)", format_integer(sem_motivo)),
+            (
+                f"Contratos no segmento Outros (fonte: {TIPO_OS_OFICIAL})",
+                format_integer(sem_tipo),
+            ),
+            ("Contratos sem código de baixa (quebra)", format_integer(sem_motivo)),
         ],
         columns=["Etapa", "Resultado"],
     )
     st.dataframe(tabela, hide_index=True, width="stretch")
     st.caption(
-        "A quebra é calculada em tarefas: cada O.S. pesa o seu Total de tarefas, "
-        "contado uma única vez por Número da WO."
+        "A quebra é calculada em tarefas (O.S. da planilha): cada contrato pesa o seu "
+        "Total de tarefas, contado uma única vez por contrato."
     )
     st.caption(
         "A coluna de status da O.S. da planilha (quando presente) é usada apenas como "
         "conferência: a classificação oficial segue os códigos de baixa de data/baixas.tsv."
     )
     st.caption(
-        "Contratos vazios e O.S. suspensas/canceladas já são removidos em main.prepare_activities "
+        "Contratos vazios e atividades suspensas/canceladas já são removidos em main.prepare_activities "
         "antes de chegar a esta página."
     )
 
 
 def conferencia_status(df: pd.DataFrame) -> pd.DataFrame:
     """Compara a classificação da página com a coluna 'Status da O.S 1', se houver."""
-    colunas = ["Status da O.S.", "Classificação da página", "O.S.", "Tarefas"]
+    colunas = ["Status da O.S.", "Classificação da página", "Contratos", "Tarefas"]
     coluna = _coluna(list(df.columns), ("Status da O.S 1", "Status da O.S."))
     if coluna is None:
         return pd.DataFrame(columns=colunas)
@@ -1064,7 +1078,7 @@ def conferencia_status(df: pd.DataFrame) -> pd.DataFrame:
     return (
         comparacao.assign(Tarefas=df.loc[comparacao.index, "_Tarefas"])
         .groupby(["Status da O.S.", "Classificação da página"])
-        .agg(**{"O.S.": ("Tarefas", "size"), "Tarefas": ("Tarefas", "sum")})
+        .agg(Contratos=("Tarefas", "size"), Tarefas=("Tarefas", "sum"))
         .reset_index()
         .sort_values("Tarefas", ascending=False, kind="stable")
     )
@@ -1083,10 +1097,11 @@ def render_quebra_geral(
     st.title("Quebra Geral", icon=":material/report_problem:")
     st.caption(
         "Super relatório de quebra operacional da base ABCDM, no padrão do Painel TOTALE: "
-        "matriz executiva, cenários de projeção, causa raiz e fila de backoffice."
+        f"matriz executiva, cenários de projeção, causa raiz e fila de backoffice — "
+        f"{NOMENCLATURA_TELA}"
     )
     if base.empty:
-        st.info("Não há O.S. com Número da WO preenchido para analisar a quebra.")
+        st.info("Não há contratos (Número da WO) preenchidos para analisar a quebra.")
         return
 
     executadas = contar(base, base["Status Quebra"].eq("Executada"))
@@ -1098,8 +1113,8 @@ def render_quebra_geral(
     segmentos_presentes = [segmento for segmento in SEGMENTOS if base["_Segmento"].eq(segmento).any()]
 
     contexto = [
-        f"O.S. analisadas: {format_integer(contar_os(base))}",
-        f"{format_integer(contar(base))} tarefas",
+        f"Contratos (O.S.): {format_integer(contar_os(base))}",
+        f"Tarefas (O.S. da planilha): {format_integer(contar(base))}",
         f"{monitores} monitores",
     ]
     if selected_date:
@@ -1108,15 +1123,16 @@ def render_quebra_geral(
         contexto.append(", ".join(segmentos_presentes))
     st.caption(" · ".join(contexto))
     st.caption(
-        f"Segmento pela coluna {TIPO_OS_OFICIAL} · unidade: {PESO_TAREFAS} · {FORMULA_QUEBRA}."
+        f"{NOMENCLATURA_TELA} · segmento pela coluna {TIPO_OS_OFICIAL} · "
+        f"unidade: {PESO_TAREFAS} · {FORMULA_QUEBRA}."
     )
 
     colunas = st.columns(5)
     cartoes = [
-        ("Tarefas avaliadas", format_integer(avaliadas), "blue"),
-        ("Tarefas não executadas", format_integer(nao_executadas), "orange"),
+        ("Tarefas (O.S.) avaliadas", format_integer(avaliadas), "blue"),
+        ("Tarefas (O.S.) não executadas", format_integer(nao_executadas), "orange"),
         ("Taxa de quebra", format_percent(quebra), "red" if quebra > SLA_QUEBRA_MAXIMA else "green"),
-        ("Tarefas pendentes / em rota", format_integer(pendentes), "navy"),
+        ("Tarefas (O.S.) pendentes / em rota", format_integer(pendentes), "navy"),
         (
             "Meta de quebra",
             format_percent(SLA_QUEBRA_MAXIMA),
@@ -1148,7 +1164,8 @@ def render_quebra_geral(
     st.divider()
     st.subheader("Exportação", icon=":material/download:")
     st.caption(
-        "Base classificada por O.S., com Total de tarefas, segmento, monitor e status de quebra."
+        "Base classificada por contrato (O.S.), com Total de tarefas (O.S. da planilha), "
+        "segmento, monitor e status de quebra."
     )
     colunas_export = [
         coluna
@@ -1180,6 +1197,10 @@ def render_quebra_geral(
             "_EquipeBase": "Base",
             "_Segmento": "Segmento",
             "Status Quebra": "Status da quebra",
+            # Nomenclatura da operação: contrato é a O.S. e Total de tarefas são
+            # as O.S. da planilha.
+            "Número da WO": "Contrato (WO)",
+            PESO_TAREFAS: "Tarefas (O.S.)",
         }
     )
     st.dataframe(exportacao, hide_index=True, width="stretch", height=320)
