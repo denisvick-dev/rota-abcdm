@@ -18,6 +18,8 @@ from quebra_geral import (
     TIPO_OS_OFICIAL,
     causa_raiz,
     classificar_segmento,
+    contar,
+    contar_os,
     fila_backoffice,
     matriz_executiva,
     motivos_por_dimensao,
@@ -30,7 +32,10 @@ from quebra_geral import (
 
 
 def base_exemplo() -> pd.DataFrame:
-    """Base no formato entregue por main.prepare_activities + add_team_metadata."""
+    """Base no formato entregue por main.prepare_activities + add_team_metadata.
+
+    Tarefas: WOs executadas = 2 + 1 + 1 + 1 + 1 = 6; não executadas = 2 + 1 = 3.
+    """
     return pd.DataFrame(
         {
             "Número da WO": [
@@ -89,6 +94,9 @@ def base_exemplo() -> pd.DataFrame:
                 "MONITOR 2", "MONITOR 2", "MONITOR 2", "MONITOR 2", "MONITOR 2", "MONITOR 2",
             ],
             "_EquipeBase": ["NET-ABCDM"] * 11,
+            # Peso da O.S. no cálculo: a quebra é em tarefas, não em O.S.
+            # WO1 aparece duas vezes e repete o mesmo Total de tarefas.
+            "Total de tarefas": [2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1],
         }
     )
 
@@ -113,6 +121,11 @@ def test_preparar_base_conta_uma_os_por_wo_e_prioriza_execucao():
         "Não Executada": 2,
         "Pendente": 3,
     }
+    # Tarefas por status (Total de tarefas conta uma única vez por O.S.).
+    assert base["Tarefas executadas"].sum() == 6
+    assert base["Tarefas não executadas"].sum() == 3
+    assert base["Tarefas pendentes"].sum() == 3
+    assert base["_Tarefas"].sum() == 12
 
 
 def test_preparar_base_sem_wo_retorna_vazio():
@@ -126,16 +139,17 @@ def test_preparar_base_sem_wo_retorna_vazio():
 def test_matriz_executiva_tem_segmentos_total_geral_e_taxa_correta():
     matriz = matriz_executiva(preparar_base(base_exemplo()))
     assert list(matriz.columns) == [
-        "Monitor", "Novos Domicílios", "PME", "Migração", "Outros", "Quebra Geral", "Total de O.S.",
+        "Monitor", "Novos Domicílios", "PME", "Migração", "Outros", "Quebra Geral", "Tarefas", "O.S.",
     ]
     assert matriz["Monitor"].iloc[-1] == "TOTAL GERAL"
-    assert matriz["Total de O.S."].iloc[-1] == 10
-    total = float(matriz["Quebra Geral"].iloc[-1])
-    assert np.isclose(total, 2 / 7)
-    # MONITOR 1: 2 executadas (WO1, WO4) e 1 improdutiva (WO2) entre as avaliadas.
+    assert matriz["O.S."].iloc[-1] == 10
+    assert matriz["Tarefas"].iloc[-1] == 12
+    # TOTAL GERAL em tarefas: 3 não executadas / (3 + 6) = 33,3%.
+    assert np.isclose(float(matriz["Quebra Geral"].iloc[-1]), 3 / 9)
+    # MONITOR 1: tarefas executadas 2 + 1 = 3; não executadas 2 → 2/5.
     monitor_1 = matriz.loc[matriz["Monitor"].eq("MONITOR 1")].iloc[0]
-    assert np.isclose(float(monitor_1["Quebra Geral"]), 1 / 3)
-    # Segmentos sem O.S. avaliadas no monitor ficam sem valor (—), não em 0%.
+    assert np.isclose(float(monitor_1["Quebra Geral"]), 2 / 5)
+    # Segmentos sem tarefas avaliadas no monitor ficam sem valor (—), não em 0%.
     assert np.isnan(monitor_1["PME"])
 
 
@@ -143,7 +157,10 @@ def test_resumo_segmentos_aplica_meta_de_migracao():
     resumo = resumo_segmentos(preparar_base(base_exemplo()))
     migracao = resumo.loc[resumo["Segmento"].eq("Migração")].iloc[0]
     assert float(migracao["Meta"]) == 0.25
-    assert float(migracao["Quebra"]) == 0.0  # nenhuma O.S. de migração não executada
+    assert float(migracao["Quebra"]) == 0.0  # nenhuma tarefa de migração não executada
+    assert "Tarefas avaliadas" in resumo.columns
+    assert int(resumo["Tarefas executadas"].sum()) == 6
+    assert int(resumo["Tarefas não executadas"].sum()) == 3
     assert {linha for linha in resumo["Situação"]} <= {"Dentro da meta", "Acima da meta", "Sem base"}
 
 
@@ -153,9 +170,9 @@ def test_tabela_cenarios_converte_pendentes_em_quebra_esperada():
     assert cenarios["Fechamento Otimista"].le(cenarios["Fechamento Base"]).all()
     assert cenarios["Fechamento Base"].le(cenarios["Fechamento Pessimista"]).all()
     monitor_1 = cenarios.loc[cenarios["_QuebraMonitor"].eq("MONITOR 1")].iloc[0]
-    # 1 improdutiva + 1 pendente × 30% (base) sobre as 4 O.S. alocadas.
-    assert np.isclose(float(monitor_1["Fechamento Base"]), (1 + 1 * 0.30) / 4)
-    assert float(monitor_1["Alocado"]) == 4
+    # Tarefas: 2 não executadas + 1 pendente × 30% (base) sobre 6 alocadas.
+    assert float(monitor_1["Alocado"]) == 6
+    assert np.isclose(float(monitor_1["Fechamento Base"]), (2 + 1 * 0.30) / 6)
     filtrado = tabela_cenarios(base, "_QuebraMonitor", 0.15, 0.30, 0.50, minimo_alocacao=50)
     assert filtrado.empty
 
@@ -169,13 +186,12 @@ def test_projetar_classifica_status_da_meta():
 
 def test_causa_raiz_e_pareto_dos_motivos():
     pareto = causa_raiz(preparar_base(base_exemplo()))
-    assert pareto["Volume"].sum() == 2
-    assert pareto["% do Total"].iloc[0] == 0.5
-    assert pareto["Acumulado"].iloc[-1] == 1.0
-    assert pareto.iloc[0]["Motivo de Baixa"] in {
-        "106 - Cliente Ausente",
-        "125 - CLIENTE DESISTE DA AGENDA",
-    }
+    # 2 tarefas (WO2) + 1 tarefa (WO9).
+    assert pareto["Tarefas"].sum() == 3
+    assert pareto.iloc[0]["Motivo de Baixa"] == "106 - Cliente Ausente"
+    assert int(pareto["Tarefas"].iloc[0]) == 2
+    assert np.isclose(float(pareto["% do Total"].iloc[0]), 2 / 3)
+    assert np.isclose(float(pareto["Acumulado"].iloc[-1]), 1.0)
 
 
 def test_fila_backoffice_ordena_por_prioridade():
@@ -187,11 +203,17 @@ def test_fila_backoffice_ordena_por_prioridade():
 
 def test_motivos_por_dimensao_ignora_vazios_e_calcula_taxa():
     tabela = motivos_por_dimensao(preparar_base(base_exemplo()), "Monitor")
-    assert list(tabela.columns) == ["Monitor", "O.S. improdutivas", "O.S. executadas", "O.S. avaliadas", "Taxa de quebra"]
-    assert tabela["O.S. avaliadas"].sum() == 7
-    assert tabela["O.S. improdutivas"].sum() == 2
-    # MONITOR 1: 1/4 · MONITOR 2: 1/3.
-    assert np.isclose(tabela["Taxa de quebra"].sum(), 1 / 4 + 1 / 3)
+    assert list(tabela.columns) == [
+        "Monitor",
+        "Tarefas não executadas",
+        "Tarefas executadas",
+        "Tarefas avaliadas",
+        "Taxa de quebra",
+    ]
+    assert tabela["Tarefas avaliadas"].sum() == 9
+    assert tabela["Tarefas não executadas"].sum() == 3
+    # MONITOR 1: 2/5 · MONITOR 2: 1/4.
+    assert np.isclose(tabela["Taxa de quebra"].sum(), 2 / 5 + 1 / 4)
 
 
 def test_pagina_esta_na_navegacao_do_painel():
@@ -215,7 +237,9 @@ def test_fonte_unica_do_segmento_e_tipo_os_1():
 
 
 def test_formula_quebra_e_nao_executadas_sobre_avaliadas():
-    assert FORMULA_QUEBRA == "Quebra = Não executadas ÷ (Não executadas + Executadas)"
+    assert FORMULA_QUEBRA == (
+        "Quebra = Tarefas não executadas ÷ (Tarefas não executadas + Tarefas executadas)"
+    )
     assert taxa_quebra(2, 6) == 0.25
     assert taxa_quebra(0, 0) == 0.0
     serie = taxa_quebra(pd.Series([1, 0]), pd.Series([3, 0]))
@@ -226,3 +250,22 @@ def test_rotulos_mostram_fonte_e_formula():
     fonte = (ROOT / "quebra_geral.py").read_text(encoding="utf-8")
     assert "{TIPO_OS_OFICIAL}" in fonte
     assert "{FORMULA_QUEBRA}" in fonte
+
+
+def test_total_de_tarefas_pesa_por_os_sem_somar_linhas_repetidas():
+    base = base_exemplo()
+    # WO1 repetida com o mesmo Total de tarefas: não pode duplicar o peso.
+    pesada = preparar_base(base)
+    assert pesada.loc[pesada["Número da WO"].eq("WO1"), "_Tarefas"].sum() == 2
+    # Sem a coluna, cada O.S. vale 1 tarefa (mesmo comportamento de antes).
+    sem_coluna = preparar_base(base.drop(columns="Total de tarefas"))
+    assert sem_coluna["_Tarefas"].tolist() == [1] * 10
+    assert contar(sem_coluna) == 10
+    assert contar(sem_coluna, sem_coluna["Status Quebra"].eq("Não Executada")) == 2
+
+
+def test_contar_os_vs_contar_tarefas():
+    base = preparar_base(base_exemplo())
+    assert contar_os(base) == 10
+    assert contar(base) == 12
+    assert contar(base, base["Status Quebra"].eq("Executada")) == 6

@@ -7,9 +7,11 @@ com colunas próprias (``TOTAL DE TAREFAS``, ``Status Contrato``, ``MONITOR``),
 aproveita a base já tratada em ``main.py`` (:func:`prepare_activities`,
 :func:`prepare_dashboard_orders`) e a lista de ativos ``data/ativos.csv``.
 
-Assim, a Quebra Geral e o restante do painel sempre mostram os mesmos números:
-uma O.S. é o Número da WO distinto, e improdutiva/executada segue os códigos de
-baixa de ``data/baixas.tsv``.
+A unidade de cálculo é a **tarefa** (coluna ``Total de tarefas``), como na página
+de referência: cada O.S. contribui com o seu Total de tarefas, e a quebra é
+``tarefas não executadas ÷ (tarefas não executadas + tarefas executadas)``.
+A classificação de cada O.S. (executada, não executada ou pendente) segue os
+códigos de baixa de ``data/baixas.tsv``.
 
 Estrutura herdada da página de referência:
 
@@ -53,8 +55,12 @@ DIMENSOES = {
 }
 #: Coluna usada como fonte única do segmento (ND, PME, Migração, Outros).
 TIPO_OS_OFICIAL = "Tipo O.S 1"
+#: Coluna que define o peso de cada O.S. no cálculo (unidade = tarefa).
+PESO_TAREFAS = "Total de tarefas"
 #: Fórmula da quebra, exibida nas legendas para não deixar dúvida.
-FORMULA_QUEBRA = "Quebra = Não executadas ÷ (Não executadas + Executadas)"
+FORMULA_QUEBRA = (
+    "Quebra = Tarefas não executadas ÷ (Tarefas não executadas + Tarefas executadas)"
+)
 LIMITE_LINHAS_GRAFICO = 15
 COLUNAS_PCT = (
     "Quebra",
@@ -143,6 +149,18 @@ def classificar_segmento(tipo_os: Any, habilidade: Any) -> str:
     return "Outros"
 
 
+def _peso_tarefas(data: pd.DataFrame) -> pd.Series:
+    """Total de tarefas da O.S.; usa 1 quando a coluna não existe ou vem vazia."""
+    if PESO_TAREFAS in data.columns:
+        peso = pd.to_numeric(
+            clean_text(data[PESO_TAREFAS]).str.replace(",", ".", regex=False),
+            errors="coerce",
+        )
+    else:
+        peso = pd.Series(np.nan, index=data.index, dtype=float)
+    return peso.fillna(1).clip(lower=0).round().astype(int)
+
+
 def preparar_base(activities: pd.DataFrame) -> pd.DataFrame:
     """Classifica cada O.S. em Executada / Não Executada / Pendente por segmento.
 
@@ -211,6 +229,7 @@ def preparar_base(activities: pd.DataFrame) -> pd.DataFrame:
         | os_type_key.eq("produtiva")
         | status_key.str.contains("conclu|execut", regex=True)
     ) & ~nao_executada
+    data["_Tarefas"] = _peso_tarefas(data)
     data["Status Quebra"] = "Pendente"
     data.loc[nao_executada, "Status Quebra"] = "Não Executada"
     data.loc[executada, "Status Quebra"] = "Executada"
@@ -222,6 +241,18 @@ def preparar_base(activities: pd.DataFrame) -> pd.DataFrame:
     )
     data = data.sort_values("_Prioridade", ascending=False, kind="stable")
     data = data.drop_duplicates("Número da WO", keep="first").drop(columns="_Prioridade")
+
+    # O peso vale por O.S.: Total de tarefas repetido em cada linha da mesma WO
+    # é o mesmo número, então basta a linha que sobrou (nunca somar de novo).
+    data["Tarefas executadas"] = np.where(
+        data["Status Quebra"].eq("Executada"), data["_Tarefas"], 0
+    ).astype(int)
+    data["Tarefas não executadas"] = np.where(
+        data["Status Quebra"].eq("Não Executada"), data["_Tarefas"], 0
+    ).astype(int)
+    data["Tarefas pendentes"] = np.where(
+        data["Status Quebra"].eq("Pendente"), data["_Tarefas"], 0
+    ).astype(int)
 
     motivo_coluna = "Motivo de Fechamento Externo"
     if "_Baixa" in data.columns:
@@ -238,6 +269,16 @@ def preparar_base(activities: pd.DataFrame) -> pd.DataFrame:
 
 
 def contar(frame: pd.DataFrame, mask: pd.Series | None = None) -> int:
+    """Tarefas (``Total de tarefas``) do recorte informado, já por O.S. única."""
+    if frame is None or frame.empty or "_Tarefas" not in frame.columns:
+        return 0
+    selected = frame if mask is None else frame.loc[mask]
+    if selected.empty:
+        return 0
+    return int(pd.to_numeric(selected["_Tarefas"], errors="coerce").fillna(0).sum())
+
+
+def contar_os(frame: pd.DataFrame, mask: pd.Series | None = None) -> int:
     """O.S. distintas (por Número da WO) no recorte informado."""
     if frame is None or frame.empty:
         return 0
@@ -252,7 +293,10 @@ def taxa_quebra(
     executadas: pd.Series | float,
     padrao: float = 0.0,
 ) -> float | pd.Series:
-    """Fórmula única da quebra: não executadas ÷ (não executadas + executadas)."""
+    """Fórmula única da quebra: não executadas ÷ (não executadas + executadas).
+
+    Os valores são tarefas (``Total de tarefas``), não O.S.
+    """
     if not isinstance(nao_executadas, pd.Series):
         nao_executadas = pd.Series([float(nao_executadas)])
     if not isinstance(executadas, pd.Series):
@@ -278,15 +322,16 @@ def divisao_segura(numerador: pd.Series, denominador: pd.Series, padrao: float =
 
 
 def matriz_executiva(df: pd.DataFrame) -> pd.DataFrame:
-    """Quebra por monitor × segmento, com linha TOTAL GERAL (como na referência)."""
-    colunas = ["Monitor", *SEGMENTOS, "Quebra Geral", "Total de O.S."]
+    """Quebra (em tarefas) por monitor × segmento, com linha TOTAL GERAL."""
+    colunas = ["Monitor", *SEGMENTOS, "Quebra Geral", "Tarefas", "O.S."]
     if df is None or df.empty:
         return pd.DataFrame(columns=colunas)
     validos = df.loc[df["Status Quebra"].isin([*ESTADOS_VALIDOS])].copy()
     if validos.empty:
         return pd.DataFrame(columns=colunas)
-    validos["_Executada"] = validos["Status Quebra"].eq("Executada").astype(int)
-    validos["_NaoExecutada"] = validos["Status Quebra"].eq("Não Executada").astype(int)
+    # Tarefas, não O.S.: cada O.S. pesa o seu Total de tarefas.
+    validos["_Executada"] = validos["Tarefas executadas"]
+    validos["_NaoExecutada"] = validos["Tarefas não executadas"]
 
     pivot = validos.pivot_table(
         index="_QuebraMonitor",
@@ -305,6 +350,7 @@ def matriz_executiva(df: pd.DataFrame) -> pd.DataFrame:
     total = validos.groupby("_QuebraMonitor").agg(
         executada=("_Executada", "sum"),
         nao_executada=("_NaoExecutada", "sum"),
+        tarefas=("_Tarefas", "sum"),
         os=("Número da WO", "nunique"),
     )
     matriz = pd.DataFrame(index=total.index)
@@ -318,7 +364,8 @@ def matriz_executiva(df: pd.DataFrame) -> pd.DataFrame:
     matriz["Quebra Geral"] = taxa_quebra(
         total["nao_executada"], total["executada"], padrao=np.nan
     )
-    matriz["Total de O.S."] = total["os"].astype(int)
+    matriz["Tarefas"] = total["tarefas"].astype(int)
+    matriz["O.S."] = total["os"].astype(int)
     matriz = matriz.reset_index().rename(columns={"_QuebraMonitor": "Monitor"})
     matriz = matriz.sort_values("Quebra Geral", ascending=False, na_position="last", kind="stable")
 
@@ -329,7 +376,8 @@ def matriz_executiva(df: pd.DataFrame) -> pd.DataFrame:
             float(validos["_Executada"].sum()),
             padrao=np.nan,
         ),
-        "Total de O.S.": int(validos["Número da WO"].nunique()),
+        "Tarefas": int(validos["_Tarefas"].sum()),
+        "O.S.": int(validos["Número da WO"].nunique()),
     }
     for segmento in SEGMENTOS:
         recorte = validos.loc[validos["_Segmento"].eq(segmento)]
@@ -371,9 +419,9 @@ def tabela_cenarios(
         float(np.clip(valor, 0, 1)) for valor in (p_otimista, p_base, p_pessimista)
     )
     base = df.copy()
-    exec_flag = base["Status Quebra"].eq("Executada").astype(int)
-    nao_exec_flag = base["Status Quebra"].eq("Não Executada").astype(int)
-    pend_flag = base["Status Quebra"].eq("Pendente").astype(int)
+    exec_flag = base["Tarefas executadas"]
+    nao_exec_flag = base["Tarefas não executadas"]
+    pend_flag = base["Tarefas pendentes"]
     rotulos = clean_text(base[grupo])
     base[grupo] = rotulos.where(is_present(rotulos), "Não informado")
 
@@ -431,9 +479,9 @@ def projetar(
     base[grupo] = rotulos.where(is_present(rotulos), "Não informado")
     agregado = (
         base.assign(
-            _Executada=base["Status Quebra"].eq("Executada").astype(int),
-            _NaoExecutada=base["Status Quebra"].eq("Não Executada").astype(int),
-            _Pendente=base["Status Quebra"].eq("Pendente").astype(int),
+            _Executada=base["Tarefas executadas"],
+            _NaoExecutada=base["Tarefas não executadas"],
+            _Pendente=base["Tarefas pendentes"],
         )
         .groupby(grupo)[["_Executada", "_NaoExecutada", "_Pendente"]]
         .sum()
@@ -471,8 +519,8 @@ def projetar(
 
 
 def causa_raiz(df: pd.DataFrame, top_n: int = 10) -> pd.DataFrame:
-    """Pareto dos motivos de baixa entre as O.S. não executadas."""
-    colunas = ["Motivo de Baixa", "Volume", "% do Total", "Acumulado"]
+    """Pareto dos motivos de baixa, em tarefas não executadas."""
+    colunas = ["Motivo de Baixa", "Tarefas", "% do Total", "Acumulado"]
     if df is None or df.empty:
         return pd.DataFrame(columns=colunas)
     quebras = df.loc[df["Status Quebra"].eq("Não Executada")].copy()
@@ -480,21 +528,21 @@ def causa_raiz(df: pd.DataFrame, top_n: int = 10) -> pd.DataFrame:
         return pd.DataFrame(columns=colunas)
     motivos = clean_text(quebras["Motivo da quebra"])
     quebras["Motivo de Baixa"] = motivos.where(is_present(motivos), "Sem registro")
-    total = int(quebras["Número da WO"].nunique())
+    total = int(quebras["Tarefas não executadas"].sum())
     resumo = (
-        quebras.groupby("Motivo de Baixa")["Número da WO"]
-        .nunique()
+        quebras.groupby("Motivo de Baixa")["Tarefas não executadas"]
+        .sum()
         .nlargest(top_n)
         .reset_index()
-        .rename(columns={"Número da WO": "Volume"})
+        .rename(columns={"Tarefas não executadas": "Tarefas"})
     )
-    resumo["% do Total"] = divisao_segura(resumo["Volume"], pd.Series(total, index=resumo.index))
+    resumo["% do Total"] = divisao_segura(resumo["Tarefas"], pd.Series(total, index=resumo.index))
     resumo["Acumulado"] = resumo["% do Total"].cumsum()
     return resumo[colunas]
 
 
 def fila_backoffice(df: pd.DataFrame) -> pd.DataFrame:
-    """Fila priorizada: quebra pesa 2 e pendência pesa 1."""
+    """Fila priorizada em tarefas: quebra pesa 2 e pendência pesa 1."""
     colunas = [
         "Classificação",
         "Monitor",
@@ -520,8 +568,8 @@ def fila_backoffice(df: pd.DataFrame) -> pd.DataFrame:
         fila[destino] = valores.where(is_present(valores), padrao)
     agregado = (
         fila.assign(
-            _NaoExecutada=fila["Status Quebra"].eq("Não Executada").astype(int),
-            _Pendente=fila["Status Quebra"].eq("Pendente").astype(int),
+            _NaoExecutada=fila["Tarefas não executadas"],
+            _Pendente=fila["Tarefas pendentes"],
         )
         .groupby(["Monitor", "Técnico", "Segmento"])[["_NaoExecutada", "_Pendente"]]
         .sum()
@@ -547,23 +595,25 @@ def fila_backoffice(df: pd.DataFrame) -> pd.DataFrame:
 
 def resumo_segmentos(df: pd.DataFrame) -> pd.DataFrame:
     """Quebra por segmento com meta específica (migração tem SLA próprio)."""
-    colunas = ["Segmento", "Executada", "Não Executada", "Avaliadas", "Quebra", "Meta", "Situação"]
+    colunas = ["Segmento", "Tarefas executadas", "Tarefas não executadas", "Tarefas avaliadas", "Quebra", "Meta", "Situação"]
     if df is None or df.empty:
         return pd.DataFrame(columns=colunas)
     linhas = []
     for segmento in SEGMENTOS:
         recorte = df.loc[df["_Segmento"].eq(segmento) & df["Status Quebra"].isin(["Executada", "Não Executada"])]
-        executadas = contar(recorte, recorte["Status Quebra"].eq("Executada"))
-        nao_executadas = contar(recorte, recorte["Status Quebra"].eq("Não Executada"))
+        executadas = int(recorte.loc[recorte["Status Quebra"].eq("Executada"), "Tarefas executadas"].sum())
+        nao_executadas = int(
+            recorte.loc[recorte["Status Quebra"].eq("Não Executada"), "Tarefas não executadas"].sum()
+        )
         avaliadas = executadas + nao_executadas
         quebra = float(taxa_quebra(nao_executadas, executadas))
         meta = SLA_MIGRACAO_MAXIMA if segmento == "Migração" else SLA_QUEBRA_MAXIMA
         linhas.append(
             {
                 "Segmento": segmento,
-                "Executada": executadas,
-                "Não Executada": nao_executadas,
-                "Avaliadas": avaliadas,
+                "Tarefas executadas": executadas,
+                "Tarefas não executadas": nao_executadas,
+                "Tarefas avaliadas": avaliadas,
                 "Quebra": quebra,
                 "Meta": meta,
                 "Situação": "Dentro da meta" if avaliadas and quebra <= meta else ("Sem base" if not avaliadas else "Acima da meta"),
@@ -572,43 +622,49 @@ def resumo_segmentos(df: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(linhas, columns=colunas)
 
 
+COLUNAS_DIMENSAO = (
+    "Tarefas não executadas",
+    "Tarefas executadas",
+    "Tarefas avaliadas",
+    "Taxa de quebra",
+)
+
+
 def motivos_por_dimensao(df: pd.DataFrame, dimensao: str, top_n: int = LIMITE_LINHAS_GRAFICO) -> pd.DataFrame:
-    """Volume e taxa de quebra por categoria, ordenado pelo volume de quebra."""
+    """Tarefas e taxa de quebra por categoria, ordenado pelas tarefas em quebra."""
     coluna = DIMENSOES.get(dimensao, dimensao)
+    colunas = [dimensao, *COLUNAS_DIMENSAO]
     if df is None or df.empty or coluna not in df.columns:
-        return pd.DataFrame(columns=[dimensao, "O.S. improdutivas", "O.S. executadas", "O.S. avaliadas", "Taxa de quebra"])
+        return pd.DataFrame(columns=colunas)
     base = df.copy()
     rotulos = clean_text(base[coluna])
     base[coluna] = rotulos.where(is_present(rotulos), "Não informado")
     elegivel = base.loc[base["Status Quebra"].isin(["Executada", "Não Executada"])]
     if elegivel.empty:
-        return pd.DataFrame(columns=[dimensao, "O.S. improdutivas", "O.S. executadas", "O.S. avaliadas", "Taxa de quebra"])
+        return pd.DataFrame(columns=colunas)
     tabela = (
-        elegivel.groupby(coluna)["Número da WO"]
-        .nunique()
-        .rename("O.S. avaliadas")
+        elegivel.groupby(coluna)
+        .agg(
+            **{
+                "Tarefas não executadas": ("Tarefas não executadas", "sum"),
+                "Tarefas executadas": ("Tarefas executadas", "sum"),
+            }
+        )
         .reset_index()
         .rename(columns={coluna: dimensao})
     )
-    improdutivas = (
-        elegivel.loc[elegivel["Status Quebra"].eq("Não Executada"), coluna]
-        .value_counts()
-        .rename("O.S. improdutivas")
-    )
-    executadas = (
-        elegivel.loc[elegivel["Status Quebra"].eq("Executada"), coluna]
-        .value_counts()
-        .rename("O.S. executadas")
-    )
-    tabela["O.S. improdutivas"] = tabela[dimensao].map(improdutivas).fillna(0).astype(int)
-    tabela["O.S. executadas"] = tabela[dimensao].map(executadas).fillna(0).astype(int)
+    for rotulo in ("Tarefas não executadas", "Tarefas executadas"):
+        tabela[rotulo] = pd.to_numeric(tabela[rotulo], errors="coerce").fillna(0).astype(int)
+    tabela["Tarefas avaliadas"] = tabela["Tarefas não executadas"] + tabela["Tarefas executadas"]
     tabela["Taxa de quebra"] = taxa_quebra(
-        tabela["O.S. improdutivas"], tabela["O.S. executadas"]
+        tabela["Tarefas não executadas"], tabela["Tarefas executadas"]
     )
     return (
-        tabela.sort_values(["O.S. improdutivas", "Taxa de quebra"], ascending=[False, False], kind="stable")
+        tabela.sort_values(
+            ["Tarefas não executadas", "Taxa de quebra"], ascending=[False, False], kind="stable"
+        )
         .head(top_n)
-        .reset_index(drop=True)[[dimensao, "O.S. improdutivas", "O.S. executadas", "O.S. avaliadas", "Taxa de quebra"]]
+        .reset_index(drop=True)[colunas]
     )
 
 
@@ -671,7 +727,7 @@ def render_matriz_executiva(matriz: pd.DataFrame) -> None:
             valor = linha[coluna]
             if coluna in metas:
                 linhas.append(_badge_matriz(valor, metas[coluna]))
-            elif coluna == "Total de O.S.":
+            elif coluna in {"Tarefas", "O.S."}:
                 linhas.append(f"<td><strong>{format_integer(int(valor))}</strong></td>")
             else:
                 texto = str(valor).strip()
@@ -766,7 +822,8 @@ def render_resumo_executivo(df: pd.DataFrame) -> None:
     render_tabela(
         segmentos,
         "Segmentos da operação",
-        "Migração tem meta própria (25%). Segmentos sem O.S. avaliadas aparecem como ‘Sem base’.",
+        "Migração tem meta própria (25%). Valores em tarefas (Total de tarefas); "
+        "segmentos sem tarefas avaliadas aparecem como ‘Sem base’.",
         colunas_percentuais=("Quebra", "Meta"),
     )
 
@@ -774,23 +831,23 @@ def render_resumo_executivo(df: pd.DataFrame) -> None:
     dimensao = st.selectbox(
         "Detalhar quebra por",
         list(DIMENSOES),
-        help="A taxa é O.S. não executadas ÷ (não executadas + executadas).",
+        help="A taxa é tarefas não executadas ÷ (não executadas + executadas).",
         key="quebra_dimensao_resumo",
     )
     tabela = motivos_por_dimensao(df, dimensao)
     if tabela.empty:
-        st.info("Sem O.S. executadas ou não executadas neste recorte.")
+        st.info("Sem tarefas executadas ou não executadas neste recorte.")
         return
     st.caption(FORMULA_QUEBRA + ".")
     render_grafico_barras(
         tabela,
         dimensao,
-        f"O.S. improdutivas por {dimensao.lower()}",
+        f"Tarefas não executadas por {dimensao.lower()}",
         [
             {
-                "name": "O.S. improdutivas",
+                "name": "Tarefas não executadas",
                 "type": "bar",
-                "data": tabela["O.S. improdutivas"].astype(int).tolist(),
+                "data": tabela["Tarefas não executadas"].astype(int).tolist(),
                 "barMaxWidth": 26,
                 "itemStyle": {"color": "#F37C04", "borderRadius": [0, 6, 6, 0]},
                 "label": {"show": True, "position": "right", "color": "#012869"},
@@ -820,7 +877,7 @@ def render_analise_detalhada(df: pd.DataFrame) -> None:
         p_base = st.slider("Probabilidade base (%)", 0, 100, 30, step=5, key="quebra_p_base") / 100
         p_pessimista = st.slider("Probabilidade pessimista (%)", 0, 100, 50, step=5, key="quebra_p_pess") / 100
         minimo_alocacao = int(
-            st.number_input("Mínimo de O.S. alocadas", min_value=1, value=5, key="quebra_min_aloc")
+            st.number_input("Mínimo de tarefas alocadas", min_value=1, value=5, key="quebra_min_aloc")
         )
         if not (p_otimista <= p_base <= p_pessimista):
             st.warning("O esperado é: otimista ≤ base ≤ pessimista.")
@@ -883,12 +940,12 @@ def render_analise_detalhada(df: pd.DataFrame) -> None:
             render_tabela(
                 tabela,
                 f"Ranking por {grupo.lower()}",
-                "Ordenado pelo volume de O.S. improdutivas.",
+                "Ordenado pelas tarefas não executadas.",
             )
     with abas[3]:
         pareto = causa_raiz(df, top_n=LIMITE_LINHAS_GRAFICO)
         if pareto.empty:
-            st.info("Nenhuma O.S. não executada neste recorte.")
+            st.info("Nenhuma tarefa não executada neste recorte.")
         else:
             render_grafico_barras(
                 pareto,
@@ -896,9 +953,9 @@ def render_analise_detalhada(df: pd.DataFrame) -> None:
                 "Pareto de motivos de quebra",
                 [
                     {
-                        "name": "O.S. improdutivas",
+                        "name": "Tarefas não executadas",
                         "type": "bar",
-                        "data": pareto["Volume"].astype(int).tolist(),
+                        "data": pareto["Tarefas"].astype(int).tolist(),
                         "barMaxWidth": 26,
                         "itemStyle": {"color": "#012869", "borderRadius": [0, 6, 6, 0]},
                         "label": {"show": True, "position": "right", "color": "#012869"},
@@ -908,7 +965,7 @@ def render_analise_detalhada(df: pd.DataFrame) -> None:
             render_tabela(
                 pareto,
                 "Pareto de motivos",
-                "Percentual calculado sobre todas as O.S. não executadas do recorte.",
+                "Percentual sobre todas as tarefas não executadas do recorte.",
             )
             st.download_button(
                 "Baixar causas raiz (CSV)",
@@ -923,7 +980,8 @@ def render_analise_detalhada(df: pd.DataFrame) -> None:
         render_tabela(
             fila,
             "Fila priorizada",
-            "Prioridade = 2 × não executadas + 1 × pendentes. Crítico ≥ 20 · Alta ≥ 10 · Média ≥ 5.",
+            "Tudo em tarefas. Prioridade = 2 × não executadas + 1 × pendentes. "
+            "Crítico ≥ 20 · Alta ≥ 10 · Média ≥ 5.",
             colunas_percentuais=(),
         )
         if not fila.empty:
@@ -956,15 +1014,26 @@ def render_auditoria(df: pd.DataFrame, source_name: str) -> None:
             ("Arquivo de origem", source_name),
             ("O.S. analisadas (Número da WO distinto)", format_integer(total_os)),
             ("Linhas repetidas da mesma O.S. consolidadas", format_integer(max(duplicadas, 0))),
-            ("O.S. executadas", format_integer(contar(df, df["Status Quebra"].eq("Executada")))),
-            ("O.S. não executadas (quebra)", format_integer(contar(df, df["Status Quebra"].eq("Não Executada")))),
-            ("O.S. pendentes / em rota", format_integer(contar(df, df["Status Quebra"].eq("Pendente")))),
+            (
+                f"Tarefas da coluna {PESO_TAREFAS} (soma)",
+                format_integer(int(df["_Tarefas"].sum())),
+            ),
+            ("Tarefas executadas", format_integer(contar(df, df["Status Quebra"].eq("Executada")))),
+            (
+                "Tarefas não executadas (quebra)",
+                format_integer(contar(df, df["Status Quebra"].eq("Não Executada"))),
+            ),
+            ("Tarefas pendentes / em rota", format_integer(contar(df, df["Status Quebra"].eq("Pendente")))),
             (f"O.S. no segmento Outros (fonte: {TIPO_OS_OFICIAL})", format_integer(sem_tipo)),
             ("O.S. sem código de baixa (quebra)", format_integer(sem_motivo)),
         ],
         columns=["Etapa", "Resultado"],
     )
     st.dataframe(tabela, hide_index=True, width="stretch")
+    st.caption(
+        "A quebra é calculada em tarefas: cada O.S. pesa o seu Total de tarefas, "
+        "contado uma única vez por Número da WO."
+    )
     st.caption(
         "A coluna de status da O.S. da planilha (quando presente) é usada apenas como "
         "conferência: a classificação oficial segue os códigos de baixa de data/baixas.tsv."
@@ -977,7 +1046,7 @@ def render_auditoria(df: pd.DataFrame, source_name: str) -> None:
 
 def conferencia_status(df: pd.DataFrame) -> pd.DataFrame:
     """Compara a classificação da página com a coluna 'Status da O.S 1', se houver."""
-    colunas = ["Status da O.S.", "Classificação da página", "O.S."]
+    colunas = ["Status da O.S.", "Classificação da página", "O.S.", "Tarefas"]
     coluna = _coluna(list(df.columns), ("Status da O.S 1", "Status da O.S."))
     if coluna is None:
         return pd.DataFrame(columns=colunas)
@@ -993,10 +1062,11 @@ def conferencia_status(df: pd.DataFrame) -> pd.DataFrame:
     if comparacao.empty:
         return pd.DataFrame(columns=colunas)
     return (
-        comparacao.groupby(["Status da O.S.", "Classificação da página"])
-        .size()
-        .reset_index(name="O.S.")
-        .sort_values("O.S.", ascending=False, kind="stable")
+        comparacao.assign(Tarefas=df.loc[comparacao.index, "_Tarefas"])
+        .groupby(["Status da O.S.", "Classificação da página"])
+        .agg(**{"O.S.": ("Tarefas", "size"), "Tarefas": ("Tarefas", "sum")})
+        .reset_index()
+        .sort_values("Tarefas", ascending=False, kind="stable")
     )
 
 
@@ -1027,20 +1097,26 @@ def render_quebra_geral(
     monitores = int(base["_QuebraMonitor"].nunique())
     segmentos_presentes = [segmento for segmento in SEGMENTOS if base["_Segmento"].eq(segmento).any()]
 
-    contexto = [f"O.S. analisadas: {format_integer(contar(base))}", f"{monitores} monitores"]
+    contexto = [
+        f"O.S. analisadas: {format_integer(contar_os(base))}",
+        f"{format_integer(contar(base))} tarefas",
+        f"{monitores} monitores",
+    ]
     if selected_date:
         contexto.append(f"data {selected_date}")
     if segmentos_presentes:
         contexto.append(", ".join(segmentos_presentes))
     st.caption(" · ".join(contexto))
-    st.caption(f"Segmento pela coluna {TIPO_OS_OFICIAL} · {FORMULA_QUEBRA}.")
+    st.caption(
+        f"Segmento pela coluna {TIPO_OS_OFICIAL} · unidade: {PESO_TAREFAS} · {FORMULA_QUEBRA}."
+    )
 
     colunas = st.columns(5)
     cartoes = [
-        ("O.S. avaliadas", format_integer(avaliadas), "blue"),
-        ("O.S. improdutivas", format_integer(nao_executadas), "orange"),
+        ("Tarefas avaliadas", format_integer(avaliadas), "blue"),
+        ("Tarefas não executadas", format_integer(nao_executadas), "orange"),
         ("Taxa de quebra", format_percent(quebra), "red" if quebra > SLA_QUEBRA_MAXIMA else "green"),
-        ("Pendentes / em rota", format_integer(pendentes), "navy"),
+        ("Tarefas pendentes / em rota", format_integer(pendentes), "navy"),
         (
             "Meta de quebra",
             format_percent(SLA_QUEBRA_MAXIMA),
@@ -1071,7 +1147,9 @@ def render_quebra_geral(
 
     st.divider()
     st.subheader("Exportação", icon=":material/download:")
-    st.caption("Base classificada por O.S., com segmento, monitor e status de quebra.")
+    st.caption(
+        "Base classificada por O.S., com Total de tarefas, segmento, monitor e status de quebra."
+    )
     colunas_export = [
         coluna
         for coluna in (
@@ -1084,8 +1162,12 @@ def render_quebra_geral(
             "Cidade",
             "_EquipeBase",
             "Tipo de Atividade.1",
+            PESO_TAREFAS,
             "_Segmento",
             "Status Quebra",
+            "Tarefas executadas",
+            "Tarefas não executadas",
+            "Tarefas pendentes",
             "Motivo da quebra",
             "_Baixa",
             "_StatusBaixa",
