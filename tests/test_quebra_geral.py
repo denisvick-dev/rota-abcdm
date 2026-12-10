@@ -13,7 +13,9 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from quebra_geral import (
+    FORMULA_QUEBRA,
     SLA_QUEBRA_MAXIMA,
+    TIPO_OS_OFICIAL,
     causa_raiz,
     classificar_segmento,
     fila_backoffice,
@@ -23,6 +25,7 @@ from quebra_geral import (
     projetar,
     resumo_segmentos,
     tabela_cenarios,
+    taxa_quebra,
 )
 
 
@@ -197,3 +200,29 @@ def test_pagina_esta_na_navegacao_do_painel():
     assert "from quebra_geral import render_quebra_geral" in fonte
     assert "render_quebra_geral(" in fonte
     assert SLA_QUEBRA_MAXIMA == 0.20
+
+
+def test_fonte_unica_do_segmento_e_tipo_os_1():
+    assert TIPO_OS_OFICIAL == "Tipo O.S 1"
+    # A coluna "Tipo de O.S" original vem vazia: o segmento sai do Tipo O.S 1.
+    base = base_exemplo()
+    base["Tipo de O.S"] = ""
+    preparada = preparar_base(base)
+    assert (preparada["_Segmento"] != "Outros").sum() == 6
+    # Sem o Tipo O.S 1 não há segmentação confiável: tudo cai em Outros.
+    sem_tipo = preparar_base(base.drop(columns="Tipo O.S 1"))
+    assert set(sem_tipo["_Segmento"]) == {"Outros"}
+
+
+def test_formula_quebra_e_nao_executadas_sobre_avaliadas():
+    assert FORMULA_QUEBRA == "Quebra = Não executadas ÷ (Não executadas + Executadas)"
+    assert taxa_quebra(2, 6) == 0.25
+    assert taxa_quebra(0, 0) == 0.0
+    serie = taxa_quebra(pd.Series([1, 0]), pd.Series([3, 0]))
+    assert serie.tolist() == [0.25, 0.0]
+
+
+def test_rotulos_mostram_fonte_e_formula():
+    fonte = (ROOT / "quebra_geral.py").read_text(encoding="utf-8")
+    assert "{TIPO_OS_OFICIAL}" in fonte
+    assert "{FORMULA_QUEBRA}" in fonte

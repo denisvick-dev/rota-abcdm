@@ -50,9 +50,12 @@ cidade ou base), **Análise detalhada** (cenários otimista/base/pessimista,
 projeção personalizada com conversão necessária, rankings, Pareto de motivos de
 baixa e fila priorizada de backoffice) e **Auditoria** (como as linhas
 carregadas viraram O.S. classificadas, com conferência da coluna de status da
-planilha). A classificação usa os mesmos critérios do restante do painel:
-O.S. pelo Número da WO distinto e improdutiva/executada pelos códigos de
-`data/baixas.tsv`. Toda seção permite baixar o resultado em CSV.
+planilha). A página usa fonte única de dados: uma O.S. é o **Número da WO
+distinto** da base diária já carregada, o segmento vem da coluna **Tipo O.S 1**
+e a quebra é sempre calculada como
+**Não executadas ÷ (Não executadas + Executadas)** — pendentes e em rota ficam
+fora do denominador e entram apenas nas projeções. Toda seção permite baixar o
+resultado em CSV.
 
 O painel **Acompanhamento e projeção** usa a mesma base de atividades diária,
 com data selecionável, projeção configurável por técnico, comparação de entrada e

@@ -51,6 +51,10 @@ DIMENSOES = {
     "Base": "_EquipeBase",
     "Segmento": "_Segmento",
 }
+#: Coluna usada como fonte única do segmento (ND, PME, Migração, Outros).
+TIPO_OS_OFICIAL = "Tipo O.S 1"
+#: Fórmula da quebra, exibida nas legendas para não deixar dúvida.
+FORMULA_QUEBRA = "Quebra = Não executadas ÷ (Não executadas + Executadas)"
 LIMITE_LINHAS_GRAFICO = 15
 COLUNAS_PCT = (
     "Quebra",
@@ -154,18 +158,9 @@ def preparar_base(activities: pd.DataFrame) -> pd.DataFrame:
     if data.empty:
         return pd.DataFrame()
 
-    tipo_coluna = _coluna_com_valor(
-        data,
-        (
-            "Tipo de O.S",
-            "Tipo O.S 1",
-            "Tipo O.S. 1",
-            "Tipo OS 1",
-            "Tipo O.S",
-            "Tipo de Atividade.1",
-            "Tipo de Atividade",
-        ),
-    )
+    # Fonte única do segmento: a coluna "Tipo O.S 1" da base diária (o campo
+    # "Tipo de O.S" original vem vazio e "Tipo de Atividade" é a janela/tarefa).
+    tipo_coluna = _coluna_com_valor(data, (TIPO_OS_OFICIAL,))
     habilidade_coluna = _coluna_com_valor(
         data, ("Habilidade de Trabalho", "Habilidade")
     )
@@ -252,6 +247,27 @@ def contar(frame: pd.DataFrame, mask: pd.Series | None = None) -> int:
     return int(clean_text(selected["Número da WO"]).nunique())
 
 
+def taxa_quebra(
+    nao_executadas: pd.Series | float,
+    executadas: pd.Series | float,
+    padrao: float = 0.0,
+) -> float | pd.Series:
+    """Fórmula única da quebra: não executadas ÷ (não executadas + executadas)."""
+    if not isinstance(nao_executadas, pd.Series):
+        nao_executadas = pd.Series([float(nao_executadas)])
+    if not isinstance(executadas, pd.Series):
+        executadas = pd.Series([float(executadas)], index=nao_executadas.index)
+    resultado = divisao_segura(
+        pd.to_numeric(nao_executadas, errors="coerce").fillna(0),
+        pd.to_numeric(executadas, errors="coerce").fillna(0)
+        + pd.to_numeric(nao_executadas, errors="coerce").fillna(0),
+        padrao=padrao,
+    )
+    if len(resultado) == 1:
+        return float(resultado.iloc[0])
+    return resultado
+
+
 def divisao_segura(numerador: pd.Series, denominador: pd.Series, padrao: float = 0.0) -> pd.Series:
     """Divisão vetorizada sem ``inf`` (denominador 0 → ``padrao``)."""
     n = pd.to_numeric(numerador, errors="coerce").fillna(0).to_numpy(dtype=float)
@@ -296,30 +312,32 @@ def matriz_executiva(df: pd.DataFrame) -> pd.DataFrame:
         if segmento in pivot.columns:
             nao_exec = pd.to_numeric(pivot[segmento], errors="coerce").fillna(0)
             exec_ = pd.to_numeric(executadas.get(segmento), errors="coerce").fillna(0)
-            avaliadas = nao_exec + exec_
-            matriz[segmento] = divisao_segura(nao_exec, avaliadas, padrao=np.nan)
+            matriz[segmento] = taxa_quebra(nao_exec, exec_, padrao=np.nan)
         else:
             matriz[segmento] = np.nan
-    matriz["Quebra Geral"] = divisao_segura(total["nao_executada"], total["executada"] + total["nao_executada"], padrao=np.nan)
+    matriz["Quebra Geral"] = taxa_quebra(
+        total["nao_executada"], total["executada"], padrao=np.nan
+    )
     matriz["Total de O.S."] = total["os"].astype(int)
     matriz = matriz.reset_index().rename(columns={"_QuebraMonitor": "Monitor"})
     matriz = matriz.sort_values("Quebra Geral", ascending=False, na_position="last", kind="stable")
 
     total_row: dict[str, Any] = {
         "Monitor": "TOTAL GERAL",
-        "Quebra Geral": divisao_segura(
-            pd.Series([validos["_NaoExecutada"].sum()]),
-            pd.Series([validos["_Executada"].sum() + validos["_NaoExecutada"].sum()]),
+        "Quebra Geral": taxa_quebra(
+            float(validos["_NaoExecutada"].sum()),
+            float(validos["_Executada"].sum()),
             padrao=np.nan,
-        ).iloc[0],
+        ),
         "Total de O.S.": int(validos["Número da WO"].nunique()),
     }
     for segmento in SEGMENTOS:
         recorte = validos.loc[validos["_Segmento"].eq(segmento)]
-        executadas_seg = float(recorte["_Executada"].sum())
-        nao_exec_seg = float(recorte["_NaoExecutada"].sum())
-        avaliadas_seg = executadas_seg + nao_exec_seg
-        total_row[segmento] = nao_exec_seg / avaliadas_seg if avaliadas_seg else np.nan
+        total_row[segmento] = taxa_quebra(
+            float(recorte["_NaoExecutada"].sum()),
+            float(recorte["_Executada"].sum()),
+            padrao=np.nan,
+        )
     return pd.concat(
         [matriz, pd.DataFrame([total_row], columns=matriz.columns)],
         ignore_index=True,
@@ -370,7 +388,7 @@ def tabela_cenarios(
         agregado[coluna] = pd.to_numeric(agregado[coluna], errors="coerce").fillna(0).astype(int)
     agregado["Considerado"] = agregado["Executada"] + agregado["Não Executada"]
     agregado["Alocado"] = agregado["Considerado"] + agregado["Pendente"]
-    agregado["Quebra Atual"] = divisao_segura(agregado["Não Executada"], agregado["Considerado"])
+    agregado["Quebra Atual"] = taxa_quebra(agregado["Não Executada"], agregado["Executada"])
     for nome, probabilidade in (
         ("Otimista", p_otimista),
         ("Base", p_base),
@@ -426,9 +444,7 @@ def projetar(
         agregado[coluna] = pd.to_numeric(agregado[coluna], errors="coerce").fillna(0).astype(int)
     agregado["Alocado"] = agregado["Executada"] + agregado["Não Executada"] + agregado["Pendente"]
     agregado = agregado.loc[agregado["Alocado"] >= minimo_alocacao].copy()
-    agregado["Quebra Atual"] = divisao_segura(
-        agregado["Não Executada"], agregado["Executada"] + agregado["Não Executada"]
-    )
+    agregado["Quebra Atual"] = taxa_quebra(agregado["Não Executada"], agregado["Executada"])
     agregado["Projeção Fechamento"] = divisao_segura(
         agregado["Não Executada"] + agregado["Pendente"] * (1 - probabilidade),
         agregado["Alocado"],
@@ -540,7 +556,7 @@ def resumo_segmentos(df: pd.DataFrame) -> pd.DataFrame:
         executadas = contar(recorte, recorte["Status Quebra"].eq("Executada"))
         nao_executadas = contar(recorte, recorte["Status Quebra"].eq("Não Executada"))
         avaliadas = executadas + nao_executadas
-        quebra = nao_executadas / avaliadas if avaliadas else 0.0
+        quebra = float(taxa_quebra(nao_executadas, executadas))
         meta = SLA_MIGRACAO_MAXIMA if segmento == "Migração" else SLA_QUEBRA_MAXIMA
         linhas.append(
             {
@@ -586,7 +602,9 @@ def motivos_por_dimensao(df: pd.DataFrame, dimensao: str, top_n: int = LIMITE_LI
     )
     tabela["O.S. improdutivas"] = tabela[dimensao].map(improdutivas).fillna(0).astype(int)
     tabela["O.S. executadas"] = tabela[dimensao].map(executadas).fillna(0).astype(int)
-    tabela["Taxa de quebra"] = divisao_segura(tabela["O.S. improdutivas"], tabela["O.S. avaliadas"])
+    tabela["Taxa de quebra"] = taxa_quebra(
+        tabela["O.S. improdutivas"], tabela["O.S. executadas"]
+    )
     return (
         tabela.sort_values(["O.S. improdutivas", "Taxa de quebra"], ascending=[False, False], kind="stable")
         .head(top_n)
@@ -664,8 +682,8 @@ def render_matriz_executiva(matriz: pd.DataFrame) -> None:
     linhas.append("</tbody></table></div>")
     st.markdown("".join(linhas), unsafe_allow_html=True)
     st.caption(
-        "Meta: quebra ≤ 20% (≤ 25% em Migração). Quebra = O.S. não executadas ÷ "
-        "(não executadas + executadas). Uma O.S. é contada uma única vez, pelo Número da WO."
+        f"Segmento pela coluna {TIPO_OS_OFICIAL} · metas: quebra ≤ 20% (≤ 25% em Migração) · "
+        f"{FORMULA_QUEBRA} · uma O.S. por Número da WO."
     )
 
 
@@ -726,7 +744,10 @@ def render_grafico_barras(
 def render_resumo_executivo(df: pd.DataFrame) -> None:
     """Matriz executiva + quebra por segmento + gráficos de apoio."""
     st.subheader("Resumo executivo", icon=":material/monitoring:")
-    st.caption("Matriz executiva de quebra por monitor e segmento, com meta de 20%.")
+    st.caption(
+        f"Matriz executiva por monitor e segmento (fonte: {TIPO_OS_OFICIAL}), "
+        f"meta de 20% · {FORMULA_QUEBRA}."
+    )
 
     matriz = matriz_executiva(df)
     render_matriz_executiva(matriz)
@@ -760,6 +781,7 @@ def render_resumo_executivo(df: pd.DataFrame) -> None:
     if tabela.empty:
         st.info("Sem O.S. executadas ou não executadas neste recorte.")
         return
+    st.caption(FORMULA_QUEBRA + ".")
     render_grafico_barras(
         tabela,
         dimensao,
@@ -937,7 +959,7 @@ def render_auditoria(df: pd.DataFrame, source_name: str) -> None:
             ("O.S. executadas", format_integer(contar(df, df["Status Quebra"].eq("Executada")))),
             ("O.S. não executadas (quebra)", format_integer(contar(df, df["Status Quebra"].eq("Não Executada")))),
             ("O.S. pendentes / em rota", format_integer(contar(df, df["Status Quebra"].eq("Pendente")))),
-            ("O.S. no segmento Outros", format_integer(sem_tipo)),
+            (f"O.S. no segmento Outros (fonte: {TIPO_OS_OFICIAL})", format_integer(sem_tipo)),
             ("O.S. sem código de baixa (quebra)", format_integer(sem_motivo)),
         ],
         columns=["Etapa", "Resultado"],
@@ -1001,7 +1023,7 @@ def render_quebra_geral(
     nao_executadas = contar(base, base["Status Quebra"].eq("Não Executada"))
     pendentes = contar(base, base["Status Quebra"].eq("Pendente"))
     avaliadas = executadas + nao_executadas
-    quebra = nao_executadas / avaliadas if avaliadas else 0.0
+    quebra = float(taxa_quebra(nao_executadas, executadas))
     monitores = int(base["_QuebraMonitor"].nunique())
     segmentos_presentes = [segmento for segmento in SEGMENTOS if base["_Segmento"].eq(segmento).any()]
 
@@ -1011,6 +1033,7 @@ def render_quebra_geral(
     if segmentos_presentes:
         contexto.append(", ".join(segmentos_presentes))
     st.caption(" · ".join(contexto))
+    st.caption(f"Segmento pela coluna {TIPO_OS_OFICIAL} · {FORMULA_QUEBRA}.")
 
     colunas = st.columns(5)
     cartoes = [
