@@ -43,6 +43,7 @@ from atividades import (
     summary_csv,
     summary_table,
 )
+from quebra_geral import render_quebra_geral
 
 REQUIRED_COLUMNS = [
     "Recurso",
@@ -3999,6 +4000,7 @@ def main() -> None:
             "Atividades",
             "Acompanhamento e projeção",
             "Volumetria",
+            "Quebra Geral",
             "Diário de Bordo",
         ],
         horizontal=False,
@@ -4006,12 +4008,14 @@ def main() -> None:
             "Atividades": ":material/assignment: Atividades",
             "Acompanhamento e projeção": ":material/monitoring: Acompanhamento e projeção",
             "Volumetria": ":material/monitoring: Volumetria",
+            "Quebra Geral": ":material/report_problem: Quebra Geral",
             "Diário de Bordo": ":material/event_note: Diário de Bordo",
         }[page],
         captions=[
             "Ordens de serviço",
             "Rota e previsões",
             "Equipe e O.S.",
+            "Matriz de quebra e projeções",
             "Status diário da equipe",
         ],
         label_visibility="collapsed",
@@ -4030,6 +4034,9 @@ def main() -> None:
     if selected_page == "Acompanhamento e projeção":
         st.title("Acompanhamento e projeção", icon=":material/monitoring:")
         st.caption("Carregue a base diária para acompanhar a rota e projetar as O.S.")
+    elif selected_page == "Quebra Geral":
+        st.title("Quebra Geral", icon=":material/report_problem:")
+        st.caption("O.S. executadas, improdutivas e pendentes com matriz, cenários e causa raiz.")
     else:
         st.title("Painel de atividades ABCDM", icon=":material/assignment:")
         st.caption("Acompanhamento das ordens de serviço da base TOTALE.")
@@ -4071,6 +4078,17 @@ def main() -> None:
     if selected_page == "Acompanhamento e projeção":
         render_projection_page(
             team_filtered, contract_column, baixa_column, uploaded_file.name
+        )
+        return
+
+    if selected_page == "Quebra Geral":
+        date_values = [
+            value for value in activities["Data"].unique() if value and value.strip()
+        ]
+        render_quebra_geral(
+            team_filtered,
+            uploaded_file.name,
+            selected_date=", ".join(sorted(date_values)),
         )
         return
 
