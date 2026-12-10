@@ -208,3 +208,121 @@ def test_upload_do_csv_alimenta_o_painel(tmp_path):
     assert captions and "Base Diária 09-12-2026.csv" in captions[0]
     # Os painéis aparecem depois da leitura da base (título da visão executiva).
     assert any("Visão executiva" in str(item) for item in at.tabs)
+
+
+# ---------------------------------------------------------------------------
+# Volumetria: classificação, métricas e tabelas do painel renovado
+# ---------------------------------------------------------------------------
+
+
+def _base_volumetria() -> "pd.DataFrame":
+    import pandas as pd
+
+    return pd.DataFrame(
+        {
+            "Número da WO": ["WO1", "WO2", "WO3", "WO4"],
+            "Recurso": ["T1", "T1", "T2", "T2"],
+            "Status da Atividade": ["concluído", "pendente", "pendente", "pendente"],
+            "_StatusBaixa": ["", "Não Executada", "", ""],
+            "_EquipeMonitor": ["M1", "M1", "M2", "M2"],
+            "_EquipeBase": ["NET-ABCDM"] * 4,
+            "_EquipeTecnico": ["T1", "T1", "T2", "T2"],
+        }
+    )
+
+
+def test_vol_base_label_encurta_a_regiao():
+    import main
+
+    assert main._vol_base_label("NET-ABCDM") == "ABCDM"
+    assert main._vol_base_label("NET-LESTE VT") == "LESTE VT"
+    assert main._vol_base_label("") == "ABCDM"
+    assert main._vol_base_label("ABCDM") == "ABCDM"
+
+
+def test_volume_status_frame_classifica_os_tres_resultados():
+    import main
+
+    classified = main.volume_status_frame(_base_volumetria())
+    assert classified["_ResultadoVol"].tolist() == [
+        "Executada",
+        "Não executada",
+        "Pendente",
+        "Pendente",
+    ]
+
+
+def test_volume_metrics_for_projeta_pela_taxa_atual():
+    import main
+
+    classified = main.volume_status_frame(_base_volumetria())
+    orders = main.volume_day_orders(classified)
+    metrics = main.volume_metrics_for(orders, 2)
+
+    assert metrics["total"] == 4
+    assert metrics["executed"] == 1
+    assert metrics["unproductive"] == 1
+    assert metrics["pending"] == 2
+    assert metrics["decided"] == 2
+    assert metrics["exec_rate"] == pytest.approx(0.5)
+    assert metrics["break_rate"] == pytest.approx(0.5)
+    # Projeção = total alocado × taxa de execução atual.
+    assert metrics["projection"] == 2
+    assert metrics["orders_per_tech"] == pytest.approx(2.0)
+    assert metrics["exec_per_tech"] == pytest.approx(0.5)
+
+
+def test_volumetry_equipes_table_tem_total_geral_consistente():
+    import main
+
+    classified = main.volume_status_frame(_base_volumetria())
+    orders = main.volume_day_orders(classified)
+    table = main.volumetry_equipes_table(classified, orders)
+
+    assert list(table.columns) == main.VOL_TEAM_COLUMNS
+    assert table["Monitor"].tolist()[-1] == "TOTAL GERAL"
+    assert table["Total Alocado"].iloc[-1] == table["Total Alocado"].iloc[:-1].sum()
+    assert table["Executadas"].iloc[-1] == table["Executadas"].iloc[:-1].sum()
+    assert table["Técnicos"].iloc[-1] == table["Técnicos"].iloc[:-1].sum()
+    # Ordenado pelo volume alocado, sem a linha de total no meio.
+    corpo = table.iloc[:-1]
+    assert corpo["Total Alocado"].is_monotonic_decreasing
+    assert set(corpo["Região"]) == {"ABCDM"}
+
+
+def test_volumetry_technicians_table_mapeia_monitor_e_meta():
+    import main
+
+    classified = main.volume_status_frame(_base_volumetria())
+    orders = main.volume_day_orders(classified)
+    table = main.volumetry_technicians_table(classified, orders)
+
+    assert list(table.columns) == main.VOL_TECHNICIAN_COLUMNS
+    assert table["Técnico"].tolist()[-1] == "TOTAL GERAL"
+    tec1 = table.set_index("Técnico").loc["T1"]
+    assert tec1["Monitor"] == "M1"
+    assert tec1["Total Alocado"] == 2
+    assert tec1["Exec/Técnico"] == "1,0"
+    assert tec1["% da Meta"] == f"{main.format_percent(1 / main.PROJECTED_ORDERS_PER_TECHNICIAN)}"
+
+
+def test_volumetry_base_table_renomeia_e_mapeia_regiao():
+    import main
+
+    classified = main.volume_status_frame(_base_volumetria())
+    table = main.volumetry_base_table(classified, None)
+
+    assert list(table.columns) == [
+        "O.S.",
+        "Técnico",
+        "Monitor",
+        "Região",
+        "Status",
+        "Resultado",
+    ]
+    assert set(table["Região"]) == {"ABCDM"}
+    assert set(table["Resultado"]) == {"Executada", "Não executada", "Pendente"}
+
+    com_contrato = classified.assign(Contrato=["C1", "C1", "C2", "C2"])
+    table_com_contrato = main.volumetry_base_table(com_contrato, "Contrato")
+    assert "Contrato" in table_com_contrato.columns

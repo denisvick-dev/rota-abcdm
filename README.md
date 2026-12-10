@@ -13,13 +13,16 @@ a base diária em CSV ou XLSX pela sidebar. A página **Lista de ativos** já in
 um snapshot da planilha vinculada e aceita uma exportação CSV mais recente para
 atualização.
 
-A página **Volumetria** calcula contratos e total de tarefas (igual ao número de
-O.S. distintas) por data selecionada no arquivo enviado. Também projeta tarefas
-usando a meta de 7 O.S. por técnico e estima contratos pela proporção observada no
-upload, com detalhamento por monitor vinculado ao snapshot `data/ativos.csv` e link para a
-[Lista de Ativos original](https://docs.google.com/spreadsheets/d/1LQKDcLshC6XSXLBVWaEYSpxrro6uydyU9pwDLc38pEg).
-Em todo o painel, O.S. e total de tarefas são contados por Número da WO distinta;
-a coluna “Total de tarefas” do upload não altera essas contagens.
+A página **Volumetria** mostra o painel consolidado do dia, com a faixa da base
+ativa (região e registros), os **Indicadores Gerais** (total alocado, executadas,
+projeção final, meta, não executadas, baixadas e pendentes) e o comparativo
+**Escalados × Montados**, que confronta os técnicos da base importada com a
+escala fixa ajustável na própria página. A projeção final extrapola a taxa de
+execução atual (executadas sobre baixadas) para todas as O.S. alocadas. Nas
+**Análises Detalhadas** ficam as abas Equipes (volumetria por monitor), Técnicos
+(Escalados × Montados), Detalhe por Monitor e Base Consolidada, todas com
+download em CSV. Em todo o painel, O.S. são contadas pelo Número da WO distinta;
+retornos, cancelados, suspensos e não concluídos ficam fora dos indicadores.
 
 O painel oferece filtros por status, tipo de atividade, cidade, código e situação
 da baixa, busca por técnico/endereço/contrato/ordem de serviço, indicadores,
