@@ -2938,6 +2938,632 @@ def activity_column_config(
     return config
 
 
+
+DEFAULT_DAILY_GOAL = PROJECTED_ORDERS_PER_TECHNICIAN
+DEFAULT_AVERAGE_GOAL = 5.3
+BREAK_TARGET = 0.20
+
+
+def _safe_pct(numerator: float, denominator: float) -> float:
+    return float(numerator) / float(denominator) if denominator else 0.0
+
+
+def _status_bucket(series: pd.Series) -> pd.Series:
+    normalized = series.map(normalize_header)
+    bucket = pd.Series("Outros", index=series.index, dtype="object")
+    bucket = bucket.where(~normalized.str.contains("conclu|execut", regex=True), "Concluída")
+    bucket = bucket.where(~normalized.eq("pendente"), "Pendente")
+    bucket = bucket.where(~normalized.eq("em rota"), "Em rota")
+    return bucket
+
+
+def _technician_goal_frame(activities: pd.DataFrame, goal: int = DEFAULT_DAILY_GOAL) -> pd.DataFrame:
+    summary = summarize_by(activities, "Recurso", "Técnico")
+    if summary.empty:
+        return pd.DataFrame(
+            columns=[
+                "Técnico",
+                "OS",
+                "Concluída",
+                "Pendente",
+                "Em rota",
+                "Improdutivas",
+                "Conclusão",
+                "Taxa de quebra",
+                "Tempo médio (min)",
+                "Horas em atendimento",
+                "% da meta",
+                "Status da meta",
+            ]
+        )
+
+    orders = prepare_dashboard_orders(activities)
+    if not orders.empty and "Recurso" in orders.columns:
+        resource = clean_text(orders["Recurso"])
+        orders = orders.loc[is_present(resource)].copy()
+        orders["Recurso"] = resource.loc[orders.index]
+        unproductive = (
+            orders.loc[orders["_ResultadoOSError"] == "Improdutiva"]
+            .groupby("Recurso")["_DashboardWO"]
+            .nunique()
+        )
+    else:
+        unproductive = pd.Series(dtype="int64")
+
+    frame = summary.copy()
+    frame["OS"] = frame["Total"].astype(int)
+    frame["Improdutivas"] = frame["Técnico"].map(unproductive).fillna(0).astype(int)
+    frame["% da meta"] = frame["OS"] / float(goal) if goal else 0.0
+    frame["Status da meta"] = "Abaixo"
+    frame.loc[frame["OS"] >= DEFAULT_AVERAGE_GOAL, "Status da meta"] = "Na média"
+    frame.loc[frame["OS"] >= goal, "Status da meta"] = "Na meta"
+    frame["Taxa de quebra"] = frame["Improdutivas"].div(
+        frame["OS"].where(frame["OS"].ne(0))
+    ).fillna(0.0)
+    return frame
+
+
+def render_torre_controle_dia(activities: pd.DataFrame) -> None:
+    st.subheader("Torre de controle do dia")
+    st.caption(
+        "Visão operacional para gestão diária: volume, status, gargalos e pendências."
+    )
+
+    orders = prepare_dashboard_orders(activities)
+    work_order_count = count_orders(activities)
+    total_rows = len(activities)
+    technicians = len(entity_set(activities, "Recurso")) if "Recurso" in activities.columns else 0
+    cities = len(entity_set(activities, "Cidade")) if "Cidade" in activities.columns else 0
+
+    executed = int(orders["_ResultadoOSError"].eq("Executada").sum()) if not orders.empty else 0
+    unproductive = int(orders["_ResultadoOSError"].eq("Improdutiva").sum()) if not orders.empty else 0
+    pending_os = int(orders["_ResultadoOSError"].eq("Pendente").sum()) if not orders.empty else 0
+    completion = _safe_pct(executed, work_order_count)
+    break_rate_value = _safe_pct(unproductive, executed + unproductive)
+
+    missing_time = 0
+    if "Início" in activities.columns and "Fim" in activities.columns:
+        start_missing = ~is_present(clean_text(activities["Início"]))
+        end_missing = ~is_present(clean_text(activities["Fim"]))
+        missing_time = int((start_missing | end_missing).sum())
+
+    cards = [
+        ("O.S. no dia", format_integer(work_order_count), "navy"),
+        ("Concluídas", format_integer(executed), "green"),
+        ("Pendentes", format_integer(pending_os), "orange"),
+        ("Improdutivas", format_integer(unproductive), "red"),
+        ("Conclusão", format_percent(completion), "blue"),
+        ("Quebra", format_percent(break_rate_value), "orange"),
+        ("Técnicos na rota", format_integer(technicians), "navy"),
+        ("Registros sem horário", format_integer(missing_time), "red"),
+    ]
+    rows = [cards[:4], cards[4:]]
+    for row in rows:
+        cols = st.columns(len(row))
+        for col, (label, value, accent) in zip(cols, row):
+            with col:
+                render_totale_metric_card(label, value, accent=accent)
+
+    if not orders.empty:
+        status_counts = (
+            orders["_ResultadoOSError"]
+            .value_counts()
+            .rename_axis("Status")
+            .reset_index(name="O.S.")
+        )
+    else:
+        status_counts = pd.DataFrame(columns=["Status", "O.S."])
+
+    chart_col, alert_col = st.columns((1.2, 1))
+    with chart_col:
+        st.markdown("**Distribuição das O.S.**")
+        if status_counts.empty:
+            st.info("Sem O.S. para distribuir.")
+        else:
+            st.vega_lite_chart(
+                status_counts,
+                {
+                    "mark": {"type": "bar", "cornerRadiusEnd": 6},
+                    "encoding": {
+                        "y": {"field": "Status", "type": "nominal", "sort": "-x", "title": None},
+                        "x": {"field": "O.S.", "type": "quantitative", "title": "O.S."},
+                        "color": {
+                            "field": "Status",
+                            "type": "nominal",
+                            "scale": {
+                                "domain": ["Executada", "Pendente", "Improdutiva"],
+                                "range": ["#16A34A", "#F59E0B", "#EF4444"],
+                            },
+                            "legend": None,
+                        },
+                        "tooltip": [
+                            {"field": "Status", "type": "nominal"},
+                            {"field": "O.S.", "type": "quantitative"},
+                        ],
+                    },
+                },
+                use_container_width=True,
+            )
+
+    with alert_col:
+        st.markdown("**Alertas rápidos**")
+        no_resource = count_orders_without_value(activities, "Recurso") if "Recurso" in activities.columns else 0
+        no_city = count_orders_without_value(activities, "Cidade") if "Cidade" in activities.columns else 0
+        no_contract = count_orders_without_value(activities, "Contrato") if "Contrato" in activities.columns else 0
+        alerts = pd.DataFrame(
+            [
+                {"Indicador": "OS sem técnico", "Valor": no_resource},
+                {"Indicador": "OS sem cidade", "Valor": no_city},
+                {"Indicador": "OS sem contrato", "Valor": no_contract},
+                {"Indicador": "Registros sem horário", "Valor": missing_time},
+                {"Indicador": "OS pendentes", "Valor": pending_os},
+                {"Indicador": "OS improdutivas", "Valor": unproductive},
+            ]
+        )
+        render_professional_dataframe(
+            alerts,
+            column_config={
+                "Indicador": st.column_config.TextColumn("Indicador", width="large"),
+                "Valor": st.column_config.NumberColumn("Valor", format="localized"),
+            },
+            alt="Alertas operacionais do dia",
+        )
+
+    st.markdown("**Pendências (prioridade operacional)**")
+    if orders.empty:
+        st.info("Sem ordens para listar.")
+    else:
+        pending = orders.loc[orders["_ResultadoOSError"].isin(["Pendente", "Improdutiva"])].copy()
+        if pending.empty:
+            st.success("Nenhuma pendência/improdutividade no recorte atual.")
+        else:
+            show_cols = [
+                col
+                for col in ["Data", "Cidade", "Recurso", "_EquipeMonitor", "Número da WO", "Status da Atividade", "Tipo de Atividade.1", "_MotivoQuebra", "_ResultadoOSError"]
+                if col in pending.columns
+            ]
+            pending_view = pending[show_cols].rename(
+                columns={
+                    "Recurso": "Técnico",
+                    "_EquipeMonitor": "Monitor",
+                    "Número da WO": "WO",
+                    "Tipo de Atividade.1": "Tipo",
+                    "_MotivoQuebra": "Motivo/baixa",
+                    "_ResultadoOSError": "Resultado",
+                }
+            )
+            render_professional_dataframe(
+                pending_view.head(200),
+                height=360,
+                alt="Lista de pendências e improdutivas do dia",
+            )
+            st.caption(f"Exibindo até 200 de {len(pending_view)} registros pendentes/improdutivos.")
+
+    st.markdown("**Resumo por técnico (controle rápido)**")
+    tech = _technician_goal_frame(activities, DEFAULT_DAILY_GOAL)
+    if tech.empty:
+        st.info("Sem dados por técnico.")
+    else:
+        control_cols = ["Técnico", "OS", "Concluída", "Pendente", "Em rota", "Improdutivas", "Conclusão", "Taxa de quebra"]
+        control = tech[control_cols].sort_values(["Pendente", "Improdutivas", "OS"], ascending=[False, False, False])
+        render_professional_dataframe(
+            control,
+            height=360,
+            column_config={
+                "Técnico": st.column_config.TextColumn("Técnico", width="large"),
+                "OS": st.column_config.NumberColumn("OS", format="localized"),
+                "Concluída": st.column_config.NumberColumn("Concluída", format="localized"),
+                "Pendente": st.column_config.NumberColumn("Pendente", format="localized"),
+                "Em rota": st.column_config.NumberColumn("Em rota", format="localized"),
+                "Improdutivas": st.column_config.NumberColumn("Improdutivas", format="localized"),
+                "Conclusão": st.column_config.ProgressColumn("Conclusão", min_value=0, max_value=1, format="percent"),
+                "Taxa de quebra": st.column_config.ProgressColumn("Taxa de quebra", min_value=0, max_value=1, format="percent"),
+            },
+            alt="Resumo de controle por técnico",
+        )
+
+
+def render_produtividade_meta(activities: pd.DataFrame) -> None:
+    st.subheader("Produtividade x meta por técnico")
+    st.caption(
+        f"Meta diária: {DEFAULT_DAILY_GOAL} O.S./técnico. Referência de média: {DEFAULT_AVERAGE_GOAL:.1f} O.S./técnico."
+    )
+
+    frame = _technician_goal_frame(activities, DEFAULT_DAILY_GOAL)
+    if frame.empty:
+        st.info("Sem dados de técnicos para avaliar meta.")
+        return
+
+    total_tech = len(frame)
+    hit_goal = int((frame["OS"] >= DEFAULT_DAILY_GOAL).sum())
+    hit_avg = int((frame["OS"] >= DEFAULT_AVERAGE_GOAL).sum())
+    below_avg = int((frame["OS"] < DEFAULT_AVERAGE_GOAL).sum())
+    avg_os = float(frame["OS"].mean()) if total_tech else 0.0
+    avg_completion = float(frame["Conclusão"].mean()) if total_tech else 0.0
+
+    c1, c2, c3, c4, c5, c6 = st.columns(6)
+    for col, label, value, accent in [
+        (c1, "Técnicos", format_integer(total_tech), "navy"),
+        (c2, "Média O.S./técnico", format_decimal(avg_os), "blue"),
+        (c3, "Bateram meta (7)", format_integer(hit_goal), "green"),
+        (c4, "Na média (5,3+)", format_integer(hit_avg), "blue"),
+        (c5, "Abaixo da média", format_integer(below_avg), "orange"),
+        (c6, "Conclusão média", format_percent(avg_completion), "green"),
+    ]:
+        with col:
+            render_totale_metric_card(label, value, accent=accent)
+
+    chart = frame[["Técnico", "OS", "% da meta"]].sort_values("OS", ascending=False).head(25).copy()
+    st.markdown("**Ranking (top 25) vs meta**")
+    st.vega_lite_chart(
+        chart,
+        {
+            "layer": [
+                {
+                    "mark": {"type": "bar", "cornerRadiusEnd": 6},
+                    "encoding": {
+                        "y": {"field": "Técnico", "type": "nominal", "sort": "-x", "title": None},
+                        "x": {"field": "OS", "type": "quantitative", "title": "O.S."},
+                        "color": {
+                            "condition": {"test": f"datum.OS >= {DEFAULT_DAILY_GOAL}", "value": "#16A34A"},
+                            "value": "#F59E0B",
+                        },
+                        "tooltip": [
+                            {"field": "Técnico", "type": "nominal"},
+                            {"field": "OS", "type": "quantitative"},
+                            {"field": "% da meta", "type": "quantitative", "format": ".0%"},
+                        ],
+                    },
+                },
+                {
+                    "mark": {"type": "rule", "color": "#EF4444", "strokeDash": [6, 4], "size": 2},
+                    "encoding": {"x": {"datum": DEFAULT_DAILY_GOAL}},
+                },
+            ]
+        },
+        use_container_width=True,
+    )
+    st.caption(f"Linha vermelha = meta ({DEFAULT_DAILY_GOAL} O.S.).")
+
+    view = frame[
+        [
+            "Técnico",
+            "OS",
+            "Concluída",
+            "Pendente",
+            "Em rota",
+            "Improdutivas",
+            "Conclusão",
+            "Taxa de quebra",
+            "Tempo médio (min)",
+            "Horas em atendimento",
+            "% da meta",
+            "Status da meta",
+        ]
+    ].sort_values(["OS", "Concluída"], ascending=[False, False])
+
+    render_professional_dataframe(
+        view,
+        height=420,
+        column_config={
+            "Técnico": st.column_config.TextColumn("Técnico", width="large"),
+            "OS": st.column_config.NumberColumn("OS", format="localized"),
+            "Concluída": st.column_config.NumberColumn("Concluída", format="localized"),
+            "Pendente": st.column_config.NumberColumn("Pendente", format="localized"),
+            "Em rota": st.column_config.NumberColumn("Em rota", format="localized"),
+            "Improdutivas": st.column_config.NumberColumn("Improdutivas", format="localized"),
+            "Conclusão": st.column_config.ProgressColumn("Conclusão", min_value=0, max_value=1, format="percent"),
+            "Taxa de quebra": st.column_config.ProgressColumn("Taxa de quebra", min_value=0, max_value=1, format="percent"),
+            "Tempo médio (min)": st.column_config.NumberColumn("Tempo médio (min)", format="%.1f"),
+            "Horas em atendimento": st.column_config.NumberColumn("Horas em atendimento", format="%.2f"),
+            "% da meta": st.column_config.ProgressColumn("% da meta", min_value=0, max_value=1.5, format="percent"),
+            "Status da meta": st.column_config.TextColumn("Status da meta"),
+        },
+        alt="Tabela de produtividade por técnico com meta",
+    )
+
+
+def _reincidence_frame(orders: pd.DataFrame, key_column: str, label: str) -> pd.DataFrame:
+    if orders.empty or key_column not in orders.columns:
+        return pd.DataFrame(columns=[label, "O.S.", "Improdutivas", "Taxa de quebra", "Técnicos", "Cidades", "Motivos", "Reincidente"])
+
+    data = orders.copy()
+    data[key_column] = clean_text(data[key_column])
+    data = data.loc[is_present(data[key_column])].copy()
+    if data.empty:
+        return pd.DataFrame(columns=[label, "O.S.", "Improdutivas", "Taxa de quebra", "Técnicos", "Cidades", "Motivos", "Reincidente"])
+
+    rows = []
+    for key, group in data.groupby(key_column, sort=False):
+        total = group["_DashboardWO"].nunique()
+        improd = group.loc[group["_ResultadoOSError"] == "Improdutiva", "_DashboardWO"].nunique()
+        techs = len(entity_set(group, "Recurso")) if "Recurso" in group.columns else 0
+        cities = len(entity_set(group, "Cidade")) if "Cidade" in group.columns else 0
+        motivos = ""
+        if "_MotivoQuebra" in group.columns:
+            motivo_counts = (
+                group.loc[group["_ResultadoOSError"] == "Improdutiva", "_MotivoQuebra"]
+                .astype("string")
+                .str.strip()
+            )
+            motivo_counts = motivo_counts[is_present(motivo_counts)]
+            if not motivo_counts.empty:
+                top = motivo_counts.value_counts().head(2)
+                motivos = " | ".join(f"{idx} ({val})" for idx, val in top.items())
+        rows.append(
+            {
+                label: key,
+                "O.S.": int(total),
+                "Improdutivas": int(improd),
+                "Taxa de quebra": _safe_pct(improd, total),
+                "Técnicos": int(techs),
+                "Cidades": int(cities),
+                "Motivos": motivos,
+                "Reincidente": bool(total > 1 or improd > 1),
+            }
+        )
+
+    out = pd.DataFrame(rows)
+    out = out.sort_values(["Improdutivas", "O.S.", label], ascending=[False, False, True]).reset_index(drop=True)
+    return out
+
+
+def render_reincidencia_quebras(activities: pd.DataFrame) -> None:
+    st.subheader("Qualidade / reincidência de quebra")
+    st.caption(
+        "Identifica motivos recorrentes e reincidência por contrato/endereço para reduzir perda operacional."
+    )
+
+    orders = prepare_dashboard_orders(activities)
+    if orders.empty:
+        st.info("Sem O.S. para análise de qualidade.")
+        return
+
+    total = int(orders["_DashboardWO"].nunique())
+    improd = int(orders.loc[orders["_ResultadoOSError"] == "Improdutiva", "_DashboardWO"].nunique())
+    executed = int(orders.loc[orders["_ResultadoOSError"] == "Executada", "_DashboardWO"].nunique())
+    break_rate_value = _safe_pct(improd, executed + improd)
+
+    # reincidência base
+    address_col = find_column(list(orders.columns), "Endereço")
+    contract_col = "Contrato" if "Contrato" in orders.columns else find_column(list(orders.columns), "Contrato")
+    if address_col:
+        orders["_EnderecoChave"] = clean_text(orders[address_col]).astype("string")
+        if "Cidade" in orders.columns:
+            orders["_EnderecoChave"] = orders["_EnderecoChave"] + " | " + clean_text(orders["Cidade"]).astype("string")
+    reinc_contract = _reincidence_frame(orders, contract_col, "Contrato") if contract_col else pd.DataFrame()
+    reinc_address = _reincidence_frame(orders, "_EnderecoChave", "Endereço | Cidade") if address_col else pd.DataFrame()
+
+    repeat_contracts = int(reinc_contract["Reincidente"].sum()) if not reinc_contract.empty else 0
+    repeat_addresses = int(reinc_address["Reincidente"].sum()) if not reinc_address.empty else 0
+
+    c1, c2, c3, c4, c5 = st.columns(5)
+    for col, label, value, accent in [
+        (c1, "O.S. analisadas", format_integer(total), "navy"),
+        (c2, "O.S. improdutivas", format_integer(improd), "red"),
+        (c3, "Taxa de quebra", format_percent(break_rate_value), "orange"),
+        (c4, "Contratos reincidentes", format_integer(repeat_contracts), "orange"),
+        (c5, "Endereços reincidentes", format_integer(repeat_addresses), "red"),
+    ]:
+        with col:
+            render_totale_metric_card(label, value, accent=accent)
+
+    reason = break_summary(orders, "_MotivoQuebra")
+    if not reason.empty:
+        reason = reason.rename(columns={"_MotivoQuebra": "Motivo de quebra"})
+        st.markdown("**Pareto de motivos de quebra**")
+        top_reason = reason.head(15)
+        st.vega_lite_chart(
+            top_reason,
+            {
+                "mark": {"type": "bar", "cornerRadiusEnd": 6},
+                "encoding": {
+                    "y": {"field": "Motivo de quebra", "type": "nominal", "sort": "-x", "title": None},
+                    "x": {"field": "O.S. improdutivas", "type": "quantitative", "title": "O.S. improdutivas"},
+                    "color": {"value": "#EF4444"},
+                    "tooltip": [
+                        {"field": "Motivo de quebra", "type": "nominal"},
+                        {"field": "O.S. improdutivas", "type": "quantitative"},
+                        {"field": "O.S. executadas", "type": "quantitative"},
+                        {"field": "Taxa de quebra", "type": "quantitative", "format": ".1%"},
+                    ],
+                },
+            },
+            use_container_width=True,
+        )
+        render_professional_dataframe(
+            reason.head(30),
+            height=320,
+            column_config={
+                "Motivo de quebra": st.column_config.TextColumn("Motivo de quebra", width="large"),
+                "O.S. improdutivas": st.column_config.NumberColumn("O.S. improdutivas", format="localized"),
+                "O.S. executadas": st.column_config.NumberColumn("O.S. executadas", format="localized"),
+                "O.S. avaliadas": st.column_config.NumberColumn("O.S. avaliadas", format="localized"),
+                "Taxa de quebra": st.column_config.ProgressColumn("Taxa de quebra", min_value=0, max_value=1, format="percent"),
+            },
+            alt="Motivos de quebra",
+        )
+    else:
+        st.info("Sem motivos de quebra no recorte.")
+
+    tab_contract, tab_address = st.tabs(["Reincidência por contrato", "Reincidência por endereço"])
+    with tab_contract:
+        if reinc_contract.empty:
+            st.info("Sem coluna de contrato ou sem dados para reincidência por contrato.")
+        else:
+            view = reinc_contract.loc[reinc_contract["Reincidente"]].copy()
+            if view.empty:
+                st.success("Nenhuma reincidência por contrato no recorte.")
+            else:
+                render_professional_dataframe(
+                    view.head(100),
+                    height=340,
+                    column_config={
+                        "Contrato": st.column_config.TextColumn("Contrato", width="medium"),
+                        "O.S.": st.column_config.NumberColumn("O.S.", format="localized"),
+                        "Improdutivas": st.column_config.NumberColumn("Improdutivas", format="localized"),
+                        "Taxa de quebra": st.column_config.ProgressColumn("Taxa de quebra", min_value=0, max_value=1, format="percent"),
+                        "Técnicos": st.column_config.NumberColumn("Técnicos", format="localized"),
+                        "Cidades": st.column_config.NumberColumn("Cidades", format="localized"),
+                        "Motivos": st.column_config.TextColumn("Motivos", width="large"),
+                        "Reincidente": st.column_config.CheckboxColumn("Reincidente"),
+                    },
+                    alt="Reincidência por contrato",
+                )
+    with tab_address:
+        if reinc_address.empty:
+            st.info("Sem endereço/cidade para reincidência.")
+        else:
+            view = reinc_address.loc[reinc_address["Reincidente"]].copy()
+            if view.empty:
+                st.success("Nenhuma reincidência por endereço no recorte.")
+            else:
+                render_professional_dataframe(
+                    view.head(100),
+                    height=340,
+                    column_config={
+                        "Endereço | Cidade": st.column_config.TextColumn("Endereço | Cidade", width="large"),
+                        "O.S.": st.column_config.NumberColumn("O.S.", format="localized"),
+                        "Improdutivas": st.column_config.NumberColumn("Improdutivas", format="localized"),
+                        "Taxa de quebra": st.column_config.ProgressColumn("Taxa de quebra", min_value=0, max_value=1, format="percent"),
+                        "Técnicos": st.column_config.NumberColumn("Técnicos", format="localized"),
+                        "Cidades": st.column_config.NumberColumn("Cidades", format="localized"),
+                        "Motivos": st.column_config.TextColumn("Motivos", width="large"),
+                        "Reincidente": st.column_config.CheckboxColumn("Reincidente"),
+                    },
+                    alt="Reincidência por endereço",
+                )
+
+
+def render_capacidade_demanda(activities: pd.DataFrame) -> None:
+    st.subheader("Capacidade x demanda")
+    st.caption(
+        f"Compara demanda (O.S. do recorte) com capacidade projetada ({DEFAULT_DAILY_GOAL} O.S. por técnico ATIVO)."
+    )
+
+    assets = load_asset_snapshot()
+    demand = count_orders(activities)
+
+    if assets is None or assets.empty:
+        st.warning("Lista de ativos indisponível; exibindo apenas demanda.")
+        render_totale_metric_card("Demanda (O.S.)", format_integer(demand), accent="navy")
+        return
+
+    assets_work = assets.copy()
+    if "Situação" in assets_work.columns:
+        assets_work["Situação"] = clean_text(assets_work["Situação"])
+    else:
+        assets_work["Situação"] = pd.Series("", index=assets_work.index, dtype="string")
+    active = assets_work.loc[assets_work["Situação"].str.casefold() == "ativo"].copy()
+
+    if "Técnico" in active.columns:
+        active_techs = int(clean_text(active["Técnico"])[is_present(clean_text(active["Técnico"]))].nunique())
+    else:
+        active_techs = len(active)
+
+    capacity = active_techs * DEFAULT_DAILY_GOAL
+    gap = demand - capacity
+    coverage = _safe_pct(capacity, demand) if demand else 0.0
+
+    c1, c2, c3, c4, c5 = st.columns(5)
+    for col, label, value, accent in [
+        (c1, "Demanda (O.S.)", format_integer(demand), "navy"),
+        (c2, "Técnicos ativos", format_integer(active_techs), "blue"),
+        (c3, "Capacidade (7/técnico)", format_integer(capacity), "green"),
+        (c4, "Gap (demanda-capacidade)", format_integer(gap), "orange" if gap > 0 else "green"),
+        (c5, "Cobertura da capacidade", format_percent(coverage), "green" if coverage >= 1 else "orange"),
+    ]:
+        with col:
+            render_totale_metric_card(label, value, accent=accent)
+
+    # detalhamento por Monitor/Base
+    dim_col = "Monitor" if "Monitor" in active.columns else ("Base" if "Base" in active.columns else None)
+    if not dim_col:
+        st.info("A lista de ativos não possui coluna de Monitor/Base para detalhamento.")
+        return
+
+    cap = active.copy()
+    cap[dim_col] = clean_text(cap[dim_col]).replace("", "Não informado")
+    if "Técnico" in cap.columns:
+        cap["_tec"] = clean_text(cap["Técnico"])
+    else:
+        cap["_tec"] = cap.index.astype("string")
+    cap = (
+        cap.groupby(dim_col, dropna=False)["_tec"]
+        .nunique()
+        .reset_index(name="Técnicos ativos")
+    )
+    cap["Capacidade"] = cap["Técnicos ativos"].astype(int) * DEFAULT_DAILY_GOAL
+
+    demand_dim = "_EquipeMonitor" if dim_col == "Monitor" else "_EquipeBase"
+    dem = pd.DataFrame(columns=[dim_col, "Demanda (O.S.)"])
+    if demand_dim in activities.columns and "Número da WO" in activities.columns:
+        tmp = activities[[demand_dim, "Número da WO"]].copy()
+        tmp[demand_dim] = clean_text(tmp[demand_dim]).replace("", "Não informado")
+        tmp["_wo"] = clean_text(tmp["Número da WO"])
+        tmp = tmp.loc[is_present(tmp["_wo"])].copy()
+        dem = (
+            tmp.groupby(demand_dim)["_wo"]
+            .nunique()
+            .reset_index(name="Demanda (O.S.)")
+            .rename(columns={demand_dim: dim_col})
+        )
+
+    merged = cap.merge(dem, on=dim_col, how="outer")
+    merged["Técnicos ativos"] = pd.to_numeric(merged["Técnicos ativos"], errors="coerce").fillna(0).astype(int)
+    merged["Capacidade"] = pd.to_numeric(merged["Capacidade"], errors="coerce").fillna(0).astype(int)
+    merged["Demanda (O.S.)"] = pd.to_numeric(merged["Demanda (O.S.)"], errors="coerce").fillna(0).astype(int)
+    merged["Gap"] = merged["Demanda (O.S.)"] - merged["Capacidade"]
+    merged["Cobertura"] = merged.apply(
+        lambda r: _safe_pct(r["Capacidade"], r["Demanda (O.S.)"]) if r["Demanda (O.S.)"] else (1.0 if r["Capacidade"] > 0 else 0.0),
+        axis=1,
+    )
+    merged = merged.sort_values(["Gap", "Demanda (O.S.)"], ascending=[False, False]).reset_index(drop=True)
+
+    st.markdown(f"**Capacidade x demanda por {dim_col.lower()}**")
+    chart_df = merged[[dim_col, "Demanda (O.S.)", "Capacidade"]].melt(
+        id_vars=[dim_col], var_name="Tipo", value_name="Valor"
+    )
+    st.vega_lite_chart(
+        chart_df,
+        {
+            "mark": {"type": "bar", "cornerRadiusEnd": 4},
+            "encoding": {
+                "y": {"field": dim_col, "type": "nominal", "sort": "-x", "title": None},
+                "x": {"field": "Valor", "type": "quantitative", "title": "O.S."},
+                "color": {
+                    "field": "Tipo",
+                    "type": "nominal",
+                    "scale": {
+                        "domain": ["Demanda (O.S.)", "Capacidade"],
+                        "range": ["#1D4ED8", "#16A34A"],
+                    },
+                },
+                "tooltip": [
+                    {"field": dim_col, "type": "nominal"},
+                    {"field": "Tipo", "type": "nominal"},
+                    {"field": "Valor", "type": "quantitative"},
+                ],
+            },
+        },
+        use_container_width=True,
+    )
+
+    render_professional_dataframe(
+        merged,
+        height=380,
+        column_config={
+            dim_col: st.column_config.TextColumn(dim_col, width="large"),
+            "Técnicos ativos": st.column_config.NumberColumn("Técnicos ativos", format="localized"),
+            "Demanda (O.S.)": st.column_config.NumberColumn("Demanda (O.S.)", format="localized"),
+            "Capacidade": st.column_config.NumberColumn("Capacidade", format="localized"),
+            "Gap": st.column_config.NumberColumn("Gap", format="localized"),
+            "Cobertura": st.column_config.ProgressColumn("Cobertura", min_value=0, max_value=1.5, format="percent"),
+        },
+        alt=f"Capacidade x demanda por {dim_col.lower()}",
+    )
+
+
 def render_activity_list(
     activities: pd.DataFrame,
     show_date: bool,
@@ -3500,13 +4126,16 @@ def main() -> None:
             ]
         )
         with executive_tab:
-            summary_tab, cities_tab, management_tab = st.tabs(
+            control_tab, summary_tab, cities_tab, management_tab = st.tabs(
                 [
+                    ":material/monitor_heart: Torre de controle",
                     ":material/dashboard: Visão geral",
                     ":material/location_city: Desempenho por cidade",
                     ":material/description: Resumo para gestão",
                 ]
             )
+            with control_tab:
+                render_torre_controle_dia(filtered)
             with summary_tab:
                 render_overview(filtered)
             with cities_tab:
@@ -3517,27 +4146,36 @@ def main() -> None:
                 )
 
         with team_tab:
-            productivity_tab, balance_tab = st.tabs(
+            goal_tab, capacity_tab, productivity_tab, balance_tab = st.tabs(
                 [
+                    ":material/track_changes: Produtividade x meta",
+                    ":material/insights: Capacidade x demanda",
                     ":material/person_analytics: Produtividade por técnico",
                     ":material/balance: Carga e equilíbrio",
                 ]
             )
+            with goal_tab:
+                render_produtividade_meta(filtered)
+            with capacity_tab:
+                render_capacidade_demanda(filtered)
             with productivity_tab:
                 render_technicians(filtered)
             with balance_tab:
                 render_team_load(filtered)
 
         with operations_tab:
-            breaks_tab, demand_tab, activity_list_tab = st.tabs(
+            breaks_tab, reincidence_tab, demand_tab, activity_list_tab = st.tabs(
                 [
                     ":material/report_problem: Quebras e motivos",
+                    ":material/repeat: Reincidência de quebra",
                     ":material/schedule: Demanda por horário",
                     ":material/table_rows: Lista de O.S.",
                 ]
             )
             with breaks_tab:
                 render_break_dashboard(filtered)
+            with reincidence_tab:
+                render_reincidencia_quebras(filtered)
             with demand_tab:
                 render_demand_heatmap(filtered)
             with activity_list_tab:
