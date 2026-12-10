@@ -109,6 +109,7 @@ def ler_aba(nome_aba: str) -> pd.DataFrame:
 def carregar_planilha(nome_aba: str) -> pd.DataFrame:
     df = ler_aba(nome_aba)
     df = df.dropna(how="all").copy()
+    df.columns = [str(column).strip() for column in df.columns]
 
     missing = [column for column in FIXED_COLUMNS if column not in df.columns]
     if missing:
@@ -116,21 +117,26 @@ def carregar_planilha(nome_aba: str) -> pd.DataFrame:
             "Colunas obrigatórias ausentes: " + ", ".join(missing)
         )
 
-    df[FIXED_COLUMNS] = df[FIXED_COLUMNS].fillna("").astype(str)
-    df["RE"] = df["RE"].str.strip().str.replace(r"\.0$", "", regex=True)
-    df["Técnico"] = df["Técnico"].str.strip()
-    df["Monitor"] = df["Monitor"].str.strip()
+    for column in FIXED_COLUMNS:
+        df[column] = df[column].fillna("").astype(str).str.strip()
+    df["RE"] = df["RE"].str.replace(r"\.0$", "", regex=True)
     if "Login" in df.columns:
         df["Login"] = df["Login"].fillna("").astype(str).str.strip()
+
     colunas_equipe = [column for column in IDENTITY_COLUMNS if column in df.columns]
-    equipe_preenchida = df[colunas_equipe].apply(
-        lambda coluna: coluna.astype(str).str.strip() != ""
-    ).any(axis=1)
+    equipe_preenchida = (
+        df[colunas_equipe]
+        .apply(lambda coluna: coluna.astype(str).str.strip().ne(""))
+        .any(axis=1)
+    )
     df = df.loc[equipe_preenchida].copy()
 
     day_columns = [column for column in df.columns if column not in IDENTITY_COLUMNS]
+    canonical = {option.upper(): option for option in STATUS_OPCOES if option}
     for column in day_columns:
-        df[column] = df[column].fillna("").astype(str).str.strip()
+        cleaned = df[column].fillna("").astype(str).str.strip()
+        upper = cleaned.str.upper()
+        df[column] = upper.map(canonical).where(upper.isin(canonical), cleaned)
     return df
 
 
@@ -250,14 +256,22 @@ def abrir_popup_edicao(aba, df_completo, re_tec, nome_tec, monitor_tec, dia_col,
 # --- ESTILO VISUAL DAS CÉLULAS ---
 def colorir_status(val):
     cores = {
-        "ATIVO": "background-color: #d4edda; color: #155724; font-weight: bold;",
-        "FALTA": "background-color: #f8d7da; color: #721c24; font-weight: bold;",
-        "ATESTADO": "background-color: #fff3cd; color: #856404; font-weight: bold;",
-        "FOLGA": "background-color: #d1ecf1; color: #0c5460; font-weight: bold;",
-        "TREINAMENTO": "background-color: #e2e3e5; color: #383d41; font-weight: bold;",
-        "INOP.": "background-color: #f5c6cb; color: #491217; font-weight: bold;",
+        "ATIVO": "background-color: #DCFCE7; color: #166534; font-weight: 700; text-align: center;",
+        "FALTA": "background-color: #FEE2E2; color: #B91C1C; font-weight: 700; text-align: center;",
+        "ATESTADO": "background-color: #FEF3C7; color: #B45309; font-weight: 700; text-align: center;",
+        "FOLGA": "background-color: #DBEAFE; color: #1D4ED8; font-weight: 700; text-align: center;",
+        "TREINAMENTO": "background-color: #EDE9FE; color: #6D28D9; font-weight: 700; text-align: center;",
+        "INOP.": "background-color: #FFE4E6; color: #BE123C; font-weight: 700; text-align: center;",
+        "SUSPENSÃO": "background-color: #F1F5F9; color: #475569; font-weight: 700; text-align: center;",
+        "SUSPENSAO": "background-color: #F1F5F9; color: #475569; font-weight: 700; text-align: center;",
+        "LICENÇA": "background-color: #FFEDD5; color: #C2410C; font-weight: 700; text-align: center;",
+        "LICENCA": "background-color: #FFEDD5; color: #C2410C; font-weight: 700; text-align: center;",
+        "FÉRIAS": "background-color: #CCFBF1; color: #0F766E; font-weight: 700; text-align: center;",
+        "FERIAS": "background-color: #CCFBF1; color: #0F766E; font-weight: 700; text-align: center;",
+        "": "background-color: #FFFFFF; color: #CBD5E1; text-align: center;",
     }
-    return cores.get(str(val).strip(), "")
+    status = str(val).strip().upper()
+    return cores.get(status, "background-color: #F8FAFC; color: #334155; text-align: center;")
 
 
 def abreviar_status(val):
@@ -382,8 +396,8 @@ df_filtrado = df_original[df_original["Monitor"].isin(filtro_monitor)].reset_ind
 if busca_tec:
     termo = busca_tec.strip().upper()
     df_filtrado = df_filtrado[
-        df_filtrado["Técnico"].str.upper().str.contains(termo, regex=False)
-        | df_filtrado["RE"].str.upper().str.contains(termo, regex=False)
+        df_filtrado["Técnico"].str.upper().str.contains(termo, regex=False, na=False)
+        | df_filtrado["RE"].str.upper().str.contains(termo, regex=False, na=False)
     ].reset_index(drop=True)
 
 st.caption(f"{len(df_filtrado)} técnico(s) exibido(s)")
@@ -423,16 +437,50 @@ with aba_grade:
 
     df_exibicao = df_filtrado.copy()
     subset_dias = pd.IndexSlice[:, colunas_dias]
-    df_estilizado = df_exibicao.style.map(
-        colorir_status,
-        subset=subset_dias,
-    ).format(
-        abreviar_status,
-        subset=subset_dias,
+    subset_fixas = pd.IndexSlice[:, [c for c in colunas_fixas if c in df_exibicao.columns]]
+    estilizador = (
+        df_exibicao.style
+        .map(colorir_status, subset=subset_dias)
+        .format(abreviar_status, subset=subset_dias)
+        .set_table_styles(
+            [
+                {
+                    "selector": "th",
+                    "props": [
+                        ("background-color", "#012869"),
+                        ("color", "#FFFFFF"),
+                        ("font-weight", "700"),
+                        ("border-bottom", "3px solid #F37C04"),
+                        ("padding", "8px 10px"),
+                        ("font-size", "12px"),
+                        ("text-align", "center"),
+                    ],
+                },
+                {
+                    "selector": "td",
+                    "props": [
+                        ("border-bottom", "1px solid #E6EDF5"),
+                        ("border-right", "1px solid #F1F5F9"),
+                        ("padding", "6px 10px"),
+                        ("font-size", "12px"),
+                    ],
+                },
+            ],
+            overwrite=False,
+        )
     )
+    if colunas_fixas:
+        estilizador = estilizador.set_properties(
+            subset=subset_fixas,
+            **{
+                "background-color": "#F8FAFF",
+                "color": "#0F2747",
+                "font-weight": "600",
+            },
+        )
 
     evento = st.dataframe(
-        df_estilizado,
+        estilizador,
         hide_index=True,
         height=560,
         on_select="rerun",
@@ -475,6 +523,7 @@ with aba_resumo:
         var_name="Dia",
         value_name="Status",
     )
+    df_longo["Status"] = df_longo["Status"].fillna("").astype(str).str.strip()
     df_longo = df_longo[df_longo["Status"] != ""]
 
     if not df_longo.empty:
@@ -492,8 +541,55 @@ with aba_resumo:
             if status not in resumo.columns:
                 resumo[status] = 0
         resumo["Total lançado"] = resumo[[s for s in STATUS_OPCOES[1:] if s in resumo]].sum(axis=1)
+        color_map = {
+            "ATIVO": ("#DCFCE7", "#166534"),
+            "FALTA": ("#FEE2E2", "#B91C1C"),
+            "ATESTADO": ("#FEF3C7", "#B45309"),
+            "FOLGA": ("#DBEAFE", "#1D4ED8"),
+            "TREINAMENTO": ("#EDE9FE", "#6D28D9"),
+            "INOP.": ("#FFE4E6", "#BE123C"),
+        }
+        styled_resumo = resumo.style.set_table_styles(
+            [
+                {
+                    "selector": "th",
+                    "props": [
+                        ("background-color", "#012869"),
+                        ("color", "#FFFFFF"),
+                        ("font-weight", "700"),
+                        ("border-bottom", "3px solid #F37C04"),
+                        ("padding", "8px 10px"),
+                    ],
+                },
+                {
+                    "selector": "td",
+                    "props": [
+                        ("border-bottom", "1px solid #E6EDF5"),
+                        ("padding", "7px 10px"),
+                    ],
+                },
+            ],
+            overwrite=False,
+        )
+        for status, (bg, fg) in color_map.items():
+            if status in resumo.columns:
+                styled_resumo = styled_resumo.set_properties(
+                    subset=pd.IndexSlice[:, [status]],
+                    **{"background-color": bg, "color": fg, "font-weight": "700", "text-align": "center"},
+                )
+        if "Total lançado" in resumo.columns:
+            styled_resumo = styled_resumo.set_properties(
+                subset=pd.IndexSlice[:, ["Total lançado"]],
+                **{"background-color": "#EEF4FF", "color": "#012869", "font-weight": "800", "text-align": "center"},
+            )
+        fixed_present = [c for c in colunas_fixas if c in resumo.columns]
+        if fixed_present:
+            styled_resumo = styled_resumo.set_properties(
+                subset=pd.IndexSlice[:, fixed_present],
+                **{"background-color": "#F8FAFF", "color": "#0F2747", "font-weight": "600"},
+            )
         st.dataframe(
-            resumo,
+            styled_resumo,
             hide_index=True,
             alt=f"Resumo dos status lançados por técnico em {aba_selecionada}",
         )

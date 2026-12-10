@@ -1,0 +1,226 @@
+"""Testes das regras de tratamento de dados (dataframes)."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pandas as pd
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from atividades import (  # noqa: E402
+    attach_assets,
+    clean_text,
+    distinct_values,
+    is_missing,
+    is_present,
+    most_frequent_type,
+    summarize_by,
+)
+from main import (  # noqa: E402
+    count_orders,
+    entity_set,
+    filter_activities,
+    load_activities,
+    prepare_activities,
+    prepare_dashboard_orders,
+    volume_counts,
+)
+
+
+def test_clean_text_and_missing_helpers():
+    series = pd.Series(["  Ana  ", "", "nan", "None", "NULL", "<NA>", "  0  ", None])
+    cleaned = clean_text(series)
+    assert cleaned.tolist()[:5] == ["Ana", "", "nan", "None", "NULL"]
+    assert is_missing(series).tolist() == [False, True, True, True, True, True, False, True]
+    assert is_present(series).tolist() == [True, False, False, False, False, False, True, False]
+
+
+def test_most_frequent_type_ignores_sentinels():
+    activities = pd.DataFrame(
+        {
+            "Recurso": ["Ana", "Ana", "Ana", "Ana"],
+            "Tipo de Atividade.1": ["nan", "Instalação", "", "Instalação"],
+        }
+    )
+    result = most_frequent_type(activities, "Recurso")
+    assert result.to_dict() == {"Ana": "Instalação"}
+
+
+def test_distinct_values_ignores_sentinels():
+    activities = pd.DataFrame(
+        {
+            "Cidade": ["Santo André", "nan", "Santo André", "São Paulo", "", "None"],
+            "Recurso": ["Ana", "Bia", "Carol", "Davi", "Eva", "Fê"],
+        }
+    )
+    result = distinct_values(activities, "Cidade", "Recurso")
+    assert result["Santo André"] == 2
+    assert "nan" not in result.index
+    assert "" not in result.index
+    assert "None" not in result.index
+
+
+def test_summarize_by_ignores_sentinel_wo_and_group():
+    activities = pd.DataFrame(
+        {
+            "Recurso": ["Ana", "Ana", "nan", ""],
+            "Número da WO": ["WO1", "nan", "WO2", "WO3"],
+            "Grupo de status": ["Concluída", "Pendente", "Concluída", "Pendente"],
+            "Duração (min)": [10.0, 20.0, 30.0, 40.0],
+        }
+    )
+    summary = summarize_by(activities, "Recurso", "Técnico")
+    assert summary.to_dict("records") == [
+        {
+            "Técnico": "Ana",
+            "Total": 1,
+            "Concluída": 1,
+            "Pendente": 0,
+            "Em rota": 0,
+            "Outros": 0,
+            "Conclusão": 1.0,
+            "Tempo médio (min)": 10.0,
+            "Tempo mediano (min)": 10.0,
+            "Horas em atendimento": 10.0 / 60,
+            "OS com horário": 1,
+        }
+    ]
+
+
+def test_entity_set_ignores_sentinels_and_matches_count_orders():
+    frame = pd.DataFrame(
+        {
+            "Número da WO": ["WO1", "nan", "", "WO2", "none", "WO2"],
+            "Recurso": ["Ana", "nan", "", "Bia", "null", "Bia"],
+            "Contrato": ["C1", "nan", "none", "C2", "<NA>", "C2"],
+        }
+    )
+    assert entity_set(frame, "Número da WO") == {"WO1", "WO2"}
+    assert entity_set(frame, "Recurso") == {"Ana", "Bia"}
+    assert entity_set(frame, "Contrato") == {"C1", "C2"}
+    assert count_orders(frame) == 2
+    counts = volume_counts(frame, "Contrato")
+    assert counts["Técnicos"] == 2
+    assert counts["Contratos"] == 2
+    assert counts["Total de tarefas"] == 2
+
+
+def test_prepare_activities_does_not_mutate_input_and_cleans_contract():
+    original = pd.DataFrame(
+        {
+            "Recurso": [" Ana "],
+            "Data": ["09/12/2026"],
+            "Status da Atividade": [" Concluída "],
+            "Endereço": [" Rua A "],
+            "Cidade": [" Santo André "],
+            "Início": ["08:00"],
+            "Fim": ["09:00"],
+            "Tipo de Atividade.1": ["Instalação"],
+            "Número da WO": [" WO1 "],
+            "Contrato": ["  "],
+        }
+    )
+    snapshot = original.copy(deep=True)
+    prepared = prepare_activities(original)
+    assert original.equals(snapshot)
+    assert prepared.data.empty
+    assert prepared.removed_empty_contracts == 1
+    assert prepared.contract_column == "Contrato"
+
+
+def test_load_activities_strips_columns_and_autodetects_semicolon_csv():
+    csv_bytes = (
+        "Recurso ;Data;Status da Atividade;Endereço;Cidade;Início;Fim;Tipo de Atividade.1;Número da WO;Contrato\n"
+        "Ana;09/12/2026;Concluída;Rua A;Mauá;08:00;09:00;Instalação;WO1;C1\n"
+    ).encode("utf-8")
+    loaded = load_activities(csv_bytes, "base.csv")
+    assert "Recurso" in loaded.columns
+    assert "Recurso " not in loaded.columns
+    assert loaded.loc[0, "Cidade"] == "Mauá"
+    assert loaded.loc[0, "Número da WO"] == "WO1"
+
+
+def test_filter_activities_ignores_missing_search_columns():
+    df = pd.DataFrame({"Recurso": ["Ana", "Bia"], "Cidade": ["Mauá", "Santos"]})
+    filtered = filter_activities(df, {}, "santos", ["Recurso", "Cidade", "Endereço"])
+    assert filtered["Recurso"].tolist() == ["Bia"]
+
+
+def test_prepare_dashboard_orders_dedupes_and_classifies():
+    activities = pd.DataFrame(
+        {
+            "Número da WO": ["WO1", "WO1", "WO2", "WO3", ""],
+            "Status da Atividade": ["Pendente", "Concluída", "Pendente", "Pendente", "Concluída"],
+            "Tipo de OS": ["", "", "Improdutiva", "", ""],
+            "Data": ["09/12/2026"] * 5,
+            "Recurso": ["Ana", "Ana", "Ana", "Bia", "Bia"],
+            "_StatusBaixa": ["", "Executada", "Não executada", "", ""],
+            "_Baixa": ["", "001 - Concluída", "101 - Cliente ausente", "", ""],
+        }
+    )
+    prepared = prepare_dashboard_orders(activities)
+    by_wo = prepared.set_index("_DashboardWO")
+    assert by_wo.loc["WO1", "_ResultadoOSError"] == "Executada"
+    assert by_wo.loc["WO2", "_ResultadoOSError"] == "Improdutiva"
+    assert by_wo.loc["WO3", "_ResultadoOSError"] == "Pendente"
+    assert "" not in by_wo.index
+
+
+def test_attach_assets_matches_by_name_and_marks_unlisted():
+    summary = pd.DataFrame({"Técnico": ["ANA SILVA", "CARLOS"]})
+    assets = pd.DataFrame(
+        {
+            "RE": ["1", "2"],
+            "Login": ["z001", "z002"],
+            "Técnico": ["Ana Silva", "Bia Souza"],
+            "Monitor": ["M1", "M2"],
+            "Base": ["Santo André", "Mauá"],
+            "Situação": ["ATIVO", "ATIVO"],
+        }
+    )
+    enriched = attach_assets(summary, assets, login_column=None)
+    assert enriched.loc[0, "Monitor"] == "M1"
+    assert enriched.loc[0, "Lista de ativos"] == "Na lista"
+    assert enriched.loc[1, "Lista de ativos"] == "Fora da lista"
+    assert enriched.loc[1, "Monitor"] == "—"
+
+
+def test_attach_assets_prefers_login_when_available():
+    summary = pd.DataFrame(
+        {
+            "Técnico": ["Nome Divergente"],
+            "Login": ["z002"],
+        }
+    )
+    assets = pd.DataFrame(
+        {
+            "RE": ["1", "2"],
+            "Login": ["z001", "z002"],
+            "Técnico": ["Ana Silva", "Bia Souza"],
+            "Monitor": ["M1", "M2"],
+            "Base": ["Santo André", "Mauá"],
+            "Situação": ["ATIVO", "ATIVO"],
+        }
+    )
+    enriched = attach_assets(summary, assets, login_column="Login")
+    assert enriched.loc[0, "Técnico"] == "Nome Divergente"
+    assert enriched.loc[0, "Monitor"] == "M2"
+    assert enriched.loc[0, "Lista de ativos"] == "Na lista"
+
+
+def test_baixa_label_and_status_handle_sentinels():
+    from main import baixa_label, baixa_status
+
+    mapping = {"101": ("Endereco Nao Localizado", "Não Executada")}
+    assert baixa_label("", mapping) == "Não informado"
+    assert baixa_label("nan", mapping) == "Não informado"
+    assert baixa_label("None", mapping) == "Não informado"
+    assert baixa_label("<NA>", mapping) == "Não informado"
+    assert baixa_label("101", mapping) == "101 - Endereco Nao Localizado"
+    assert baixa_status("", mapping) == "Não mapeado"
+    assert baixa_status("nan", mapping) == "Não mapeado"
+    assert baixa_status("101", mapping) == "Não Executada"
