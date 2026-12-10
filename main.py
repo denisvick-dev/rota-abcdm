@@ -5,7 +5,7 @@ from math import cos, log2, radians, sqrt
 from pathlib import Path
 import re
 from runpy import run_path
-from typing import Any, NamedTuple, cast
+from typing import Any, Callable, NamedTuple, cast
 import unicodedata
 from zipfile import BadZipFile
 
@@ -88,6 +88,10 @@ UNLISTED_NAME_LIMIT = 10
 # Fatias da rosca menores que esta fração não recebem o número dentro dela.
 PIE_LABEL_MIN_SHARE = 0.04
 PROJECTED_ORDERS_PER_TECHNICIAN = 7
+# Meta corporativa de taxa de execução exibida no painel de volumetria.
+VOL_EXECUTION_TARGET = 0.80
+# A partir desta taxa (em %) a célula "Taxa Exec." fica verde nas tabelas.
+_VOL_EXEC_GOOD_PCT = 73.0
 MAP_HEIGHT = 460
 # Largura estimada do mapa na tela, usada apenas para calcular o zoom inicial.
 MAP_WIDTH = 980
@@ -578,10 +582,23 @@ def render_professional_dataframe(
     height: int | None = None,
     column_config: dict[str, Any] | None = None,
     highlight_column: str | None = None,
+    custom_style: Callable[[str, object, bool], str] | None = None,
+    total_row_column: str | None = None,
+    total_row_label: str | None = None,
 ) -> None:
-    """Renderiza uma tabela com cabeçalho Totale, linhas alternadas e foco visual."""
+    """Renderiza uma tabela com cabeçalho Totale, linhas alternadas e foco visual.
+
+    `custom_style` substitui a regra automática de cores por célula e
+    `total_row_column`/`total_row_label` destacam a linha de total geral.
+    """
     display_data = data.reset_index(drop=True)
     cell_styles = pd.DataFrame("", index=display_data.index, columns=display_data.columns)
+    style_fn = custom_style or _column_style
+    total_position = (
+        display_data.columns.get_loc(total_row_column)
+        if total_row_column in display_data.columns
+        else None
+    )
 
     progress_columns: set[str] = set()
     for column, config in (column_config or {}).items():
@@ -593,6 +610,12 @@ def render_professional_dataframe(
             progress_columns.add(column)
 
     for row_index in range(len(display_data)):
+        is_total_row = (
+            total_position is not None
+            and total_row_label is not None
+            and str(display_data.iat[row_index, total_position]).strip()
+            == total_row_label
+        )
         stripe = row_index % 2 == 1
         for col_index, column in enumerate(display_data.columns):
             if column in progress_columns:
@@ -600,8 +623,14 @@ def render_professional_dataframe(
                     "background-color: transparent; color: #0F2747; font-weight: 600;"
                 )
                 continue
+            if is_total_row:
+                cell_styles.iat[row_index, col_index] = (
+                    "background-color: #F1F5F9; color: #0F2747; font-weight: 800; "
+                    "border-bottom: 1px solid #E6EDF5;"
+                )
+                continue
             value = display_data.iat[row_index, col_index]
-            cell_styles.iat[row_index, col_index] = _column_style(column, value, stripe)
+            cell_styles.iat[row_index, col_index] = style_fn(column, value, stripe)
 
     # Compatibilidade: destaque explícito (além da regra automática).
     if highlight_column is not None and highlight_column in display_data.columns:
@@ -1220,58 +1249,564 @@ def volume_counts(
     }
 
 
-def volumetry_by_monitor(
-    activities: pd.DataFrame, contract_column: str | None
-) -> pd.DataFrame:
-    """Resume contratos, tarefas observadas e projeções por monitor."""
-    columns = [
-        "Monitor",
-        "Técnicos",
-        "Contratos",
-        "Total de tarefas",
-        "Projeção contratos",
-        "Projeção total de tarefas",
-    ]
-    rows = []
-    for monitor, group in activities.groupby("_EquipeMonitor", dropna=False):
-        counts = volume_counts(group, contract_column)
-        rows.append(
-            {
-                "Monitor": monitor,
-                "Técnicos": counts["Técnicos"],
-                "Contratos": counts["Contratos"] if contract_column else "—",
-                "Total de tarefas": counts["Total de tarefas"],
-                "Projeção contratos": (
-                    counts["Projeção contratos"] if contract_column else "—"
-                ),
-                "Projeção total de tarefas": counts["Projeção total de tarefas"],
-            }
+def volume_status_frame(day: pd.DataFrame) -> pd.DataFrame:
+    """Classifica cada registro do dia como executado, improdutivo ou pendente."""
+    data = day.copy()
+    status_key = data["Status da Atividade"].map(normalize_header)
+    os_type_column = find_column(list(data.columns), "Tipo de OS")
+    os_type_key = (
+        data[os_type_column].map(normalize_header)
+        if os_type_column
+        else pd.Series("", index=data.index, dtype="string")
+    )
+    baixa_key = (
+        data["_StatusBaixa"].map(normalize_header)
+        if "_StatusBaixa" in data.columns
+        else pd.Series("", index=data.index, dtype="string")
+    )
+    data["_Improdutiva"] = (
+        baixa_key.eq("nao executada")
+        | os_type_key.eq("improdutiva")
+        | status_key.str.contains("improdutiv", regex=False)
+    )
+    data["_Executada"] = (
+        baixa_key.eq("executada")
+        | os_type_key.eq("produtiva")
+        | status_key.str.contains("conclu|execut", regex=True)
+    ) & ~data["_Improdutiva"]
+    data["_Pendente"] = ~(data["_Executada"] | data["_Improdutiva"])
+    data["_ResultadoVol"] = "Pendente"
+    data.loc[data["_Improdutiva"], "_ResultadoVol"] = "Não executada"
+    data.loc[data["_Executada"], "_ResultadoVol"] = "Executada"
+    return data
+
+
+def volume_day_orders(classified_day: pd.DataFrame) -> pd.DataFrame:
+    """Uma linha por O.S. do dia, com prioridade executada > improdutiva > pendente."""
+    orders = classified_day.assign(
+        _VolPrioridade=classified_day["_Executada"].astype(int) * 2
+        + classified_day["_Improdutiva"].astype(int)
+    )
+    orders = orders.sort_values("_VolPrioridade", ascending=False, kind="stable")
+    orders = orders.drop_duplicates("Número da WO", keep="first")
+    orders = orders.drop(columns="_VolPrioridade")
+    work_orders = clean_text(orders["Número da WO"])
+    return orders.loc[is_present(work_orders)].copy()
+
+
+def volume_metrics_for(orders: pd.DataFrame, technicians: int) -> dict[str, float]:
+    """Indicadores do painel de volumetria para um recorte de O.S. e técnicos.
+
+    A projeção final extrapola a taxa de execução atual (executadas sobre
+    baixadas) para todas as O.S. alocadas do recorte.
+    """
+    total = count_orders(orders)
+    executed = count_orders(orders, orders["_Executada"])
+    unproductive = count_orders(orders, orders["_Improdutiva"])
+    pending = count_orders(orders, orders["_Pendente"])
+    decided = executed + unproductive
+    exec_rate = executed / decided if decided else 0.0
+    break_rate_value = unproductive / decided if decided else 0.0
+    projection = round(total * exec_rate)
+    return {
+        "total": total,
+        "executed": executed,
+        "unproductive": unproductive,
+        "pending": pending,
+        "decided": decided,
+        "exec_rate": exec_rate,
+        "break_rate": break_rate_value,
+        "projection": projection,
+        "technicians": technicians,
+        "orders_per_tech": total / technicians if technicians else 0.0,
+        "exec_per_tech": executed / technicians if technicians else 0.0,
+        "unproductive_per_tech": unproductive / technicians if technicians else 0.0,
+        "pending_per_tech": pending / technicians if technicians else 0.0,
+        "projection_per_tech": projection / technicians if technicians else 0.0,
+    }
+
+
+def _vol_dominant_value(frame: pd.DataFrame, column: str) -> str:
+    """Valor mais comum preenchido de uma coluna do recorte."""
+    if column not in frame.columns or frame.empty:
+        return ""
+    values = clean_text(frame[column])
+    values = values[is_present(values)]
+    if values.empty:
+        return ""
+    return str(values.mode(dropna=True).iloc[0])
+
+
+def _vol_base_label(base_value: object) -> str:
+    """Rótulo curto da região da base (NET-ABCDM → ABCDM)."""
+    value = str(base_value or "").strip()
+    upper = value.upper()
+    for prefix in ("NET-", "NET ", "VT-"):
+        if upper.startswith(prefix):
+            value = value[len(prefix) :].strip()
+            break
+    return value or "ABCDM"
+
+
+def _vol_parse_number(value: object) -> float | None:
+    """Lê números exibidos nas tabelas (aceita 1.234,5 e 73,2%)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    text = str(value).strip().rstrip("%")
+    if not text:
+        return None
+    try:
+        return float(text.replace(".", "").replace(",", "."))
+    except ValueError:
+        return None
+
+
+def _vol_table_style(column: str, value: object, stripe: bool) -> str:
+    """Estilo por célula das tabelas de volumetria (padrão do painel TOTALE)."""
+    base_bg = "#F7FAFF" if stripe else "#FFFFFF"
+
+    def style(bg: str, fg: str = "#122033", weight: int = 500) -> str:
+        return (
+            f"background-color: {bg}; color: {fg}; font-weight: {weight}; "
+            "border-bottom: 1px solid #E6EDF5;"
         )
 
+    numeric_value = _vol_parse_number(value)
+
+    if column in {"Monitor", "Técnico"}:
+        return style("#F8FAFF" if stripe else "#FFFFFF", "#0F2747", 600)
+    if column == "Região":
+        return style(base_bg, "#334155", 600)
+    if column == "Executadas":
+        if numeric_value:
+            return style("#FEF3C7", "#92400E", 700)
+        return style(base_bg, "#64748B", 500)
+    if column == "Total Alocado":
+        if numeric_value:
+            return style("#DCFCE7", "#166534", 700)
+        return style(base_bg, "#64748B", 500)
+    if column == "Taxa Exec.":
+        if numeric_value is None:
+            return style(base_bg, "#64748B", 500)
+        # Referência visual do painel: a partir de 73% a taxa fica verde.
+        if numeric_value >= _VOL_EXEC_GOOD_PCT:
+            return style("#DCFCE7", "#166534", 700)
+        return style("#FEE2E2", "#B91C1C", 700)
+    if column == "Taxa Quebra":
+        if numeric_value:
+            return style("#FEE2E2", "#B91C1C", 700)
+        return style(base_bg, "#64748B", 500)
+    if column == "Projeção":
+        if numeric_value:
+            return style(base_bg, "#012869", 800)
+        return style(base_bg, "#64748B", 500)
+    if column == "% da Meta":
+        if numeric_value is None:
+            return style(base_bg, "#64748B", 500)
+        ratio = min(max(numeric_value / 100, 0.0), 1.0)
+        bg = _blend_hex("#FEE2E2", "#DCFCE7", ratio)
+        if numeric_value >= 80:
+            fg = "#166534"
+        elif numeric_value >= 60:
+            fg = "#1D4ED8"
+        else:
+            fg = "#B91C1C"
+        return style(bg, fg, 700)
+    if column in {"Não Exec.", "Pendentes", "Baixadas", "Técnicos", "OS/Técnico", "Exec/Técnico"}:
+        if numeric_value:
+            return style(base_bg, "#1E3A5F", 600)
+        return style(base_bg, "#94A3B8", 500)
+    return style(base_bg)
+
+
+VOL_TEAM_COLUMNS = [
+    "Região",
+    "Monitor",
+    "Executadas",
+    "Não Exec.",
+    "Pendentes",
+    "Baixadas",
+    "Total Alocado",
+    "Taxa Exec.",
+    "Taxa Quebra",
+    "Projeção",
+    "Técnicos",
+    "OS/Técnico",
+    "Exec/Técnico",
+]
+
+VOL_TECHNICIAN_COLUMNS = [
+    "Região",
+    "Técnico",
+    "Monitor",
+    "Executadas",
+    "Não Exec.",
+    "Pendentes",
+    "Baixadas",
+    "Total Alocado",
+    "Taxa Exec.",
+    "Taxa Quebra",
+    "Projeção",
+    "OS/Técnico",
+    "Exec/Técnico",
+    "% da Meta",
+]
+
+
+def _vol_team_row(region: str, name: str, metrics: dict[str, float]) -> dict[str, object]:
+    """Linha da tabela de volumetria com valores formatados no padrão brasileiro."""
+    return {
+        "Região": region or "—",
+        "Monitor": name,
+        "Executadas": metrics["executed"],
+        "Não Exec.": metrics["unproductive"],
+        "Pendentes": metrics["pending"],
+        "Baixadas": metrics["decided"],
+        "Total Alocado": metrics["total"],
+        "Taxa Exec.": format_percent(metrics["exec_rate"]),
+        "Taxa Quebra": format_percent(metrics["break_rate"]),
+        "Projeção": metrics["projection"],
+        "Técnicos": metrics["technicians"],
+        "OS/Técnico": format_decimal(metrics["orders_per_tech"]),
+        "Exec/Técnico": format_decimal(metrics["exec_per_tech"]),
+    }
+
+
+def volumetry_equipes_table(
+    classified_day: pd.DataFrame, day_orders: pd.DataFrame
+) -> pd.DataFrame:
+    """Volumetria consolidada por monitor, com a linha TOTAL GERAL ao final."""
+    technicians_by_monitor = {
+        monitor: len(entity_set(group, "Recurso"))
+        for monitor, group in classified_day.groupby(
+            "_EquipeMonitor", dropna=False, sort=False
+        )
+    }
+    rows: list[dict[str, object]] = []
+    for monitor, group in day_orders.groupby("_EquipeMonitor", dropna=False, sort=False):
+        metrics = volume_metrics_for(group, technicians_by_monitor.get(monitor, 0))
+        rows.append(
+            _vol_team_row(
+                _vol_base_label(_vol_dominant_value(group, "_EquipeBase")),
+                str(monitor),
+                metrics,
+            )
+        )
     if not rows:
-        return pd.DataFrame(columns=columns)
-    total = volume_counts(activities, contract_column)
-    rows.append(
-        {
-            "Monitor": "Total",
-            "Técnicos": total["Técnicos"],
-            "Contratos": total["Contratos"] if contract_column else "—",
-            "Total de tarefas": total["Total de tarefas"],
-            "Projeção contratos": (
-                total["Projeção contratos"] if contract_column else "—"
-            ),
-            "Projeção total de tarefas": total["Projeção total de tarefas"],
-        }
+        return pd.DataFrame(columns=VOL_TEAM_COLUMNS)
+    rows.sort(key=lambda row: (-int(row["Total Alocado"]), str(row["Monitor"])))
+    overall = volume_metrics_for(day_orders, len(entity_set(classified_day, "Recurso")))
+    rows.append(_vol_team_row("", "TOTAL GERAL", overall))
+    return pd.DataFrame(rows, columns=VOL_TEAM_COLUMNS)
+
+
+def _vol_technician_row(
+    region: str, technician: str, monitor: str, metrics: dict[str, float]
+) -> dict[str, object]:
+    """Linha da tabela de volumetria por técnico."""
+    goal_share = (
+        metrics["exec_per_tech"] / PROJECTED_ORDERS_PER_TECHNICIAN
+        if PROJECTED_ORDERS_PER_TECHNICIAN
+        else 0.0
     )
-    return pd.DataFrame(rows, columns=columns).reset_index(drop=True)
+    return {
+        "Região": region or "—",
+        "Técnico": technician,
+        "Monitor": monitor or "—",
+        "Executadas": metrics["executed"],
+        "Não Exec.": metrics["unproductive"],
+        "Pendentes": metrics["pending"],
+        "Baixadas": metrics["decided"],
+        "Total Alocado": metrics["total"],
+        "Taxa Exec.": format_percent(metrics["exec_rate"]),
+        "Taxa Quebra": format_percent(metrics["break_rate"]),
+        "Projeção": metrics["projection"],
+        "OS/Técnico": format_decimal(metrics["orders_per_tech"]),
+        "Exec/Técnico": format_decimal(metrics["exec_per_tech"]),
+        "% da Meta": format_percent(goal_share),
+    }
+
+
+def volumetry_technicians_table(
+    classified_day: pd.DataFrame, day_orders: pd.DataFrame
+) -> pd.DataFrame:
+    """Volumetria por técnico com monitor vinculado e linha TOTAL GERAL."""
+    rows: list[dict[str, object]] = []
+    for technician, group in day_orders.groupby("_EquipeTecnico", dropna=False, sort=False):
+        metrics = volume_metrics_for(group, 1)
+        rows.append(
+            _vol_technician_row(
+                _vol_base_label(_vol_dominant_value(group, "_EquipeBase")),
+                str(technician),
+                _vol_dominant_value(group, "_EquipeMonitor"),
+                metrics,
+            )
+        )
+    if not rows:
+        return pd.DataFrame(columns=VOL_TECHNICIAN_COLUMNS)
+    rows.sort(key=lambda row: (-int(row["Total Alocado"]), str(row["Técnico"])))
+    overall = volume_metrics_for(day_orders, len(entity_set(classified_day, "Recurso")))
+    rows.append(_vol_technician_row("", "TOTAL GERAL", "", overall))
+    return pd.DataFrame(rows, columns=VOL_TECHNICIAN_COLUMNS)
+
+
+def volumetry_base_table(
+    classified_day: pd.DataFrame, contract_column: str | None
+) -> pd.DataFrame:
+    """Base do dia consolidada em colunas amigáveis para consulta e exportação."""
+    selected_columns = [
+        "Número da WO",
+        "Recurso",
+        "_EquipeMonitor",
+        "_EquipeBase",
+        "Status da Atividade",
+    ]
+    if contract_column:
+        selected_columns.insert(1, contract_column)
+    if "_Baixa" in classified_day.columns:
+        selected_columns.append("_Baixa")
+    selected_columns.extend(
+        column for column in ("Cidade", "Endereço", "Início", "Fim") if column in classified_day.columns
+    )
+    selected_columns.append("_ResultadoVol")
+
+    table = classified_day[selected_columns].copy()
+    rename = {
+        "Número da WO": "O.S.",
+        "Recurso": "Técnico",
+        "_EquipeMonitor": "Monitor",
+        "_EquipeBase": "Região",
+        "Status da Atividade": "Status",
+        "_Baixa": "Situação da baixa",
+        "_ResultadoVol": "Resultado",
+    }
+    if contract_column:
+        rename[contract_column] = "Contrato"
+    table = table.rename(columns=rename)
+    table["Região"] = clean_text(table["Região"]).map(_vol_base_label)
+    table = table.sort_values(["Técnico", "O.S."], kind="stable")
+    return table.reset_index(drop=True)
+
+
+def _vol_target_text() -> str:
+    """Meta corporativa de taxa de execução em texto (80%)."""
+    return f"{format_decimal(VOL_EXECUTION_TARGET * 100, 0)}%"
+
+
+def _vol_compare_tiles(
+    metrics: dict[str, float], exec_value_tone: str
+) -> list[dict[str, str]]:
+    """Tiles do comparativo Escalados × Montados."""
+    return [
+        {
+            "label": "O.S. / TÉCNICO",
+            "value": format_decimal(metrics["orders_per_tech"]),
+            "caption": f"{format_integer(metrics['total'])} total",
+            "tone": "",
+        },
+        {
+            "label": "EXEC. / TÉCNICO",
+            "value": format_decimal(metrics["exec_per_tech"]),
+            "caption": f"{format_integer(metrics['executed'])} exec.",
+            "tone": exec_value_tone,
+        },
+        {
+            "label": "PROJEÇÃO / TÉC.",
+            "value": format_decimal(metrics["projection_per_tech"]),
+            "caption": f"{format_integer(metrics['projection'])} proj.",
+            "tone": "",
+        },
+        {
+            "label": "NÃO EXEC. / TÉC.",
+            "value": format_decimal(metrics["unproductive_per_tech"]),
+            "caption": f"quebra {format_percent(metrics['break_rate'])}",
+            "tone": "",
+        },
+        {
+            "label": "PENDENTES / TÉC.",
+            "value": format_decimal(metrics["pending_per_tech"]),
+            "caption": f"{format_integer(metrics['pending'])} pend.",
+            "tone": "",
+        },
+        {
+            "label": "TAXA EXECUÇÃO",
+            "value": format_percent(metrics["exec_rate"]),
+            "caption": f"meta {_vol_target_text()}",
+            "tone": "",
+        },
+    ]
+
+
+def _vol_panel_foot(exec_per_tech: float, goal: int, bar_color: str) -> dict[str, object]:
+    """Rodapé do painel comparativo: status vs meta diária por técnico."""
+    ratio = exec_per_tech / goal if goal else 0.0
+    fill = min(max(ratio, 0.0), 1.0) * 100
+    if goal and exec_per_tech >= goal:
+        return {
+            "status": "Na meta",
+            "icon": "✅",
+            "tone": "green",
+            "fill": fill,
+            "bar": bar_color,
+            "gap": f"meta {goal} atingida",
+        }
+    gap = format_decimal(goal - exec_per_tech) if goal else "0,0"
+    return {
+        "status": "Abaixo",
+        "icon": "⚠️",
+        "tone": "amber",
+        "fill": fill,
+        "bar": bar_color,
+        "gap": f"~{gap} vs meta {goal}",
+    }
+
+
+def render_vol_banner(base_label: str, registros: int) -> None:
+    """Faixa superior com a base ativa e o volume de registros do dia."""
+    st.markdown(
+        f"""
+        <section class="vol-banner" aria-label="Base ativa da volumetria">
+          <div class="vol-banner-label">
+            <span aria-hidden="true">📋</span>
+            <span>Base ativa:</span>
+            <span class="vol-banner-badge">{escape(base_label)}</span>
+          </div>
+          <div class="vol-banner-meta">{escape(format_integer(registros))} registros</div>
+        </section>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_vol_section_header(
+    icon: str, title: str, badge: str, tone: str, caption: str
+) -> None:
+    """Cabeçalho de seção com selo e descrição."""
+    st.markdown(
+        f"""
+        <div class="vol-section">
+          <div class="vol-section-title">
+            <span aria-hidden="true">{icon}</span>
+            <span>{escape(title)}</span>
+          </div>
+          <span class="vol-badge vol-badge-{tone}">{escape(badge)}</span>
+        </div>
+        <div class="vol-caption">{escape(caption)}</div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_vol_kpi(label: str, value: str, caption: str, tone: str) -> None:
+    """Card escuro de indicador com selo superior colorido."""
+    st.markdown(
+        f"""
+        <article class="vol-kpi vol-kpi-{tone}">
+          <div class="vol-kpi-label">{escape(label)}</div>
+          <div class="vol-kpi-value">{escape(value)}</div>
+          <div class="vol-kpi-caption">{escape(caption)}</div>
+        </article>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_vol_panel(
+    tone: str,
+    tag: str,
+    title: str,
+    technicians: int,
+    tiles: list[dict[str, str]],
+    foot: dict[str, object],
+) -> None:
+    """Painel do comparativo Escalados × Montados."""
+    dot_color = "#22C55E" if tone == "green" else "#FACC15"
+    tiles_html = "".join(
+        f"""
+        <div class="vol-tile">
+          <div class="vol-tile-label">{escape(tile['label'])}</div>
+          <div class="vol-tile-value{' vol-tile-value-' + tile['tone'] if tile['tone'] else ''}">{escape(tile['value'])}</div>
+          <div class="vol-tile-caption">{escape(tile['caption'])}</div>
+        </div>
+        """
+        for tile in tiles
+    )
+    st.markdown(
+        f"""
+        <article class="vol-panel">
+          <header class="vol-panel-header vol-panel-header-{tone}">
+            <div class="vol-panel-identity">
+              <div class="vol-panel-dot"><span style="background: {dot_color};"></span></div>
+              <div>
+                <div class="vol-panel-tag">{escape(tag)}</div>
+                <div class="vol-panel-title">{escape(title)}</div>
+              </div>
+            </div>
+            <div class="vol-panel-count">
+              <div class="vol-panel-count-value">{escape(str(technicians))}</div>
+              <div class="vol-panel-count-label">TÉCNICOS</div>
+            </div>
+          </header>
+          <div class="vol-panel-body">{tiles_html}</div>
+          <footer class="vol-panel-foot">
+            <span class="vol-foot-status vol-foot-status-{foot['tone']}">
+              <span aria-hidden="true">{foot['icon']}</span>{escape(str(foot['status']))}
+            </span>
+            <div class="vol-foot-track" role="progressbar" aria-valuemin="0" aria-valuemax="100"
+                 aria-valuenow="{float(foot['fill']):.1f}">
+              <span style="width: {float(foot['fill']):.1f}%; background: {foot['bar']};"></span>
+            </div>
+            <span class="vol-foot-gap">{escape(str(foot['gap']))}</span>
+          </footer>
+        </article>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_vol_diff(
+    difference: int,
+    montados: int,
+    escalados: int,
+    exec_escalados: float,
+    exec_montados: float,
+) -> None:
+    """Barra de diferença entre a escala fixa e a base importada."""
+    st.markdown(
+        f"""
+        <section class="vol-diff" aria-label="Diferença entre técnicos montados e escalados">
+          <div class="vol-diff-group">
+            <span class="vol-diff-label">DIFERENÇA</span>
+            <span class="vol-diff-value">{escape(str(difference))} técnico(s)</span>
+            <span class="vol-diff-note">Montados ({escape(str(montados))}) − Escalados ({escape(str(escalados))})</span>
+          </div>
+          <div class="vol-diff-group">
+            <span class="vol-diff-note">Exec/téc: Escalados {format_decimal(exec_escalados)} × Montados {format_decimal(exec_montados)}</span>
+          </div>
+        </section>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_vol_table_banner(icon: str, title: str) -> None:
+    """Faixa escura que antecede as tabelas de análise."""
+    st.markdown(
+        f"""
+        <div class="vol-table-banner">
+          <span aria-hidden="true">{icon}</span>
+          <span>{escape(title)}</span>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
 def render_volumetria_page(uploaded_file) -> None:
-    """Exibe contratos, tarefas e projeções calculadas a partir do upload."""
+    """Exibe o painel de volumetria do dia: indicadores, comparativo e análises."""
     st.title("Volumetria", icon=":material/monitoring:")
-    st.caption(
-        "Contratos, total de tarefas e projeções da base diária enviada."
-    )
     if uploaded_file is None:
         st.info("Carregue um arquivo CSV ou XLSX na sidebar para calcular a volumetria.")
         return
@@ -1314,87 +1849,333 @@ def render_volumetria_page(uploaded_file) -> None:
     if not dates:
         st.info("O arquivo não contém datas para calcular a volumetria.")
         return
-    selected_date = cast(
-        str,
-        (
-            st.selectbox("Data da volumetria", dates, index=len(dates) - 1)
-            if len(dates) > 1
-            else dates[-1]
-        ),
-    )
+    if len(dates) > 1:
+        selected_date = cast(
+            str, st.selectbox("Data da volumetria", dates, index=len(dates) - 1)
+        )
+    else:
+        selected_date = dates[-1]
     day = data.loc[data["Data"].eq(selected_date)].copy()
 
     assets = load_asset_snapshot()
     if assets is None:
         st.warning(
-            "A Lista de Ativos não pôde ser lida; o resumo por monitor ficará "
+            "A Lista de Ativos não pôde ser lida; equipes e técnicos aparecem "
             "como “Sem cadastro”."
         )
-    else:
-        st.caption(
-            f"Equipe vinculada à [Lista de Ativos]({ASSETS_SHEET_URL}) "
-            f"(snapshot {ASSETS_FILE.name})."
-        )
     day = add_team_metadata(day, assets)
-    counts = volume_counts(day, prepared.contract_column)
-    metric_specs = [
-        ("Contratos", str(counts["Contratos"]) if prepared.contract_column else "—", "navy"),
-        ("Total de tarefas", counts["Total de tarefas"], "blue"),
-        ("Técnicos no upload", counts["Técnicos"], "green"),
+
+    classified_day = volume_status_frame(day)
+    day_orders = volume_day_orders(classified_day)
+    if day_orders.empty:
+        st.info("Nenhuma O.S. válida encontrada na data selecionada.")
+        return
+
+    overall = volume_metrics_for(day_orders, len(entity_set(classified_day, "Recurso")))
+    escalados = int(overall["technicians"])
+
+    base_label = _vol_base_label(_vol_dominant_value(classified_day, "_EquipeBase"))
+    render_vol_banner(base_label, len(classified_day))
+
+    render_vol_section_header(
+        "📈",
+        "Indicadores Gerais",
+        "CONSOLIDADO",
+        "blue",
+        "Visão consolidada da produção do dia com projeção final estimada.",
+    )
+    first_row = [
         (
-            "Projeção de contratos",
-            str(counts["Projeção contratos"]) if prepared.contract_column else "—",
+            "Total alocado",
+            format_integer(overall["total"]),
+            f"{format_integer(overall['pending'])} pendentes",
             "navy",
         ),
-        ("Projeção total de tarefas", counts["Projeção total de tarefas"], "orange"),
+        (
+            "Executadas",
+            format_integer(overall["executed"]),
+            f"Taxa: {format_percent(overall['exec_rate'])}",
+            "green",
+        ),
+        (
+            "Projeção final",
+            format_integer(overall["projection"]),
+            "Baseado na taxa atual",
+            "slate",
+        ),
+        ("Meta", _vol_target_text(), "Referência corporativa", "orange"),
     ]
-    st.caption(
-        f"Arquivo: {uploaded_file.name} · Data: {selected_date} · "
-        f"Projeção de {PROJECTED_ORDERS_PER_TECHNICIAN} O.S. por técnico, "
-        "com projeção de tarefas igual à projeção de O.S. e contratos pela proporção do upload."
+    for column, (label, value, caption, tone) in zip(st.columns(4), first_row):
+        with column:
+            render_vol_kpi(label, value, caption, tone)
+    pending_share = (
+        overall["pending"] / overall["total"] if overall["total"] else 0.0
     )
-    st.caption("Total de tarefas = O.S. distintas identificadas pelo Número da WO.")
-    for offset in (0, 3):
-        metric_columns = st.columns(3)
-        for column, (label, value, accent) in zip(
-            metric_columns, metric_specs[offset : offset + 4]
-        ):
-            with column:
-                render_totale_metric_card(
-                    label,
-                    format_integer(value) if isinstance(value, int) else value,
-                    accent=accent,
-                )
+    second_row = [
+        (
+            "Não executadas",
+            format_integer(overall["unproductive"]),
+            f"Quebra: {format_percent(overall['break_rate'])}",
+            "red",
+        ),
+        ("Baixadas", format_integer(overall["decided"]), "Exec + Não Exec", "blue"),
+        (
+            "Pendentes",
+            format_integer(overall["pending"]),
+            f"{format_percent(pending_share)} do total",
+            "slate",
+        ),
+    ]
+    for column, (label, value, caption, tone) in zip(st.columns(3), second_row):
+        with column:
+            render_vol_kpi(label, value, caption, tone)
 
-    st.subheader("Volumetria e projeção por monitor")
-    summary = volumetry_by_monitor(day, prepared.contract_column)
-    numeric_columns = [
-        "Técnicos",
-        "Total de tarefas",
-        "Projeção total de tarefas",
-    ]
-    if prepared.contract_column:
-        numeric_columns.extend(["Contratos", "Projeção contratos"])
-    render_professional_dataframe(
-        summary,
-        alt="Contratos, tarefas e projeções por monitor, com total da equipe",
-        column_config={
-            column: st.column_config.NumberColumn(column, format="localized")
-            for column in numeric_columns
-        },
-    )
-    st.download_button(
-        "Baixar volumetria",
-        data=summary.to_csv(index=False).encode("utf-8-sig"),
-        file_name="volumetria_contratos_tarefas.csv",
-        mime="text/csv",
-        icon=":material/download:",
-    )
-    if not prepared.contract_column:
-        st.warning(
-            "O upload não contém uma coluna de contrato; a volumetria e projeção "
-            "de contratos não estão disponíveis."
+    header_columns = st.columns([0.8, 0.2])
+    with header_columns[0]:
+        render_vol_section_header(
+            "👥",
+            "Escalados × Montados",
+            "COMPARATIVO",
+            "amber",
+            "Comparativo de força de trabalho e produtividade média entre técnicos "
+            "da base importada e escala fixa.",
         )
+    with header_columns[1]:
+        montados = int(
+            st.number_input(
+                "Técnicos montados (valor fixo)",
+                min_value=0,
+                step=1,
+                value=escalados,
+                key="vol_montados",
+                help="Escala fixa usada no Painel 2 do comparativo.",
+            )
+        )
+    montados_metrics = volume_metrics_for(day_orders, montados)
+    goal = PROJECTED_ORDERS_PER_TECHNICIAN
+    panel_columns = st.columns(2)
+    with panel_columns[0]:
+        render_vol_panel(
+            "green",
+            "PAINEL 1 · IMPORTAÇÃO",
+            "Técnicos Escalados",
+            escalados,
+            _vol_compare_tiles(overall, "green"),
+            _vol_panel_foot(overall["exec_per_tech"], goal, "#F59E0B"),
+        )
+    with panel_columns[1]:
+        render_vol_panel(
+            "orange",
+            "PAINEL 2 · VALOR FIXO",
+            "Técnicos Montados",
+            montados,
+            _vol_compare_tiles(montados_metrics, "orange"),
+            _vol_panel_foot(montados_metrics["exec_per_tech"], goal, "#DC2626"),
+        )
+    render_vol_diff(
+        montados - escalados,
+        montados,
+        escalados,
+        overall["exec_per_tech"],
+        montados_metrics["exec_per_tech"],
+    )
+
+    render_vol_section_header(
+        "📊",
+        "Análises Detalhadas",
+        "DETALHAMENTO",
+        "amber",
+        "Explore os dados agrupados por equipe, técnico, monitor individual ou "
+        "consulte a base filtrada.",
+    )
+    equipes = volumetry_equipes_table(classified_day, day_orders)
+    tecnicos = volumetry_technicians_table(classified_day, day_orders)
+    equipes_tab, tecnicos_tab, monitor_tab, base_tab = st.tabs(
+        [
+            ":material/groups: Equipes",
+            ":material/engineering: Técnicos (Escalados × Montados)",
+            ":material/person_search: Detalhe por Monitor",
+            ":material/table_rows: Base Consolidada",
+        ]
+    )
+
+    with equipes_tab:
+        render_vol_table_banner("👥", f"VOLUMETRIA POR EQUIPE — {selected_date}")
+        render_professional_dataframe(
+            equipes,
+            alt="Volumetria por equipe com total geral",
+            custom_style=_vol_table_style,
+            total_row_column="Monitor",
+            total_row_label="TOTAL GERAL",
+        )
+        st.download_button(
+            "Baixar Equipes",
+            data=equipes.to_csv(index=False).encode("utf-8-sig"),
+            file_name=f"volumetria_equipes_{selected_date.replace('/', '-')}.csv",
+            mime="text/csv",
+            icon=":material/download:",
+        )
+
+    with tecnicos_tab:
+        render_vol_table_banner("🔧", f"VOLUMETRIA POR TÉCNICO — {selected_date}")
+        render_professional_dataframe(
+            tecnicos,
+            alt="Volumetria por técnico com monitor e meta",
+            custom_style=_vol_table_style,
+            total_row_column="Técnico",
+            total_row_label="TOTAL GERAL",
+        )
+        st.download_button(
+            "Baixar Técnicos",
+            data=tecnicos.to_csv(index=False).encode("utf-8-sig"),
+            file_name=f"volumetria_tecnicos_{selected_date.replace('/', '-')}.csv",
+            mime="text/csv",
+            icon=":material/download:",
+        )
+
+    with monitor_tab:
+        monitor_options = [
+            str(value) for value in equipes["Monitor"] if value != "TOTAL GERAL"
+        ]
+        if not monitor_options:
+            st.info("Nenhum monitor com O.S. na data selecionada.")
+        else:
+            selected_monitor = cast(
+                str,
+                st.selectbox("Monitor", monitor_options, index=0),
+            )
+            monitor_orders = day_orders.loc[
+                day_orders["_EquipeMonitor"].eq(selected_monitor)
+            ]
+            monitor_technicians = len(
+                entity_set(
+                    classified_day.loc[
+                        classified_day["_EquipeMonitor"].eq(selected_monitor)
+                    ],
+                    "Recurso",
+                )
+            )
+            monitor_metrics = volume_metrics_for(monitor_orders, monitor_technicians)
+            render_vol_table_banner(
+                "🔍", f"DETALHE POR MONITOR — {selected_monitor} — {selected_date}"
+            )
+            monitor_first_row = [
+                (
+                    "Total alocado",
+                    format_integer(monitor_metrics["total"]),
+                    f"{format_integer(monitor_metrics['pending'])} pendentes",
+                    "navy",
+                ),
+                (
+                    "Executadas",
+                    format_integer(monitor_metrics["executed"]),
+                    f"Taxa: {format_percent(monitor_metrics['exec_rate'])}",
+                    "green",
+                ),
+                (
+                    "Não executadas",
+                    format_integer(monitor_metrics["unproductive"]),
+                    f"Quebra: {format_percent(monitor_metrics['break_rate'])}",
+                    "red",
+                ),
+                (
+                    "Projeção final",
+                    format_integer(monitor_metrics["projection"]),
+                    "Baseado na taxa atual",
+                    "slate",
+                ),
+            ]
+            for column, (label, value, caption, tone) in zip(
+                st.columns(4), monitor_first_row
+            ):
+                with column:
+                    render_vol_kpi(label, value, caption, tone)
+            monitor_second_row = [
+                (
+                    "Taxa de execução",
+                    format_percent(monitor_metrics["exec_rate"]),
+                    f"Meta {_vol_target_text()}",
+                    "blue",
+                ),
+                (
+                    "Técnicos",
+                    format_integer(monitor_metrics["technicians"]),
+                    "Na base importada",
+                    "green",
+                ),
+                (
+                    "OS/Técnico",
+                    format_decimal(monitor_metrics["orders_per_tech"]),
+                    f"Meta {goal}",
+                    "navy",
+                ),
+                (
+                    "Exec/Técnico",
+                    format_decimal(monitor_metrics["exec_per_tech"]),
+                    f"{format_integer(monitor_metrics['executed'])} executadas",
+                    "orange",
+                ),
+            ]
+            for column, (label, value, caption, tone) in zip(
+                st.columns(4), monitor_second_row
+            ):
+                with column:
+                    render_vol_kpi(label, value, caption, tone)
+            if prepared.contract_column:
+                monitor_contracts = len(
+                    entity_set(monitor_orders, prepared.contract_column)
+                )
+                st.caption(
+                    f"Contratos distintos no monitor: {format_integer(monitor_contracts)}."
+                )
+            monitor_technicians_table = tecnicos.loc[
+                tecnicos["Monitor"].eq(selected_monitor)
+            ].reset_index(drop=True)
+            render_professional_dataframe(
+                monitor_technicians_table,
+                alt=f"Volumetria dos técnicos do monitor {selected_monitor}",
+                custom_style=_vol_table_style,
+            )
+            st.download_button(
+                "Baixar técnicos do monitor",
+                data=monitor_technicians_table.to_csv(index=False).encode("utf-8-sig"),
+                file_name=(
+                    f"volumetria_monitor_{selected_monitor.replace('/', '-')}.csv"
+                ),
+                mime="text/csv",
+                icon=":material/download:",
+            )
+
+    with base_tab:
+        render_vol_table_banner("🗂️", f"BASE CONSOLIDADA — {selected_date}")
+        base_summary = (
+            f"Arquivo: {uploaded_file.name} · {format_integer(len(classified_day))} "
+            f"registros · {format_integer(overall['total'])} O.S. distintas"
+        )
+        if prepared.contract_column:
+            contracts_count = len(entity_set(day_orders, prepared.contract_column))
+            base_summary += (
+                f" · {format_integer(contracts_count)} contratos distintos"
+            )
+        st.caption(base_summary)
+        base_table = volumetry_base_table(classified_day, prepared.contract_column)
+        render_professional_dataframe(
+            base_table,
+            height=560,
+            alt="Base consolidada do dia com técnico, monitor, status e resultado",
+        )
+        st.download_button(
+            "Baixar Base Consolidada",
+            data=base_table.to_csv(index=False).encode("utf-8-sig"),
+            file_name=f"base_consolidada_{selected_date.replace('/', '-')}.csv",
+            mime="text/csv",
+            icon=":material/download:",
+        )
+        if not prepared.contract_column:
+            st.warning(
+                "O upload não contém uma coluna de contrato; a coluna Contrato "
+                "não aparece na base consolidada."
+            )
 
 
 def count_orders(
@@ -3942,7 +4723,208 @@ def aplicar_estilo_totale() -> None:
             color: var(--totale-navy);
             font-weight: 750;
         }
+        .vol-banner {
+            background: linear-gradient(135deg, #0B4DAF 0%, #012869 62%, #001B45 100%);
+            border-radius: 16px;
+            padding: 14px 22px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 10px;
+            color: #FFFFFF;
+            box-shadow: 0 14px 30px rgba(2, 20, 60, .22);
+        }
+        .vol-banner-label {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 12px;
+            font-size: .8rem;
+            letter-spacing: .12em;
+            font-weight: 800;
+            color: #BFDBFE;
+            text-transform: uppercase;
+        }
+        .vol-banner-badge {
+            background: #FFFFFF;
+            color: #012869;
+            border-radius: 999px;
+            padding: 6px 20px;
+            font-weight: 800;
+            font-size: .88rem;
+            letter-spacing: .1em;
+        }
+        .vol-banner-meta { color: #DBEAFE; font-weight: 600; font-size: .9rem; }
+        .vol-section {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 12px;
+            margin: 20px 0 0;
+        }
+        .vol-section-title {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            color: #0F2747;
+            font-size: 1.28rem;
+            font-weight: 800;
+        }
+        .vol-badge {
+            border-radius: 999px;
+            padding: 4px 14px;
+            font-size: .66rem;
+            font-weight: 800;
+            letter-spacing: .14em;
+        }
+        .vol-badge-blue { background: #DBEAFE; color: #1D4ED8; }
+        .vol-badge-amber { background: #FEF3C7; color: #B45309; }
+        .vol-caption { margin: 4px 0 10px; color: var(--totale-muted); font-size: .92rem; }
+        .vol-kpi {
+            position: relative;
+            overflow: hidden;
+            border-radius: 16px;
+            padding: 15px 18px 13px;
+            color: #FFFFFF;
+            box-shadow: 0 12px 26px rgba(2, 20, 60, .18);
+        }
+        .vol-kpi::before {
+            content: "";
+            position: absolute;
+            top: 0; left: 0; right: 0;
+            height: 3px;
+            background: var(--vol-edge, #FFFFFF);
+            opacity: .9;
+        }
+        .vol-kpi-label {
+            font-size: .72rem;
+            font-weight: 800;
+            letter-spacing: .13em;
+            text-transform: uppercase;
+            color: rgba(255, 255, 255, .8);
+        }
+        .vol-kpi-value {
+            margin-top: 7px;
+            font-size: clamp(1.7rem, 2.4vw, 2.15rem);
+            line-height: 1.05;
+            font-weight: 800;
+            font-variant-numeric: tabular-nums;
+        }
+        .vol-kpi-caption { margin-top: 6px; font-size: .8rem; color: rgba(255, 255, 255, .75); }
+        .vol-kpi-navy { background: linear-gradient(140deg, #0A48AA 0%, #012869 78%); --vol-edge: #60A5FA; }
+        .vol-kpi-green { background: linear-gradient(140deg, #0E9F6E 0%, #046C4E 80%); --vol-edge: #6EE7B7; }
+        .vol-kpi-slate { background: linear-gradient(140deg, #334155 0%, #0F172A 82%); --vol-edge: #94A3B8; }
+        .vol-kpi-orange { background: linear-gradient(140deg, #C2410C 0%, #7C2D12 82%); --vol-edge: #FDBA74; }
+        .vol-kpi-red { background: linear-gradient(140deg, #DC2626 0%, #7F1D1D 82%); --vol-edge: #FCA5A5; }
+        .vol-kpi-blue { background: linear-gradient(140deg, #2563EB 0%, #1E3A8A 82%); --vol-edge: #93C5FD; }
+        .vol-panel {
+            background: #FFFFFF;
+            border: 1px solid var(--totale-border);
+            border-radius: 18px;
+            overflow: hidden;
+            box-shadow: 0 14px 30px rgba(2, 20, 60, .13);
+        }
+        .vol-panel-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 15px 20px;
+            color: #FFFFFF;
+        }
+        .vol-panel-header-green { background: linear-gradient(135deg, #0E9F6E 0%, #046C4E 85%); }
+        .vol-panel-header-orange { background: linear-gradient(135deg, #D97706 0%, #92400E 85%); }
+        .vol-panel-identity { display: flex; align-items: center; gap: 12px; }
+        .vol-panel-dot {
+            width: 36px; height: 36px;
+            border-radius: 12px;
+            background: rgba(255, 255, 255, .18);
+            display: flex; align-items: center; justify-content: center;
+        }
+        .vol-panel-dot span { width: 14px; height: 14px; border-radius: 50%; display: block; }
+        .vol-panel-tag { font-size: .64rem; letter-spacing: .16em; font-weight: 800; opacity: .85; }
+        .vol-panel-title { margin-top: 3px; font-size: 1.12rem; font-weight: 800; }
+        .vol-panel-count { text-align: right; line-height: 1; }
+        .vol-panel-count-value { font-size: 2.5rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+        .vol-panel-count-label { margin-top: 4px; font-size: .62rem; letter-spacing: .14em; font-weight: 700; opacity: .85; }
+        .vol-panel-body {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 10px;
+            padding: 13px;
+            background: #F8FAFF;
+        }
+        .vol-tile {
+            background: #FFFFFF;
+            border: 1px solid var(--totale-border);
+            border-radius: 12px;
+            padding: 10px 10px 9px;
+            text-align: center;
+        }
+        .vol-tile-label {
+            font-size: .6rem;
+            font-weight: 800;
+            letter-spacing: .09em;
+            color: var(--totale-muted);
+            text-transform: uppercase;
+        }
+        .vol-tile-value {
+            margin-top: 4px;
+            font-size: 1.22rem;
+            font-weight: 800;
+            color: #0F2747;
+            font-variant-numeric: tabular-nums;
+        }
+        .vol-tile-value-green { color: #047857; }
+        .vol-tile-value-orange { color: #C2410C; }
+        .vol-tile-caption { margin-top: 3px; font-size: .7rem; color: #94A3B8; }
+        .vol-panel-foot {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 11px 16px 14px;
+            background: #FFFFFF;
+            border-top: 1px solid #F1F5F9;
+        }
+        .vol-foot-status { display: flex; align-items: center; gap: 6px; font-size: .86rem; font-weight: 800; white-space: nowrap; }
+        .vol-foot-status-amber { color: #B45309; }
+        .vol-foot-status-green { color: #047857; }
+        .vol-foot-track { flex: 1; height: 8px; border-radius: 999px; background: #E2E8F0; overflow: hidden; }
+        .vol-foot-track span { display: block; height: 100%; border-radius: inherit; }
+        .vol-foot-gap { font-size: .8rem; color: var(--totale-muted); white-space: nowrap; }
+        .vol-diff {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 10px 18px;
+            margin-top: 12px;
+            padding: 13px 20px;
+            background: #FFFFFF;
+            border: 1px solid var(--totale-border);
+            border-radius: 14px;
+        }
+        .vol-diff-group { display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px; }
+        .vol-diff-label { font-size: .7rem; font-weight: 800; letter-spacing: .14em; color: var(--totale-muted); }
+        .vol-diff-value { font-size: 1.08rem; font-weight: 800; color: #0F2747; }
+        .vol-diff-note { font-size: .86rem; color: var(--totale-muted); }
+        .vol-table-banner {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 10px;
+            padding: 12px 18px;
+            border-radius: 14px;
+            color: #FFFFFF;
+            background: linear-gradient(135deg, #0B4DAF 0%, #012869 66%, #001B45 100%);
+            font-size: .95rem;
+            font-weight: 800;
+            letter-spacing: .07em;
+            box-shadow: 0 10px 24px rgba(2, 20, 60, .18);
+        }
         @media (max-width: 700px) {
+            .vol-panel-body { grid-template-columns: repeat(2, minmax(0, 1fr)); }
             [data-testid="stMainBlockContainer"] { padding: .8rem .75rem 1.5rem; }
             .totale-overview-bar { align-items: flex-start; }
         }
