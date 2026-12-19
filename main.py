@@ -46,6 +46,8 @@ from atividades import (
 )
 from quebra_geral import render_quebra_geral
 
+DASHBOARD_PUBLIC_URL = "https://rota-abcdm.streamlit.app/"
+
 REQUIRED_COLUMNS = [
     "Recurso",
     "Data",
@@ -3007,12 +3009,7 @@ def render_projection_page(
             "Quebra": st.column_config.TextColumn("Quebra", width="small"),
         },
     )
-    public_url = str(st.secrets.get("dashboard_public_url", "")).strip().rstrip("/")
-    if not public_url:
-        try:
-            public_url = str(st.context.url).strip()
-        except (AttributeError, RuntimeError):
-            public_url = ""
+    public_url = DASHBOARD_PUBLIC_URL.strip().rstrip("/")
     parsed_url = urlparse(public_url)
     if parsed_url.scheme in {"http", "https"} and parsed_url.hostname not in {
         "localhost", "127.0.0.1", "0.0.0.0"
