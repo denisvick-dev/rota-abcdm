@@ -2818,23 +2818,6 @@ def render_projection_page(
         work_skill_column, "pon"
     )
 
-    type_columns = [
-        column
-        for column in (
-            "Tipo de Atividade.1",
-            "Tipo de Serviço",
-            "Tipo O.S 1",
-            "Tipo O.S.1",
-            "ATIVIDADES",
-            "QUEBRAS",
-            "PME",
-            "Habilidade de Trabalho",
-        )
-        if column in data.columns
-    ]
-    type_text = data[type_columns].fillna("").astype("string").agg(" ".join, axis=1)
-    data["_TipoNormalizado"] = type_text.map(normalize_header)
-
     dates = sorted(
         (value for value in data["Data"].unique() if str(value).strip()),
         key=lambda value: (
@@ -2908,28 +2891,30 @@ def render_projection_page(
             accent="blue",
             caption=f"Meta de quebra ≤ {target_break_percent}%",
         )
+    st.markdown(
+        f"""
+        <section class="totale-area-summary" aria-label="Áreas de atendimento">
+          <span class="totale-area-label">📍&nbsp; Quantidade de {escape(area_chip_label)} de atendimento do dia</span>
+          <strong>{areas_count}</strong>
+        </section>
+        """,
+        unsafe_allow_html=True,
+    )
     st.subheader("Produção da rota")
     st.progress(
         min(max(route_completion, 0.0), 1.0),
         text=f"{executed_contracts} {route_entity_label} executados · {unproductive_contracts} improdutivos",
     )
 
-    type_key = day_orders["_TipoNormalizado"]
     executed_adhesion = count_orders(
         day_orders,
         day_orders["_Executada"] & day_orders["_NovosDomicilios"],
     )
-    executed_slots = count_orders(
-        day_orders,
-        day_orders["_Executada"]
-        & type_key.str.contains("encaix", regex=False),
-    )
-    detail_columns = st.columns(4)
+    detail_columns = st.columns(3)
     detail_metrics = [
         ("ADESÃO (ND) executadas", executed_adhesion),
         ("O.S. improdutivas", unproductive_orders),
         ("O.S. pendentes", pending_orders),
-        ("O.S. dos encaixes", executed_slots),
     ]
     for column, (label, value) in zip(detail_columns, detail_metrics):
         with column:
@@ -3015,10 +3000,6 @@ def render_projection_page(
             "Técnicos": st.column_config.NumberColumn("Técnicos", format="localized"),
             "Quebra": st.column_config.TextColumn("Quebra", width="small"),
         },
-    )
-    st.caption(
-        f"Executadas: {executed_orders - executed_slots} sem encaixes · "
-        f"{executed_slots} encaixes · {executed_orders} no total"
     )
     st.caption(
         f"{route_entity_label.capitalize()}: {executed_contracts} executados · "
@@ -4568,6 +4549,20 @@ def aplicar_estilo_totale() -> None:
             background: linear-gradient(105deg, #012869 0%, #0A48AA 100%);
             color: #FFFFFF;
         }
+        .totale-area-summary {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+            margin: 4px 0 16px;
+            padding: 11px 18px;
+            border: 1px solid var(--totale-border);
+            border-radius: 12px;
+            background: #FFFFFF;
+            color: var(--totale-ink);
+        }
+        .totale-area-label { color: #475569; font-size: .9rem; }
+        .totale-area-summary strong { font-size: 1.8rem; line-height: 1; }
         .totale-overview-title {
             display: flex;
             align-items: center;
