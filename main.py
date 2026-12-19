@@ -16,8 +16,10 @@ import pandas as pd
 import pydeck as pdk
 import streamlit as st
 import streamlit.components.v1 as components
+from matplotlib import font_manager
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
+from matplotlib.font_manager import FontProperties
 from matplotlib.patches import FancyBboxPatch
 
 from atividades import (
@@ -52,6 +54,29 @@ from atividades import (
 from quebra_geral import render_quebra_geral
 
 DASHBOARD_PUBLIC_URL = "https://rota-abcdm.streamlit.app/"
+REPORT_FONT_DIR = Path(__file__).with_name("assets") / "fonts"
+REPORT_MONTSERRAT_REGULAR = REPORT_FONT_DIR / "Montserrat-Regular.ttf"
+REPORT_MONTSERRAT_BOLD = REPORT_FONT_DIR / "Montserrat-Bold.ttf"
+REPORT_ROBOTO_REGULAR = REPORT_FONT_DIR / "Roboto-Regular.ttf"
+REPORT_ROBOTO_BOLD = REPORT_FONT_DIR / "Roboto-Bold.ttf"
+for report_font in (
+    REPORT_MONTSERRAT_REGULAR,
+    REPORT_MONTSERRAT_BOLD,
+    REPORT_ROBOTO_REGULAR,
+    REPORT_ROBOTO_BOLD,
+):
+    if report_font.is_file():
+        font_manager.fontManager.addfont(str(report_font))
+REPORT_MONTSERRAT_FAMILY = (
+    FontProperties(fname=REPORT_MONTSERRAT_REGULAR).get_name()
+    if REPORT_MONTSERRAT_REGULAR.is_file()
+    else "DejaVu Sans"
+)
+REPORT_ROBOTO_FAMILY = (
+    FontProperties(fname=REPORT_ROBOTO_REGULAR).get_name()
+    if REPORT_ROBOTO_REGULAR.is_file()
+    else "DejaVu Sans"
+)
 
 REQUIRED_COLUMNS = [
     "Recurso",
@@ -2787,15 +2812,34 @@ def build_projection_share_image(
     monitor_rows: list[dict[str, object]],
 ) -> bytes:
     """Monta uma imagem PNG completa e legível para compartilhar pelo WhatsApp."""
-    figure = Figure(figsize=(12, 15), dpi=160, facecolor="#F3F7FB")
+    table_count = max(len(monitor_rows), 1)
+    table_row_step = min(0.038, 0.20 / table_count)
+    monitor_panel_bottom = max(0.235, 0.45 - table_row_step * table_count - 0.015)
+    footer_y = max(0.075, monitor_panel_bottom - 0.12)
+    crop_bottom = max(0.04, footer_y - 0.03)
+    figure = Figure(figsize=(14, 16 * (1 - crop_bottom)), dpi=180, facecolor="#F3F7FB")
     canvas = FigureCanvasAgg(figure)
     axis = figure.add_axes([0, 0, 1, 1])
     axis.set_xlim(0, 1)
-    axis.set_ylim(0, 1)
+    axis.set_ylim(crop_bottom, 1)
     axis.axis("off")
 
-    def text(x: float, y: float, value: str, size: float, color: str = "#172033", **kwargs) -> None:
-        axis.text(x, y, value, fontsize=size, color=color, fontfamily="DejaVu Sans", **kwargs)
+    def text(
+        x: float,
+        y: float,
+        value: str,
+        size: float,
+        color: str = "#172033",
+        family: str = "roboto",
+        **kwargs,
+    ) -> None:
+        font_family = REPORT_MONTSERRAT_FAMILY if family == "montserrat" else REPORT_ROBOTO_FAMILY
+        weight = kwargs.pop("weight", "normal")
+        axis.text(
+            x, y, value, fontsize=size, color=color,
+            fontproperties=FontProperties(family=font_family, size=size, weight=weight),
+            **kwargs,
+        )
 
     def panel(x: float, y: float, width: float, height: float, face: str = "#FFFFFF") -> None:
         axis.add_patch(
@@ -2810,8 +2854,8 @@ def build_projection_share_image(
                                   linewidth=0, facecolor="#012869"))
     axis.add_patch(FancyBboxPatch((0.025, 0.91), 0.012, 0.07, boxstyle="round,pad=0.004,rounding_size=0.01",
                                   linewidth=0, facecolor="#E87524"))
-    text(0.055, 0.948, "ACOMPANHAMENTO E PROJEÇÃO", 19, "#FFFFFF", weight="bold", va="center")
-    text(0.055, 0.925, f"{selected_date}  ·  {source_name}", 9, "#D9E6FF", va="center")
+    text(0.055, 0.948, "ACOMPANHAMENTO E PROJEÇÃO", 23, "#FFFFFF", family="montserrat", weight="bold", va="center")
+    text(0.055, 0.922, f"{selected_date}  ·  {source_name}", 12, "#D9E6FF", va="center")
 
     metric_cards = [
         ("TÉCNICOS", f"{technicians}", "na rota"),
@@ -2829,34 +2873,61 @@ def build_projection_share_image(
         x = 0.025 + column * 0.24
         y = 0.815 - row * 0.075
         panel(x, y, card_width, card_height)
-        text(x + 0.012, y + 0.046, label, 7, "#64748B", weight="bold")
-        text(x + 0.012, y + 0.025, value, 15, "#012869", weight="bold")
-        text(x + 0.012, y + 0.009, caption, 7, "#64748B")
+        text(x + 0.012, y + 0.046, label, 10, "#64748B", family="montserrat", weight="bold")
+        text(x + 0.012, y + 0.025, value, 21, "#012869", family="montserrat", weight="bold")
+        text(x + 0.012, y + 0.009, caption, 9, "#64748B")
 
-    panel(0.025, 0.56, 0.95, 0.145)
-    text(0.05, 0.68, "QUEBRA POR TIPO DE SERVIÇO", 12, "#012869", weight="bold")
-    category_y = 0.635
+    panel(0.025, 0.54, 0.95, 0.165)
+    text(0.05, 0.68, "QUEBRA POR TIPO DE SERVIÇO", 15, "#012869", family="montserrat", weight="bold")
+    legend_items = [("#0A48AA", "Executadas"), ("#F37C04", "Improdutivas"), ("#CBD5E1", "Pendentes")]
+    legend_x = 0.58
+    for color, label in legend_items:
+        axis.add_patch(FancyBboxPatch((legend_x, 0.674), 0.012, 0.009, boxstyle="round,pad=0.001,rounding_size=0.002",
+                                      linewidth=0, facecolor=color))
+        text(legend_x + 0.017, 0.679, label, 8, "#64748B", va="center")
+        legend_x += 0.12
+    max_category_total = max((int(category["total"]) for category in category_rows), default=1) or 1
+    category_y = 0.65
     for category in category_rows:
         title = str(category["title"])
         rate = float(category["rate"])
+        done = int(category["executed"])
         broken = int(category["unproductive"])
         amount = int(category["total"])
-        text(0.05, category_y, title, 9, "#344054", weight="bold")
-        text(0.55, category_y, f"{rate:.1%}".replace(".", ","), 10, "#E87524", weight="bold")
-        text(0.69, category_y, f"{broken} improdutivas de {amount} O.S.", 8, "#64748B")
-        category_y -= 0.035
+        pending_count = max(amount - done - broken, 0)
+        text(0.05, category_y, title, 11, "#344054", family="montserrat", weight="bold")
+        bar_x, bar_y, bar_max_width, bar_height = 0.37, category_y - 0.012, 0.30, 0.014
+        full_width = bar_max_width * amount / max_category_total
+        segment_x = bar_x
+        for count, color in ((done, "#0A48AA"), (broken, "#F37C04"), (pending_count, "#CBD5E1")):
+            segment_width = full_width * count / amount if amount else 0
+            if segment_width:
+                axis.add_patch(FancyBboxPatch((segment_x, bar_y), segment_width, bar_height,
+                                              boxstyle="round,pad=0.001,rounding_size=0.004",
+                                              linewidth=0, facecolor=color))
+                segment_x += segment_width
+        text(0.71, category_y, f"{rate:.1%}".replace(".", ","), 12, "#E87524", family="montserrat", weight="bold")
+        text(0.82, category_y, f"{broken} improdutivas · {amount} O.S.", 9, "#64748B")
+        category_y -= 0.04
 
-    panel(0.025, 0.205, 0.95, 0.33)
-    text(0.05, 0.51, "RESUMO COMPLETO POR MONITOR", 12, "#012869", weight="bold")
+    panel(0.025, monitor_panel_bottom, 0.95, 0.535 - monitor_panel_bottom)
+    text(0.05, 0.51, "RESUMO COMPLETO POR MONITOR", 15, "#012869", family="montserrat", weight="bold")
+    axis.add_patch(FancyBboxPatch((0.045, 0.466), 0.91, 0.027, boxstyle="round,pad=0.002,rounding_size=0.004",
+                                  linewidth=0, facecolor="#EAF0F7"))
     headers = [(0.05, "MONITOR"), (0.31, "TÉC."), (0.38, "MÉDIA"), (0.47, "ROTA"),
                (0.55, "PROJ."), (0.63, "EXEC."), (0.70, "ADESÃO"), (0.78, "IMPROD."),
                (0.85, "PEND."), (0.92, "QUEBRA")]
     for x, label in headers:
-        text(x, 0.48, label, 6.5, "#64748B", weight="bold")
-    row_y = 0.455
-    row_step = min(0.038, 0.27 / max(len(monitor_rows), 1))
-    for row in monitor_rows:
-        text(0.05, row_y, str(row["Monitor"])[:30], 7, "#172033", weight="bold")
+        text(x, 0.48, label, 8.5, "#475569", family="montserrat", weight="bold")
+    row_y = 0.45
+    row_step = table_row_step
+    table_font_size = max(7.5, min(10, 80 / max(len(monitor_rows), 1)))
+    for row_index, row in enumerate(monitor_rows):
+        if row_index % 2:
+            axis.add_patch(FancyBboxPatch((0.045, row_y - 0.01), 0.91, row_step,
+                                          boxstyle="round,pad=0.001,rounding_size=0.002",
+                                          linewidth=0, facecolor="#F8FAFD"))
+        text(0.05, row_y, str(row["Monitor"])[:30], table_font_size, "#172033", family="montserrat", weight="bold")
         values = [
             (0.31, str(row["Técnicos"])),
             (0.38, str(row["Média O.S./técnico"])),
@@ -2869,14 +2940,15 @@ def build_projection_share_image(
             (0.92, str(row["Quebra"])),
         ]
         for x, value in values:
-            text(x, row_y, value, 7, "#344054")
-        text(0.05, row_y - 0.015, f"Quebra: {row['Quebra']}", 6.5, "#E87524")
+            value_color = "#E87524" if x == 0.92 else "#344054"
+            text(x, row_y, value, table_font_size, value_color, weight="bold" if x == 0.92 else "normal")
+        axis.plot([0.045, 0.955], [row_y - 0.012, row_y - 0.012], color="#E2E8F0", linewidth=0.45)
         row_y -= row_step
 
-    panel(0.025, 0.075, 0.95, 0.095, "#E8EEF5")
-    text(0.05, 0.14, f"{route_entity_label.capitalize()}: {executed_contracts} executados · {unproductive_contracts} improdutivos", 9, "#344054")
-    text(0.05, 0.115, f"Acesse o painel completo: {DASHBOARD_PUBLIC_URL}", 8, "#012869", weight="bold")
-    text(0.05, 0.09, "Retornos, cancelados, suspensos e não concluídos não entram nos indicadores.", 7, "#64748B")
+    panel(0.025, footer_y, 0.95, 0.095, "#E8EEF5")
+    text(0.05, footer_y + 0.065, f"{route_entity_label.capitalize()}: {executed_contracts} executados · {unproductive_contracts} improdutivos", 11, "#344054")
+    text(0.05, footer_y + 0.04, f"Acesse o painel completo: {DASHBOARD_PUBLIC_URL}", 10, "#012869", family="montserrat", weight="bold")
+    text(0.05, footer_y + 0.015, "Retornos, cancelados, suspensos e não concluídos não entram nos indicadores.", 9, "#64748B")
 
     output = BytesIO()
     canvas.print_png(output)
@@ -2889,7 +2961,7 @@ def render_native_image_share(image_bytes: bytes, share_text: str, share_url: st
     message_b64 = base64.b64encode(share_text.encode("utf-8")).decode("ascii")
     title = base64.b64encode("Dashboard ABCDM".encode("utf-8")).decode("ascii")
     html = f"""
-    <div style="font-family:Arial,sans-serif">
+    <div style="font-family:Roboto,Arial,sans-serif">
       <button id="share" style="width:100%;height:48px;border:0;border-radius:9px;background:#012869;
         color:#fff;font-size:15px;font-weight:700;cursor:pointer">
         📤 Enviar imagem pelo WhatsApp
@@ -3117,6 +3189,7 @@ def render_projection_page(
             {
                 "title": title,
                 "rate": category_rate,
+                "executed": category_executed,
                 "unproductive": category_unproductive,
                 "total": count_orders(category_rows),
             }
@@ -4726,7 +4799,10 @@ def aplicar_estilo_totale() -> None:
             --totale-surface: #FFFFFF;
             --totale-page: #F3F6FB;
         }
-        [data-testid="stAppViewContainer"] { background: var(--totale-page); }
+        [data-testid="stAppViewContainer"] { background: var(--totale-page); font-family: "Roboto", sans-serif; font-size: 17px; }
+        [data-testid="stSidebar"] { font-family: "Roboto", sans-serif; }
+        h1, h2, h3, h4, h5, h6, [data-testid="stMetricValue"] { font-family: "Montserrat", sans-serif; }
+        [data-testid="stMarkdownContainer"] p, [data-testid="stCaptionContainer"] { font-size: 1.02rem; }
         [data-testid="stMainBlockContainer"] {
             padding-top: 1.35rem;
             padding-bottom: 2rem;
@@ -4825,7 +4901,7 @@ def aplicar_estilo_totale() -> None:
             background: #FFFFFF;
             color: var(--totale-ink);
         }
-        .totale-area-label { color: #475569; font-size: .9rem; }
+        .totale-area-label { color: #475569; font-size: 1rem; }
         .totale-area-summary strong { font-size: 1.8rem; line-height: 1; }
         .totale-overview-title {
             display: flex;
@@ -4845,7 +4921,7 @@ def aplicar_estilo_totale() -> None:
             background: #FFFFFF;
             color: var(--totale-navy);
             padding: 4px 10px;
-            font-size: .75rem;
+            font-size: .85rem;
             font-weight: 700;
             white-space: nowrap;
         }
@@ -4881,7 +4957,7 @@ def aplicar_estilo_totale() -> None:
         .totale-kpi-label {
             min-height: 38px;
             color: var(--totale-muted);
-            font-size: .78rem;
+            font-size: .9rem;
             line-height: 1.25;
             font-weight: 750;
             letter-spacing: .045em;
@@ -4897,7 +4973,7 @@ def aplicar_estilo_totale() -> None:
         .totale-kpi-caption {
             margin-top: 8px;
             color: var(--totale-muted);
-            font-size: .78rem;
+            font-size: .88rem;
             line-height: 1.25;
         }
         .totale-kpi-card-accent-navy { --totale-accent: #012869; --totale-accent-soft: rgba(1,40,105,.12); }
@@ -4944,7 +5020,7 @@ def aplicar_estilo_totale() -> None:
             border-radius: 999px;
             background: var(--break-soft);
             color: var(--break-accent);
-            font-size: .62rem;
+            font-size: .74rem;
             line-height: 1.2;
             font-weight: 800;
             letter-spacing: .055em;
@@ -4976,7 +5052,7 @@ def aplicar_estilo_totale() -> None:
             gap: 4px;
             margin-top: 12px;
             color: var(--totale-muted);
-            font-size: .76rem;
+            font-size: .88rem;
             line-height: 1.35;
         }
         .totale-break-card-caption strong {
@@ -5000,7 +5076,7 @@ def aplicar_estilo_totale() -> None:
             align-items: center;
             flex-wrap: wrap;
             gap: 12px;
-            font-size: .8rem;
+            font-size: .9rem;
             letter-spacing: .12em;
             font-weight: 800;
             color: #BFDBFE;
@@ -5034,7 +5110,7 @@ def aplicar_estilo_totale() -> None:
         .vol-badge {
             border-radius: 999px;
             padding: 4px 14px;
-            font-size: .66rem;
+            font-size: .76rem;
             font-weight: 800;
             letter-spacing: .14em;
         }
@@ -5058,7 +5134,7 @@ def aplicar_estilo_totale() -> None:
             opacity: .9;
         }
         .vol-kpi-label {
-            font-size: .72rem;
+            font-size: .84rem;
             font-weight: 800;
             letter-spacing: .13em;
             text-transform: uppercase;
@@ -5071,7 +5147,7 @@ def aplicar_estilo_totale() -> None:
             font-weight: 800;
             font-variant-numeric: tabular-nums;
         }
-        .vol-kpi-caption { margin-top: 6px; font-size: .8rem; color: rgba(255, 255, 255, .75); }
+        .vol-kpi-caption { margin-top: 6px; font-size: .9rem; color: rgba(255, 255, 255, .75); }
         .vol-kpi-navy { background: linear-gradient(140deg, #0A48AA 0%, #012869 78%); --vol-edge: #60A5FA; }
         .vol-kpi-green { background: linear-gradient(140deg, #0E9F6E 0%, #046C4E 80%); --vol-edge: #6EE7B7; }
         .vol-kpi-slate { background: linear-gradient(140deg, #334155 0%, #0F172A 82%); --vol-edge: #94A3B8; }
@@ -5103,11 +5179,11 @@ def aplicar_estilo_totale() -> None:
             display: flex; align-items: center; justify-content: center;
         }
         .vol-panel-dot span { width: 14px; height: 14px; border-radius: 50%; display: block; }
-        .vol-panel-tag { font-size: .64rem; letter-spacing: .16em; font-weight: 800; opacity: .85; }
+        .vol-panel-tag { font-size: .76rem; letter-spacing: .16em; font-weight: 800; opacity: .85; }
         .vol-panel-title { margin-top: 3px; font-size: 1.12rem; font-weight: 800; }
         .vol-panel-count { text-align: right; line-height: 1; }
         .vol-panel-count-value { font-size: 2.5rem; font-weight: 800; font-variant-numeric: tabular-nums; }
-        .vol-panel-count-label { margin-top: 4px; font-size: .62rem; letter-spacing: .14em; font-weight: 700; opacity: .85; }
+        .vol-panel-count-label { margin-top: 4px; font-size: .74rem; letter-spacing: .14em; font-weight: 700; opacity: .85; }
         .vol-panel-body {
             display: grid;
             grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -5123,7 +5199,7 @@ def aplicar_estilo_totale() -> None:
             text-align: center;
         }
         .vol-tile-label {
-            font-size: .6rem;
+            font-size: .72rem;
             font-weight: 800;
             letter-spacing: .09em;
             color: var(--totale-muted);
@@ -5138,7 +5214,7 @@ def aplicar_estilo_totale() -> None:
         }
         .vol-tile-value-green { color: #047857; }
         .vol-tile-value-orange { color: #C2410C; }
-        .vol-tile-caption { margin-top: 3px; font-size: .7rem; color: #94A3B8; }
+        .vol-tile-caption { margin-top: 3px; font-size: .82rem; color: #94A3B8; }
         .vol-panel-foot {
             display: flex;
             align-items: center;
@@ -5152,7 +5228,7 @@ def aplicar_estilo_totale() -> None:
         .vol-foot-status-green { color: #047857; }
         .vol-foot-track { flex: 1; height: 8px; border-radius: 999px; background: #E2E8F0; overflow: hidden; }
         .vol-foot-track span { display: block; height: 100%; border-radius: inherit; }
-        .vol-foot-gap { font-size: .8rem; color: var(--totale-muted); white-space: nowrap; }
+        .vol-foot-gap { font-size: .9rem; color: var(--totale-muted); white-space: nowrap; }
         .vol-diff {
             display: flex;
             align-items: center;
@@ -5166,7 +5242,7 @@ def aplicar_estilo_totale() -> None:
             border-radius: 14px;
         }
         .vol-diff-group { display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px; }
-        .vol-diff-label { font-size: .7rem; font-weight: 800; letter-spacing: .14em; color: var(--totale-muted); }
+        .vol-diff-label { font-size: .8rem; font-weight: 800; letter-spacing: .14em; color: var(--totale-muted); }
         .vol-diff-value { font-size: 1.08rem; font-weight: 800; color: #0F2747; }
         .vol-diff-note { font-size: .86rem; color: var(--totale-muted); }
         .vol-table-banner {
