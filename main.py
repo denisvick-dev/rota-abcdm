@@ -76,6 +76,26 @@ REPORT_ROBOTO_FAMILY = (
     if REPORT_ROBOTO_REGULAR.is_file()
     else "DejaVu Sans"
 )
+PORTAL_FONT_THEMES = {
+    "Moderna e Executiva": {
+        "heading": "Manrope",
+        "body": "Inter",
+        "mono": "JetBrains Mono",
+        "google_fonts": "Manrope:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700",
+    },
+    "Clássica e Limpa": {
+        "heading": "Plus Jakarta Sans",
+        "body": "DM Sans",
+        "mono": "Fira Code",
+        "google_fonts": "Plus+Jakarta+Sans:wght@400;500;600;700;800&family=DM+Sans:wght@400;500;600;700&family=Fira+Code:wght@400;500;600;700",
+    },
+    "Sóbria e Institucional": {
+        "heading": "Montserrat",
+        "body": "Open Sans",
+        "mono": "Roboto Mono",
+        "google_fonts": "Montserrat:wght@400;500;600;700;800&family=Open+Sans:wght@400;500;600;700&family=Roboto+Mono:wght@400;500;600;700",
+    },
+}
 
 REQUIRED_COLUMNS = [
     "Recurso",
@@ -4805,8 +4825,24 @@ def render_totale_break_card(
     )
 
 
-def aplicar_estilo_totale() -> None:
-    """Usa o sistema visual TOTALE: azul-marinho, laranja e cartões leves."""
+def aplicar_estilo_totale(font_theme_name: str) -> None:
+    """Aplica identidade TOTALE e a combinação tipográfica escolhida."""
+    font_theme = PORTAL_FONT_THEMES.get(
+        font_theme_name, PORTAL_FONT_THEMES["Moderna e Executiva"]
+    )
+    st.markdown(
+        f"""
+        <style>
+        @import url("https://fonts.googleapis.com/css2?family={font_theme['google_fonts']}&display=swap");
+        :root {{
+            --portal-heading-font: "{font_theme['heading']}";
+            --portal-body-font: "{font_theme['body']}";
+            --portal-mono-font: "{font_theme['mono']}";
+        }}
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
     st.markdown(
         """
         <style>
@@ -4823,11 +4859,16 @@ def aplicar_estilo_totale() -> None:
         }
         [data-testid="stAppViewContainer"] {
             background: radial-gradient(circle at 96% 4%, rgba(10,72,170,.09), transparent 27%), var(--totale-page);
-            font-family: "Roboto", sans-serif;
+            font-family: var(--portal-body-font), sans-serif;
             font-size: 17px;
         }
-        [data-testid="stSidebar"] { font-family: "Roboto", sans-serif; }
-        h1, h2, h3, h4, h5, h6, [data-testid="stMetricValue"] { font-family: "Montserrat", sans-serif; }
+        [data-testid="stSidebar"], [data-testid="stWidgetLabel"], button, input, textarea, select {
+            font-family: var(--portal-body-font), sans-serif;
+        }
+        h1, h2, h3, h4, h5, h6 { font-family: var(--portal-heading-font), sans-serif; }
+        [data-testid="stMetricValue"], .totale-kpi-value, .vol-kpi-value, .vol-tile-value,
+        code, pre, kbd { font-family: var(--portal-mono-font), monospace; font-variant-numeric: tabular-nums; }
+        [data-testid="stDataFrame"], [data-testid="stTable"] { font-family: var(--portal-body-font), sans-serif; }
         [data-testid="stMarkdownContainer"] p, [data-testid="stCaptionContainer"] { font-size: 1.02rem; }
         [data-testid="stMainBlockContainer"] {
             padding-top: 1.35rem;
@@ -5364,11 +5405,18 @@ def main() -> None:
         page_icon=":material/assignment:",
         layout="wide",
     )
-    aplicar_estilo_totale()
-
     with st.sidebar:
         st.header("Painel ABCDM", icon=":material/dashboard:")
         st.caption("Navegação operacional")
+        font_theme_name = st.selectbox(
+            "Tipografia do portal",
+            list(PORTAL_FONT_THEMES),
+            index=0,
+            key="portal_font_theme",
+            help="Aplica a combinação escolhida a títulos, textos, tabelas e indicadores numéricos.",
+        )
+
+    aplicar_estilo_totale(font_theme_name)
 
     selected_page = st.sidebar.radio(
         "Navegação",
