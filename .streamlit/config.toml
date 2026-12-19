@@ -16,8 +16,8 @@ chartCategoricalColors = ["#012869", "#F37C04", "#0A48AA", "#047857", "#64748B",
 dataframeHeaderBackgroundColor = "#012869"
 dataframeHeaderTextColor = "#FFFFFF"
 dataframeBorderColor = "#D7E1EE"
-font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
-headingFont = "Manrope:https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap"
+font = "Roboto:https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600;700&display=swap"
+headingFont = "Montserrat:https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&display=swap"
 
 [theme.sidebar]
 backgroundColor = "#012869"
