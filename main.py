@@ -1,5 +1,6 @@
 from datetime import datetime
 from io import BytesIO
+import base64
 from html import escape
 from math import cos, log2, radians, sqrt
 from pathlib import Path
@@ -14,6 +15,10 @@ from openpyxl.utils.exceptions import InvalidFileException
 import pandas as pd
 import pydeck as pdk
 import streamlit as st
+import streamlit.components.v1 as components
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.figure import Figure
+from matplotlib.patches import FancyBboxPatch
 
 from atividades import (
     ASSET_FLAG_COLUMN,
@@ -2760,6 +2765,173 @@ def technician_monitor_lookup() -> dict[str, str]:
     return lookup
 
 
+def build_projection_share_image(
+    *,
+    selected_date: str,
+    source_name: str,
+    technicians: int,
+    areas: int,
+    total_orders: int,
+    completion: float,
+    projection: int,
+    executed: int,
+    adhesion: int,
+    unproductive: int,
+    pending: int,
+    break_rate_value: float,
+    target_break_percent: int,
+    route_entity_label: str,
+    executed_contracts: int,
+    unproductive_contracts: int,
+    category_rows: list[dict[str, object]],
+    monitor_rows: list[dict[str, object]],
+) -> bytes:
+    """Monta uma imagem PNG completa e legível para compartilhar pelo WhatsApp."""
+    figure = Figure(figsize=(12, 15), dpi=160, facecolor="#F3F7FB")
+    canvas = FigureCanvasAgg(figure)
+    axis = figure.add_axes([0, 0, 1, 1])
+    axis.set_xlim(0, 1)
+    axis.set_ylim(0, 1)
+    axis.axis("off")
+
+    def text(x: float, y: float, value: str, size: float, color: str = "#172033", **kwargs) -> None:
+        axis.text(x, y, value, fontsize=size, color=color, fontfamily="DejaVu Sans", **kwargs)
+
+    def panel(x: float, y: float, width: float, height: float, face: str = "#FFFFFF") -> None:
+        axis.add_patch(
+            FancyBboxPatch(
+                (x, y), width, height,
+                boxstyle="round,pad=0.008,rounding_size=0.012",
+                linewidth=0.8, edgecolor="#D7E0EA", facecolor=face,
+            )
+        )
+
+    axis.add_patch(FancyBboxPatch((0.025, 0.91), 0.95, 0.07, boxstyle="round,pad=0.01,rounding_size=0.02",
+                                  linewidth=0, facecolor="#012869"))
+    axis.add_patch(FancyBboxPatch((0.025, 0.91), 0.012, 0.07, boxstyle="round,pad=0.004,rounding_size=0.01",
+                                  linewidth=0, facecolor="#E87524"))
+    text(0.055, 0.948, "ACOMPANHAMENTO E PROJEÇÃO", 19, "#FFFFFF", weight="bold", va="center")
+    text(0.055, 0.925, f"{selected_date}  ·  {source_name}", 9, "#D9E6FF", va="center")
+
+    metric_cards = [
+        ("TÉCNICOS", f"{technicians}", "na rota"),
+        ("ROTA CONCLUÍDA", f"{completion:.1%}".replace(".", ","), f"{executed} de {total_orders} O.S."),
+        ("PROJEÇÃO", f"{projection}", "O.S. executadas"),
+        ("ÁREAS", f"{areas}", "atendidas no dia"),
+        ("ADESÕES (ND)", f"{adhesion}", "executadas"),
+        ("IMPRODUTIVAS", f"{unproductive}", f"quebra {break_rate_value:.1%}".replace(".", ",")),
+        ("PENDENTES", f"{pending}", "O.S. em aberto"),
+        ("META DE QUEBRA", f"≤ {target_break_percent}%", "referência"),
+    ]
+    card_width, card_height = 0.225, 0.063
+    for index, (label, value, caption) in enumerate(metric_cards):
+        row, column = divmod(index, 4)
+        x = 0.025 + column * 0.24
+        y = 0.815 - row * 0.075
+        panel(x, y, card_width, card_height)
+        text(x + 0.012, y + 0.046, label, 7, "#64748B", weight="bold")
+        text(x + 0.012, y + 0.025, value, 15, "#012869", weight="bold")
+        text(x + 0.012, y + 0.009, caption, 7, "#64748B")
+
+    panel(0.025, 0.56, 0.95, 0.145)
+    text(0.05, 0.68, "QUEBRA POR TIPO DE SERVIÇO", 12, "#012869", weight="bold")
+    category_y = 0.635
+    for category in category_rows:
+        title = str(category["title"])
+        rate = float(category["rate"])
+        broken = int(category["unproductive"])
+        amount = int(category["total"])
+        text(0.05, category_y, title, 9, "#344054", weight="bold")
+        text(0.55, category_y, f"{rate:.1%}".replace(".", ","), 10, "#E87524", weight="bold")
+        text(0.69, category_y, f"{broken} improdutivas de {amount} O.S.", 8, "#64748B")
+        category_y -= 0.035
+
+    panel(0.025, 0.205, 0.95, 0.33)
+    text(0.05, 0.51, "RESUMO COMPLETO POR MONITOR", 12, "#012869", weight="bold")
+    headers = [(0.05, "MONITOR"), (0.31, "TÉC."), (0.38, "MÉDIA"), (0.47, "ROTA"),
+               (0.55, "PROJ."), (0.63, "EXEC."), (0.70, "ADESÃO"), (0.78, "IMPROD."),
+               (0.85, "PEND."), (0.92, "QUEBRA")]
+    for x, label in headers:
+        text(x, 0.48, label, 6.5, "#64748B", weight="bold")
+    row_y = 0.455
+    row_step = min(0.038, 0.27 / max(len(monitor_rows), 1))
+    for row in monitor_rows:
+        text(0.05, row_y, str(row["Monitor"])[:30], 7, "#172033", weight="bold")
+        values = [
+            (0.31, str(row["Técnicos"])),
+            (0.38, str(row["Média O.S./técnico"])),
+            (0.47, str(row["Rota concluída"])),
+            (0.55, str(row["Projeção O.S."])),
+            (0.63, str(row["O.S. executadas"])),
+            (0.70, str(row["ADESÃO (ND) executadas"])),
+            (0.78, str(row["O.S. improdutivas"])),
+            (0.85, str(row["O.S. pendentes"])),
+            (0.92, str(row["Quebra"])),
+        ]
+        for x, value in values:
+            text(x, row_y, value, 7, "#344054")
+        text(0.05, row_y - 0.015, f"Quebra: {row['Quebra']}", 6.5, "#E87524")
+        row_y -= row_step
+
+    panel(0.025, 0.075, 0.95, 0.095, "#E8EEF5")
+    text(0.05, 0.14, f"{route_entity_label.capitalize()}: {executed_contracts} executados · {unproductive_contracts} improdutivos", 9, "#344054")
+    text(0.05, 0.115, f"Acesse o painel completo: {DASHBOARD_PUBLIC_URL}", 8, "#012869", weight="bold")
+    text(0.05, 0.09, "Retornos, cancelados, suspensos e não concluídos não entram nos indicadores.", 7, "#64748B")
+
+    output = BytesIO()
+    canvas.print_png(output)
+    return output.getvalue()
+
+
+def render_native_image_share(image_bytes: bytes, share_text: str, share_url: str) -> None:
+    """Invoca o compartilhamento nativo do navegador anexando o PNG como arquivo."""
+    image_b64 = base64.b64encode(image_bytes).decode("ascii")
+    message_b64 = base64.b64encode(share_text.encode("utf-8")).decode("ascii")
+    title = base64.b64encode("Dashboard ABCDM".encode("utf-8")).decode("ascii")
+    html = f"""
+    <div style="font-family:Arial,sans-serif">
+      <button id="share" style="width:100%;height:48px;border:0;border-radius:9px;background:#012869;
+        color:#fff;font-size:15px;font-weight:700;cursor:pointer">
+        📤 Enviar imagem pelo WhatsApp
+      </button>
+      <div id="fallback" style="display:none;margin-top:8px;font-size:12px;color:#475569">
+        Este navegador não permite anexar arquivos pelo compartilhamento direto.
+        Baixe a imagem e anexe-a manualmente. <a href="{escape(share_url, quote=True)}" target="_blank"
+        rel="noopener" style="color:#012869">Abrir WhatsApp com o resumo</a>.
+      </div>
+      <div id="status" role="status" style="margin-top:6px;font-size:12px;color:#475569"></div>
+    </div>
+    <script>
+      const imageData = atob("{image_b64}");
+      const imageBytes = Uint8Array.from(imageData, character => character.charCodeAt(0));
+      const reportFile = new File([imageBytes], "dashboard_rota.png", {{ type: "image/png" }});
+      const message = new TextDecoder().decode(Uint8Array.from(atob("{message_b64}"), c => c.charCodeAt(0)));
+      const title = new TextDecoder().decode(Uint8Array.from(atob("{title}"), c => c.charCodeAt(0)));
+      const shareButton = document.getElementById("share");
+      const status = document.getElementById("status");
+      const fallback = document.getElementById("fallback");
+      if (!(navigator.share && navigator.canShare && navigator.canShare({{ files: [reportFile] }}))) {{
+        shareButton.disabled = true;
+        shareButton.style.opacity = "0.55";
+        shareButton.style.cursor = "not-allowed";
+        fallback.style.display = "block";
+      }}
+      shareButton.addEventListener("click", async () => {{
+        try {{
+          await navigator.share({{ files: [reportFile], title, text: message }});
+          status.textContent = "Imagem enviada ao menu de compartilhamento. Escolha WhatsApp para anexá-la à conversa.";
+        }} catch (error) {{
+          if (error.name !== "AbortError") {{
+            status.textContent = "Não foi possível abrir o compartilhamento. Baixe a imagem e anexe-a manualmente.";
+            fallback.style.display = "block";
+          }}
+        }}
+      }});
+    </script>
+    """
+    components.html(html, height=86, scrolling=False)
+
+
 def render_projection_page(
     activities: pd.DataFrame,
     contract_column: str | None,
@@ -2933,7 +3105,7 @@ def render_projection_page(
         ("Quebra de migração", "_Migracao", "blue"),
     ]
     category_columns = st.columns(3)
-    category_summary: list[str] = []
+    category_summary: list[dict[str, object]] = []
     for column, (title, category_column, accent) in zip(category_columns, category_specs):
         category_mask = day_orders[category_column].fillna(False)
         category_rows = day_orders.loc[category_mask]
@@ -2942,8 +3114,12 @@ def render_projection_page(
         denominator = category_executed + category_unproductive
         category_rate = category_unproductive / denominator if denominator else 0.0
         category_summary.append(
-            f"{title}: quebra {category_rate:.1%} · {category_unproductive} improdutivas / "
-            f"{count_orders(category_rows)} O.S."
+            {
+                "title": title,
+                "rate": category_rate,
+                "unproductive": category_unproductive,
+                "total": count_orders(category_rows),
+            }
         )
         with column:
             render_totale_break_card(
@@ -3010,6 +3186,26 @@ def render_projection_page(
         },
     )
     public_url = DASHBOARD_PUBLIC_URL.strip().rstrip("/")
+    report_image = build_projection_share_image(
+        selected_date=selected_date,
+        source_name=source_name,
+        technicians=technician_count,
+        areas=areas_count,
+        total_orders=total_orders,
+        completion=route_completion,
+        projection=projected_orders,
+        executed=executed_orders,
+        adhesion=executed_adhesion,
+        unproductive=unproductive_orders,
+        pending=pending_orders,
+        break_rate_value=overall_break,
+        target_break_percent=target_break_percent,
+        route_entity_label=route_entity_label,
+        executed_contracts=executed_contracts,
+        unproductive_contracts=unproductive_contracts,
+        category_rows=category_summary,
+        monitor_rows=monitor_rows,
+    )
     parsed_url = urlparse(public_url)
     if parsed_url.scheme in {"http", "https"} and parsed_url.hostname not in {
         "localhost", "127.0.0.1", "0.0.0.0"
@@ -3035,13 +3231,34 @@ def render_projection_page(
             f"Quebra geral: {overall_break:.1%} · Meta de quebra: até {target_break_percent}%\n"
             f"{route_entity_label.capitalize()}: {executed_contracts} executados · "
             f"{unproductive_contracts} improdutivos\n\n"
-            f"QUEBRA POR TIPO DE SERVIÇO\n" + "\n".join(category_summary) + "\n\n"
+            f"QUEBRA POR TIPO DE SERVIÇO\n"
+            + "\n".join(
+                f"{category['title']}: quebra {float(category['rate']):.1%} · "
+                f"{category['unproductive']} improdutivas / {category['total']} O.S."
+                for category in category_summary
+            )
+            + "\n\n"
             f"RESUMO COMPLETO POR MONITOR\n{monitor_summary}\n\n"
             f"Acessar dashboard completo: {public_url}\n"
             "Retornos, cancelados, suspensos e não concluídos ficam fora dos indicadores."
         )
         share_url = "https://wa.me/?" + urlencode({"text": share_text})
-        st.link_button("Compartilhar dashboard completo no WhatsApp", share_url, icon=":material/share:")
+        share_columns = st.columns([1, 1])
+        with share_columns[0]:
+            render_native_image_share(report_image, share_text, share_url)
+        with share_columns[1]:
+            st.download_button(
+                "Baixar imagem completa do dashboard",
+                data=report_image,
+                file_name=f"dashboard_rota_{selected_date.replace('/', '-')}.png",
+                mime="image/png",
+                icon=":material/download:",
+                use_container_width=True,
+            )
+        st.caption(
+            "No celular, o compartilhamento nativo anexa o PNG: escolha WhatsApp e depois a conversa. "
+            "O navegador ainda exige sua confirmação antes de enviar."
+        )
     else:
         st.info(
             "Para compartilhar o dashboard completo pelo WhatsApp, configure "
