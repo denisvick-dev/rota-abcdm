@@ -15,7 +15,6 @@ from openpyxl.utils.exceptions import InvalidFileException
 import pandas as pd
 import pydeck as pdk
 import streamlit as st
-import streamlit.components.v1 as components
 from matplotlib import font_manager
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
@@ -2024,16 +2023,13 @@ def render_volumetria_page(uploaded_file) -> None:
     )
     equipes = volumetry_equipes_table(classified_day, day_orders)
     tecnicos = volumetry_technicians_table(classified_day, day_orders)
-    equipes_tab, tecnicos_tab, monitor_tab, base_tab = st.tabs(
-        [
-            ":material/groups: Equipes",
-            ":material/engineering: Técnicos (Escalados × Montados)",
-            ":material/person_search: Detalhe por Monitor",
-            ":material/table_rows: Base Consolidada",
-        ]
+    selected_detail = st.selectbox(
+        "Escolha o detalhamento",
+        ["Equipes", "Técnicos", "Detalhe por monitor", "Base consolidada"],
+        key="volumetria_detail_view",
     )
 
-    with equipes_tab:
+    if selected_detail == "Equipes":
         render_vol_table_banner("👥", f"VOLUMETRIA POR EQUIPE — {selected_date}")
         render_professional_dataframe(
             equipes,
@@ -2050,7 +2046,7 @@ def render_volumetria_page(uploaded_file) -> None:
             icon=":material/download:",
         )
 
-    with tecnicos_tab:
+    elif selected_detail == "Técnicos":
         render_vol_table_banner("🔧", f"VOLUMETRIA POR TÉCNICO — {selected_date}")
         render_professional_dataframe(
             tecnicos,
@@ -2067,7 +2063,7 @@ def render_volumetria_page(uploaded_file) -> None:
             icon=":material/download:",
         )
 
-    with monitor_tab:
+    elif selected_detail == "Detalhe por monitor":
         monitor_options = [
             str(value) for value in equipes["Monitor"] if value != "TOTAL GERAL"
         ]
@@ -2180,7 +2176,7 @@ def render_volumetria_page(uploaded_file) -> None:
                 icon=":material/download:",
             )
 
-    with base_tab:
+    else:
         render_vol_table_banner("🗂️", f"BASE CONSOLIDADA — {selected_date}")
         base_summary = (
             f"Arquivo: {uploaded_file.name} · {format_integer(len(classified_day))} "
@@ -2814,7 +2810,7 @@ def build_projection_share_image(
     """Monta uma imagem PNG completa e legível para compartilhar pelo WhatsApp."""
     table_count = max(len(monitor_rows), 1)
     table_row_step = min(0.038, 0.20 / table_count)
-    monitor_panel_bottom = max(0.235, 0.45 - table_row_step * table_count - 0.015)
+    monitor_panel_bottom = max(0.235, 0.45 - table_row_step * (table_count - 1) - 0.035)
     footer_y = max(0.075, monitor_panel_bottom - 0.12)
     crop_bottom = max(0.04, footer_y - 0.03)
     figure = Figure(figsize=(14, 16 * (1 - crop_bottom)), dpi=180, facecolor="#F3F7FB")
@@ -2841,12 +2837,19 @@ def build_projection_share_image(
             **kwargs,
         )
 
-    def panel(x: float, y: float, width: float, height: float, face: str = "#FFFFFF") -> None:
+    def panel(
+        x: float,
+        y: float,
+        width: float,
+        height: float,
+        face: str = "#FFFFFF",
+        edge: str = "#D7E0EA",
+    ) -> None:
         axis.add_patch(
             FancyBboxPatch(
                 (x, y), width, height,
                 boxstyle="round,pad=0.008,rounding_size=0.012",
-                linewidth=0.8, edgecolor="#D7E0EA", facecolor=face,
+                linewidth=0.8, edgecolor=edge, facecolor=face,
             )
         )
 
@@ -2856,6 +2859,9 @@ def build_projection_share_image(
                                   linewidth=0, facecolor="#E87524"))
     text(0.055, 0.948, "ACOMPANHAMENTO E PROJEÇÃO", 23, "#FFFFFF", family="montserrat", weight="bold", va="center")
     text(0.055, 0.922, f"{selected_date}  ·  {source_name}", 12, "#D9E6FF", va="center")
+    axis.add_patch(FancyBboxPatch((0.82, 0.936), 0.13, 0.026, boxstyle="round,pad=0.004,rounding_size=0.009",
+                                  linewidth=0, facecolor="#0A48AA"))
+    text(0.835, 0.949, "TOTALE  •  ABCDM", 8.5, "#FFFFFF", family="montserrat", weight="bold", va="center")
 
     metric_cards = [
         ("TÉCNICOS", f"{technicians}", "na rota"),
@@ -2867,15 +2873,25 @@ def build_projection_share_image(
         ("PENDENTES", f"{pending}", "O.S. em aberto"),
         ("META DE QUEBRA", f"≤ {target_break_percent}%", "referência"),
     ]
+    metric_palette = [
+        ("#0A48AA", "#EEF4FF"), ("#07805D", "#ECFDF5"),
+        ("#E87524", "#FFF5EB"), ("#2563EB", "#EFF6FF"),
+        ("#0F766E", "#E6FFFB"), ("#D04F32", "#FFF1EC"),
+        ("#58677D", "#F1F5F9"), ("#6D4CC3", "#F5F3FF"),
+    ]
     card_width, card_height = 0.225, 0.063
     for index, (label, value, caption) in enumerate(metric_cards):
         row, column = divmod(index, 4)
         x = 0.025 + column * 0.24
         y = 0.815 - row * 0.075
-        panel(x, y, card_width, card_height)
-        text(x + 0.012, y + 0.046, label, 10, "#64748B", family="montserrat", weight="bold")
-        text(x + 0.012, y + 0.025, value, 21, "#012869", family="montserrat", weight="bold")
-        text(x + 0.012, y + 0.009, caption, 9, "#64748B")
+        accent, tint = metric_palette[index]
+        panel(x, y, card_width, card_height, face=tint, edge=accent)
+        axis.add_patch(FancyBboxPatch((x + 0.006, y + 0.008), 0.006, card_height - 0.016,
+                                      boxstyle="round,pad=0.001,rounding_size=0.003",
+                                      linewidth=0, facecolor=accent))
+        text(x + 0.02, y + 0.046, label, 10, "#536277", family="montserrat", weight="bold")
+        text(x + 0.02, y + 0.025, value, 21, accent, family="montserrat", weight="bold")
+        text(x + 0.02, y + 0.009, caption, 9, "#64748B")
 
     panel(0.025, 0.54, 0.95, 0.165)
     text(0.05, 0.68, "QUEBRA POR TIPO DE SERVIÇO", 15, "#012869", family="montserrat", weight="bold")
@@ -2913,12 +2929,14 @@ def build_projection_share_image(
     panel(0.025, monitor_panel_bottom, 0.95, 0.535 - monitor_panel_bottom)
     text(0.05, 0.51, "RESUMO COMPLETO POR MONITOR", 15, "#012869", family="montserrat", weight="bold")
     axis.add_patch(FancyBboxPatch((0.045, 0.466), 0.91, 0.027, boxstyle="round,pad=0.002,rounding_size=0.004",
-                                  linewidth=0, facecolor="#EAF0F7"))
+                                  linewidth=0, facecolor="#012869"))
+    axis.add_patch(FancyBboxPatch((0.045, 0.463), 0.91, 0.003, boxstyle="round,pad=0.001,rounding_size=0.001",
+                                  linewidth=0, facecolor="#F37C04"))
     headers = [(0.05, "MONITOR"), (0.31, "TÉC."), (0.38, "MÉDIA"), (0.47, "ROTA"),
                (0.55, "PROJ."), (0.63, "EXEC."), (0.70, "ADESÃO"), (0.78, "IMPROD."),
                (0.85, "PEND."), (0.92, "QUEBRA")]
     for x, label in headers:
-        text(x, 0.48, label, 8.5, "#475569", family="montserrat", weight="bold")
+        text(x, 0.48, label, 8.5, "#FFFFFF", family="montserrat", weight="bold")
     row_y = 0.45
     row_step = table_row_step
     table_font_size = max(7.5, min(10, 80 / max(len(monitor_rows), 1)))
@@ -2945,10 +2963,10 @@ def build_projection_share_image(
         axis.plot([0.045, 0.955], [row_y - 0.012, row_y - 0.012], color="#E2E8F0", linewidth=0.45)
         row_y -= row_step
 
-    panel(0.025, footer_y, 0.95, 0.095, "#E8EEF5")
-    text(0.05, footer_y + 0.065, f"{route_entity_label.capitalize()}: {executed_contracts} executados · {unproductive_contracts} improdutivos", 11, "#344054")
-    text(0.05, footer_y + 0.04, f"Acesse o painel completo: {DASHBOARD_PUBLIC_URL}", 10, "#012869", family="montserrat", weight="bold")
-    text(0.05, footer_y + 0.015, "Retornos, cancelados, suspensos e não concluídos não entram nos indicadores.", 9, "#64748B")
+    panel(0.025, footer_y, 0.95, 0.095, "#082F70", edge="#0A48AA")
+    text(0.05, footer_y + 0.065, f"{route_entity_label.capitalize()}: {executed_contracts} executados · {unproductive_contracts} improdutivos", 11, "#FFFFFF", family="montserrat", weight="bold")
+    text(0.05, footer_y + 0.04, f"Acesse o painel completo: {DASHBOARD_PUBLIC_URL}", 10, "#FDBA74", family="montserrat", weight="bold")
+    text(0.05, footer_y + 0.015, "Retornos, cancelados, suspensos e não concluídos não entram nos indicadores.", 9, "#DBEAFE")
 
     output = BytesIO()
     canvas.print_png(output)
@@ -3001,7 +3019,7 @@ def render_native_image_share(image_bytes: bytes, share_text: str, share_url: st
       }});
     </script>
     """
-    components.html(html, height=86, scrolling=False)
+    st.iframe(html, width="stretch", height=86, alt="Botão de compartilhamento nativo da imagem do dashboard")
 
 
 def render_projection_page(
@@ -4486,8 +4504,12 @@ def render_reincidencia_quebras(activities: pd.DataFrame) -> None:
     else:
         st.info("Sem motivos de quebra no recorte.")
 
-    tab_contract, tab_address = st.tabs(["Reincidência por contrato", "Reincidência por endereço"])
-    with tab_contract:
+    reincidence_view = st.selectbox(
+        "Tipo de reincidência",
+        ["Por contrato", "Por endereço"],
+        key="break_reincidence_view",
+    )
+    if reincidence_view == "Por contrato":
         if reinc_contract.empty:
             st.info("Sem coluna de contrato ou sem dados para reincidência por contrato.")
         else:
@@ -4510,7 +4532,7 @@ def render_reincidencia_quebras(activities: pd.DataFrame) -> None:
                     },
                     alt="Reincidência por contrato",
                 )
-    with tab_address:
+    else:
         if reinc_address.empty:
             st.info("Sem endereço/cidade para reincidência.")
         else:
@@ -4799,7 +4821,11 @@ def aplicar_estilo_totale() -> None:
             --totale-surface: #FFFFFF;
             --totale-page: #F3F6FB;
         }
-        [data-testid="stAppViewContainer"] { background: var(--totale-page); font-family: "Roboto", sans-serif; font-size: 17px; }
+        [data-testid="stAppViewContainer"] {
+            background: radial-gradient(circle at 96% 4%, rgba(10,72,170,.09), transparent 27%), var(--totale-page);
+            font-family: "Roboto", sans-serif;
+            font-size: 17px;
+        }
         [data-testid="stSidebar"] { font-family: "Roboto", sans-serif; }
         h1, h2, h3, h4, h5, h6, [data-testid="stMetricValue"] { font-family: "Montserrat", sans-serif; }
         [data-testid="stMarkdownContainer"] p, [data-testid="stCaptionContainer"] { font-size: 1.02rem; }
@@ -4809,9 +4835,26 @@ def aplicar_estilo_totale() -> None:
             max-width: 1560px;
         }
         h1, h2, h3 { color: var(--totale-navy); }
+        h1 {
+            position: relative;
+            padding-bottom: .48rem;
+            margin-bottom: .7rem;
+        }
+        h1::after {
+            content: "";
+            position: absolute;
+            left: 0;
+            bottom: 0;
+            width: 72px;
+            height: 4px;
+            border-radius: 999px;
+            background: linear-gradient(90deg, var(--totale-orange), #FBBF24);
+        }
+        h2 { margin-top: 1rem; }
         [data-testid="stMetric"] {
             background: var(--totale-surface);
             border: 1px solid var(--totale-border);
+            border-left: 4px solid var(--totale-orange);
             border-radius: 12px;
             padding: 13px 16px;
             box-shadow: 0 2px 8px rgba(1, 40, 105, .045);
@@ -4831,7 +4874,23 @@ def aplicar_estilo_totale() -> None:
             color: var(--totale-navy);
             font-weight: 650;
         }
-        [data-testid="stDownloadButton"] button:hover { border-color: var(--totale-navy); color: var(--totale-navy); }
+        [data-testid="stDownloadButton"] button:hover { border-color: var(--totale-navy); color: var(--totale-navy); background: #FFF7ED; }
+        [data-testid="stBaseButton-primary"] {
+            border: 1px solid var(--totale-navy);
+            border-radius: 10px;
+            background: linear-gradient(110deg, #0A48AA, #012869);
+            box-shadow: 0 4px 12px rgba(1, 40, 105, .18);
+            font-weight: 700;
+            transition: transform .15s ease, box-shadow .15s ease, background .15s ease;
+        }
+        [data-testid="stBaseButton-primary"]:hover {
+            background: linear-gradient(110deg, #F37C04, #D95F00);
+            border-color: #D95F00;
+            transform: translateY(-1px);
+            box-shadow: 0 6px 16px rgba(217, 95, 0, .2);
+        }
+        [data-testid="stDataFrame"] { box-shadow: 0 6px 18px rgba(1, 40, 105, .06); }
+        [data-testid="stExpander"] { border-radius: 12px; border-color: var(--totale-border); }
         [data-testid="stSidebar"] {
             background: var(--totale-navy);
             border-right: 1px solid rgba(255,255,255,.12);
@@ -5461,59 +5520,48 @@ def main() -> None:
             ]
         )
         with executive_tab:
-            control_tab, summary_tab, cities_tab, management_tab = st.tabs(
-                [
-                    ":material/monitor_heart: Torre de controle",
-                    ":material/dashboard: Visão geral",
-                    ":material/location_city: Desempenho por cidade",
-                    ":material/description: Resumo para gestão",
-                ]
+            executive_view = st.selectbox(
+                "Painel executivo",
+                ["Torre de controle", "Visão geral", "Desempenho por cidade", "Resumo para gestão"],
+                key="activities_executive_view",
             )
-            with control_tab:
+            if executive_view == "Torre de controle":
                 render_torre_controle_dia(filtered)
-            with summary_tab:
+            elif executive_view == "Visão geral":
                 render_overview(filtered)
-            with cities_tab:
+            elif executive_view == "Desempenho por cidade":
                 render_cities(filtered)
-            with management_tab:
-                render_management_summary(
-                    filtered, uploaded_file.name, report_filters
-                )
+            else:
+                render_management_summary(filtered, uploaded_file.name, report_filters)
 
         with team_tab:
-            goal_tab, capacity_tab, productivity_tab, balance_tab = st.tabs(
-                [
-                    ":material/track_changes: Produtividade x meta",
-                    ":material/insights: Capacidade x demanda",
-                    ":material/person_analytics: Produtividade por técnico",
-                    ":material/balance: Carga e equilíbrio",
-                ]
+            team_view = st.selectbox(
+                "Painel de equipe",
+                ["Produtividade x meta", "Capacidade x demanda", "Produtividade por técnico", "Carga e equilíbrio"],
+                key="activities_team_view",
             )
-            with goal_tab:
+            if team_view == "Produtividade x meta":
                 render_produtividade_meta(filtered)
-            with capacity_tab:
+            elif team_view == "Capacidade x demanda":
                 render_capacidade_demanda(filtered)
-            with productivity_tab:
+            elif team_view == "Produtividade por técnico":
                 render_technicians(filtered)
-            with balance_tab:
+            else:
                 render_team_load(filtered)
 
         with operations_tab:
-            breaks_tab, reincidence_tab, demand_tab, activity_list_tab = st.tabs(
-                [
-                    ":material/report_problem: Quebras e motivos",
-                    ":material/repeat: Reincidência de quebra",
-                    ":material/schedule: Demanda por horário",
-                    ":material/table_rows: Lista de O.S.",
-                ]
+            operations_view = st.selectbox(
+                "Painel operacional",
+                ["Quebras e motivos", "Reincidência de quebra", "Demanda por horário", "Lista de O.S."],
+                key="activities_operations_view",
             )
-            with breaks_tab:
+            if operations_view == "Quebras e motivos":
                 render_break_dashboard(filtered)
-            with reincidence_tab:
+            elif operations_view == "Reincidência de quebra":
                 render_reincidencia_quebras(filtered)
-            with demand_tab:
+            elif operations_view == "Demanda por horário":
                 render_demand_heatmap(filtered)
-            with activity_list_tab:
+            else:
                 render_activity_list(filtered, show_date, contract_column, baixa_column)
 
 
