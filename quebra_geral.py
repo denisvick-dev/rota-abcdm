@@ -894,16 +894,12 @@ def render_analise_detalhada(df: pd.DataFrame) -> None:
             st.warning("O esperado é: otimista ≤ base ≤ pessimista.")
         probabilidade = st.slider("Conversão da projeção personalizada (%)", 0, 100, 30, step=5, key="quebra_prob_personalizada") / 100
 
-    abas = st.tabs(
-        [
-            ":material/trending_up: Projeções",
-            ":material/tune: Projeção personalizada",
-            ":material/leaderboard: Rankings",
-            ":material/insights: Causas raiz",
-            ":material/inventory: Backoffice",
-        ]
+    selected_detail = st.selectbox(
+        "Detalhamento da análise",
+        ["Projeções", "Projeção personalizada", "Rankings", "Causas raiz", "Backoffice"],
+        key="quebra_detalhamento_view",
     )
-    with abas[0]:
+    if selected_detail == "Projeções":
         for grupo in ("Monitor", "Técnico"):
             coluna = DIMENSOES[grupo]
             cenarios = tabela_cenarios(df, coluna, p_otimista, p_base, p_pessimista, minimo_alocacao)
@@ -916,7 +912,7 @@ def render_analise_detalhada(df: pd.DataFrame) -> None:
         st.caption(
             "A probabilidade aqui é a chance de o pendente virar quebra: otimista = menor quebra futura."
         )
-    with abas[1]:
+    elif selected_detail == "Projeção personalizada":
         colunas = st.columns(2)
         with colunas[0]:
             grupo = st.selectbox(
@@ -945,7 +941,7 @@ def render_analise_detalhada(df: pd.DataFrame) -> None:
                 "Conversão média necessária",
                 format_percent(float(tabela["Conversão Necessária"].mean())),
             )
-    with abas[2]:
+    elif selected_detail == "Rankings":
         for grupo in ("Técnico", "Monitor", "Cidade"):
             tabela = motivos_por_dimensao(df, grupo, top_n=LIMITE_LINHAS_GRAFICO)
             render_tabela(
@@ -953,7 +949,7 @@ def render_analise_detalhada(df: pd.DataFrame) -> None:
                 f"Ranking por {grupo.lower()}",
                 "Ordenado pelas tarefas não executadas.",
             )
-    with abas[3]:
+    elif selected_detail == "Causas raiz":
         pareto = causa_raiz(df, top_n=LIMITE_LINHAS_GRAFICO)
         if pareto.empty:
             st.info("Nenhuma tarefa não executada neste recorte.")
@@ -986,7 +982,7 @@ def render_analise_detalhada(df: pd.DataFrame) -> None:
                 icon=":material/download:",
                 key="quebra_download_pareto",
             )
-    with abas[4]:
+    else:
         fila = fila_backoffice(df)
         render_tabela(
             fila,

@@ -422,14 +422,13 @@ if colunas_dias:
 st.divider()
 
 # --- ABAS PRINCIPAIS ---
-aba_grade, aba_resumo = st.tabs(
-    [
-        f"Grade diária — {aba_selecionada}",
-        "Resumo por técnico",
-    ]
+visao_diario = st.selectbox(
+    "Visão do diário",
+    [f"Grade diária — {aba_selecionada}", "Resumo por técnico"],
+    key="diario_visao_principal",
 )
 
-with aba_grade:
+if visao_diario == f"Grade diária — {aba_selecionada}":
     st.info(
         "Clique diretamente em qualquer célula de data para abrir o pop-up de preenchimento.",
         icon=":material/touch_app:",
@@ -516,7 +515,7 @@ with aba_grade:
         else:
             st.toast("Selecione uma coluna de data (ex: 1/dez., 2/dez.) para editar o status.", icon="ℹ️")
 
-with aba_resumo:
+else:
     df_longo = df_filtrado.melt(
         id_vars=colunas_fixas,
         value_vars=colunas_dias,
