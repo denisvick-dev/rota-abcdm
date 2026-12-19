@@ -7,6 +7,7 @@ import re
 from runpy import run_path
 from typing import Any, Callable, NamedTuple, cast
 import unicodedata
+from urllib.parse import urlencode, urlparse
 from zipfile import BadZipFile
 
 from openpyxl.utils.exceptions import InvalidFileException
@@ -2930,6 +2931,7 @@ def render_projection_page(
         ("Quebra de migração", "_Migracao", "blue"),
     ]
     category_columns = st.columns(3)
+    category_summary: list[str] = []
     for column, (title, category_column, accent) in zip(category_columns, category_specs):
         category_mask = day_orders[category_column].fillna(False)
         category_rows = day_orders.loc[category_mask]
@@ -2937,6 +2939,10 @@ def render_projection_page(
         category_unproductive = count_orders(category_rows, category_rows["_Improdutiva"])
         denominator = category_executed + category_unproductive
         category_rate = category_unproductive / denominator if denominator else 0.0
+        category_summary.append(
+            f"{title}: quebra {category_rate:.1%} · {category_unproductive} improdutivas / "
+            f"{count_orders(category_rows)} O.S."
+        )
         with column:
             render_totale_break_card(
                 title,
@@ -3001,6 +3007,50 @@ def render_projection_page(
             "Quebra": st.column_config.TextColumn("Quebra", width="small"),
         },
     )
+    public_url = str(st.secrets.get("dashboard_public_url", "")).strip().rstrip("/")
+    if not public_url:
+        try:
+            public_url = str(st.context.url).strip()
+        except (AttributeError, RuntimeError):
+            public_url = ""
+    parsed_url = urlparse(public_url)
+    if parsed_url.scheme in {"http", "https"} and parsed_url.hostname not in {
+        "localhost", "127.0.0.1", "0.0.0.0"
+    }:
+        monitor_summary = "\n".join(
+            f"• {row['Monitor']}: {row['Técnicos']} técnicos · "
+            f"projeção {row['Projeção O.S.']} · média {row['Média O.S./técnico']} O.S./técnico · "
+            f"rota {row['Rota concluída']} · executadas {row['O.S. executadas']} · "
+            f"adesões {row['ADESÃO (ND) executadas']} · improdutivas {row['O.S. improdutivas']} · "
+            f"pendentes {row['O.S. pendentes']} · quebra {row['Quebra']}"
+            for row in monitor_rows
+        )
+        share_text = (
+            f"📊 ACOMPANHAMENTO E PROJEÇÃO — {selected_date}\n"
+            f"Fonte: {source_name}\n\n"
+            f"RESUMO DA ROTA\n"
+            f"Técnicos: {technician_count} · Áreas atendidas: {areas_count}\n"
+            f"O.S. na rota: {total_orders} · Rota concluída: {route_completion:.1%}\n"
+            f"Projeção de O.S. executadas: {projected_orders} "
+            f"(média prevista {projected_average:.1f} por técnico)\n"
+            f"Executadas: {executed_orders} · Adesões (ND): {executed_adhesion} · "
+            f"Improdutivas: {unproductive_orders} · Pendentes: {pending_orders}\n"
+            f"Quebra geral: {overall_break:.1%} · Meta de quebra: até {target_break_percent}%\n"
+            f"{route_entity_label.capitalize()}: {executed_contracts} executados · "
+            f"{unproductive_contracts} improdutivos\n\n"
+            f"QUEBRA POR TIPO DE SERVIÇO\n" + "\n".join(category_summary) + "\n\n"
+            f"RESUMO COMPLETO POR MONITOR\n{monitor_summary}\n\n"
+            f"Acessar dashboard completo: {public_url}\n"
+            "Retornos, cancelados, suspensos e não concluídos ficam fora dos indicadores."
+        )
+        share_url = "https://wa.me/?" + urlencode({"text": share_text})
+        st.link_button("Compartilhar dashboard completo no WhatsApp", share_url, icon=":material/share:")
+    else:
+        st.info(
+            "Para compartilhar o dashboard completo pelo WhatsApp, configure "
+            "`dashboard_public_url` em `.streamlit/secrets.toml` com o endereço "
+            "público do painel."
+        )
     st.caption(
         f"{route_entity_label.capitalize()}: {executed_contracts} executados · "
         f"{unproductive_contracts} improdutivos"
