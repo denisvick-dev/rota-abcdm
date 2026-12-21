@@ -216,9 +216,9 @@ def test_motivos_por_dimensao_ignora_vazios_e_calcula_taxa():
     assert np.isclose(tabela["Taxa de quebra"].sum(), 2 / 5 + 1 / 4)
 
 
-def test_pagina_esta_na_navegacao_do_painel():
+def test_quebra_geral_esta_na_pagina_de_atividades():
     fonte = (ROOT / "main.py").read_text(encoding="utf-8")
-    assert '"Quebra Geral"' in fonte
+    assert '":material/report_problem: Quebra geral"' in fonte
     assert "from quebra_geral import render_quebra_geral" in fonte
     assert "render_quebra_geral(" in fonte
     assert SLA_QUEBRA_MAXIMA == 0.20

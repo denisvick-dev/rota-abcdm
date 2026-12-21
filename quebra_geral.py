@@ -76,7 +76,6 @@ COLUNAS_PCT = (
     "Acumulado",
     "Conversão",
 )
-_SECOES = ("Resumo executivo", "Análise detalhada", "Auditoria")
 
 
 # ── Preparação da base ─────────────────────────────────────────────────────
@@ -894,112 +893,112 @@ def render_analise_detalhada(df: pd.DataFrame) -> None:
             st.warning("O esperado é: otimista ≤ base ≤ pessimista.")
         probabilidade = st.slider("Conversão da projeção personalizada (%)", 0, 100, 30, step=5, key="quebra_prob_personalizada") / 100
 
-    selected_detail = st.selectbox(
-        "Detalhamento da análise",
-        ["Projeções", "Projeção personalizada", "Rankings", "Causas raiz", "Backoffice"],
-        key="quebra_detalhamento_view",
-    )
-    if selected_detail == "Projeções":
-        for grupo in ("Monitor", "Técnico"):
-            coluna = DIMENSOES[grupo]
-            cenarios = tabela_cenarios(df, coluna, p_otimista, p_base, p_pessimista, minimo_alocacao)
-            tabela = cenarios.rename(columns={coluna: grupo})
-            render_tabela(
-                tabela,
-                f"Projeção por {grupo.lower()}",
-                "Pendentes convertem conforme o cenário; a projeção é a quebra esperada no fechamento.",
-            )
-        st.caption(
-            "A probabilidade aqui é a chance de o pendente virar quebra: otimista = menor quebra futura."
-        )
-    elif selected_detail == "Projeção personalizada":
-        colunas = st.columns(2)
-        with colunas[0]:
-            grupo = st.selectbox(
-                "Agrupar por",
-                list(DIMENSOES),
-                key="quebra_grupo_personalizada",
-            )
-        with colunas[1]:
-            st.metric("Meta de quebra", format_percent(SLA_QUEBRA_MAXIMA))
-        tabela = projetar(df, probabilidade, DIMENSOES[grupo], minimo_alocacao)
+    # Padrão Resumo + Detalhe: os cinco detalhamentos empilham sem seletor.
+    st.subheader("Projeções")
+    for grupo in ("Monitor", "Técnico"):
+        coluna = DIMENSOES[grupo]
+        cenarios = tabela_cenarios(df, coluna, p_otimista, p_base, p_pessimista, minimo_alocacao)
+        tabela = cenarios.rename(columns={coluna: grupo})
         render_tabela(
             tabela,
             f"Projeção por {grupo.lower()}",
-            "Conversão necessária = quanto do pendente precisa executar para ficar na meta.",
+            "Pendentes convertem conforme o cenário; a projeção é a quebra esperada no fechamento.",
         )
-        if not tabela.empty:
-            total = len(tabela)
-            dentro = int(tabela["Status Meta"].eq("Dentro da meta").sum())
-            atencao = int(tabela["Status Meta"].eq("Atenção").sum())
-            critico = int(total - dentro - atencao)
-            colunas_kpi = st.columns(4)
-            colunas_kpi[0].metric("Dentro da meta", f"{dentro} ({dentro / total:.0%})")
-            colunas_kpi[1].metric("Atenção", f"{atencao} ({atencao / total:.0%})")
-            colunas_kpi[2].metric("Crítico", f"{critico} ({critico / total:.0%})")
-            colunas_kpi[3].metric(
-                "Conversão média necessária",
-                format_percent(float(tabela["Conversão Necessária"].mean())),
-            )
-    elif selected_detail == "Rankings":
-        for grupo in ("Técnico", "Monitor", "Cidade"):
-            tabela = motivos_por_dimensao(df, grupo, top_n=LIMITE_LINHAS_GRAFICO)
-            render_tabela(
-                tabela,
-                f"Ranking por {grupo.lower()}",
-                "Ordenado pelas tarefas não executadas.",
-            )
-    elif selected_detail == "Causas raiz":
-        pareto = causa_raiz(df, top_n=LIMITE_LINHAS_GRAFICO)
-        if pareto.empty:
-            st.info("Nenhuma tarefa não executada neste recorte.")
-        else:
-            render_grafico_barras(
-                pareto,
-                "Motivo de Baixa",
-                "Pareto de motivos de quebra",
-                [
-                    {
-                        "name": "Tarefas (O.S.) não executadas",
-                        "type": "bar",
-                        "data": pareto["Tarefas"].astype(int).tolist(),
-                        "barMaxWidth": 26,
-                        "itemStyle": {"color": "#012869", "borderRadius": [0, 6, 6, 0]},
-                        "label": {"show": True, "position": "right", "color": "#012869"},
-                    }
-                ],
-            )
-            render_tabela(
-                pareto,
-                "Pareto de motivos",
-                "Percentual sobre todas as tarefas não executadas do recorte.",
-            )
-            st.download_button(
-                "Baixar causas raiz (CSV)",
-                data=pareto.to_csv(index=False, decimal=",").encode("utf-8-sig"),
-                file_name="causas_raiz_quebra.csv",
-                mime="text/csv",
-                icon=":material/download:",
-                key="quebra_download_pareto",
-            )
-    else:
-        fila = fila_backoffice(df)
+    st.caption(
+        "A probabilidade aqui é a chance de o pendente virar quebra: otimista = menor quebra futura."
+    )
+    st.divider()
+    st.subheader("Projeção personalizada")
+    colunas = st.columns(2)
+    with colunas[0]:
+        grupo = st.selectbox(
+            "Agrupar por",
+            list(DIMENSOES),
+            key="quebra_grupo_personalizada",
+        )
+    with colunas[1]:
+        st.metric("Meta de quebra", format_percent(SLA_QUEBRA_MAXIMA))
+    tabela = projetar(df, probabilidade, DIMENSOES[grupo], minimo_alocacao)
+    render_tabela(
+        tabela,
+        f"Projeção por {grupo.lower()}",
+        "Conversão necessária = quanto do pendente precisa executar para ficar na meta.",
+    )
+    if not tabela.empty:
+        total = len(tabela)
+        dentro = int(tabela["Status Meta"].eq("Dentro da meta").sum())
+        atencao = int(tabela["Status Meta"].eq("Atenção").sum())
+        critico = int(total - dentro - atencao)
+        colunas_kpi = st.columns(4)
+        colunas_kpi[0].metric("Dentro da meta", f"{dentro} ({dentro / total:.0%})")
+        colunas_kpi[1].metric("Atenção", f"{atencao} ({atencao / total:.0%})")
+        colunas_kpi[2].metric("Crítico", f"{critico} ({critico / total:.0%})")
+        colunas_kpi[3].metric(
+            "Conversão média necessária",
+            format_percent(float(tabela["Conversão Necessária"].mean())),
+        )
+    st.divider()
+    st.subheader("Rankings")
+    for grupo in ("Técnico", "Monitor", "Cidade"):
+        tabela = motivos_por_dimensao(df, grupo, top_n=LIMITE_LINHAS_GRAFICO)
         render_tabela(
-            fila,
-            "Fila priorizada",
-            "Tudo em tarefas (O.S.). Prioridade = 2 × não executadas + 1 × pendentes. "
-            "Crítico ≥ 20 · Alta ≥ 10 · Média ≥ 5.",
-            colunas_percentuais=(),
+            tabela,
+            f"Ranking por {grupo.lower()}",
+            "Ordenado pelas tarefas não executadas.",
         )
-        if not fila.empty:
-            st.download_button(
-                "Baixar fila (CSV)",
-                data=fila.to_csv(index=False, decimal=",").encode("utf-8-sig"),
-                file_name="fila_backoffice_quebra.csv",
-                mime="text/csv",
-                icon=":material/download:",
-                key="quebra_download_fila",
-            )
+    st.divider()
+    st.subheader("Causas raiz")
+    pareto = causa_raiz(df, top_n=LIMITE_LINHAS_GRAFICO)
+    if pareto.empty:
+        st.info("Nenhuma tarefa não executada neste recorte.")
+    else:
+        render_grafico_barras(
+            pareto,
+            "Motivo de Baixa",
+            "Pareto de motivos de quebra",
+            [
+                {
+                    "name": "Tarefas (O.S.) não executadas",
+                    "type": "bar",
+                    "data": pareto["Tarefas"].astype(int).tolist(),
+                    "barMaxWidth": 26,
+                    "itemStyle": {"color": "#012869", "borderRadius": [0, 6, 6, 0]},
+                    "label": {"show": True, "position": "right", "color": "#012869"},
+                }
+            ],
+        )
+        render_tabela(
+            pareto,
+            "Pareto de motivos",
+            "Percentual sobre todas as tarefas não executadas do recorte.",
+        )
+        st.download_button(
+            "Baixar causas raiz (CSV)",
+            data=pareto.to_csv(index=False, decimal=",").encode("utf-8-sig"),
+            file_name="causas_raiz_quebra.csv",
+            mime="text/csv",
+            icon=":material/download:",
+            key="quebra_download_pareto",
+        )
+    st.divider()
+    st.subheader("Backoffice")
+    fila = fila_backoffice(df)
+    render_tabela(
+        fila,
+        "Fila priorizada",
+        "Tudo em tarefas (O.S.). Prioridade = 2 × não executadas + 1 × pendentes. "
+        "Crítico ≥ 20 · Alta ≥ 10 · Média ≥ 5.",
+        colunas_percentuais=(),
+    )
+    if not fila.empty:
+        st.download_button(
+            "Baixar fila (CSV)",
+            data=fila.to_csv(index=False, decimal=",").encode("utf-8-sig"),
+            file_name="fila_backoffice_quebra.csv",
+            mime="text/csv",
+            icon=":material/download:",
+            key="quebra_download_fila",
+        )
 
 
 def render_auditoria(df: pd.DataFrame, source_name: str) -> None:
@@ -1139,18 +1138,19 @@ def render_quebra_geral(
         with coluna:
             render_cartao(rotulo, valor, acento)
 
-    secao = st.radio(
-        "Navegação",
-        list(_SECOES),
-        horizontal=True,
-        key="quebra_geral_secao",
+    # Padrão Resumo + Detalhe: a aba Resumo concentra a matriz executiva;
+    # a aba Detalhe empilha a análise e a auditoria sem seletor.
+    resumo_tab, detalhe_tab = st.tabs(
+        [
+            ":material/analytics: Resumo",
+            ":material/groups: Detalhe",
+        ]
     )
-    st.divider()
-    if secao == "Resumo executivo":
+    with resumo_tab:
         render_resumo_executivo(base)
-    elif secao == "Análise detalhada":
+    with detalhe_tab:
         render_analise_detalhada(base)
-    else:
+        st.divider()
         render_auditoria(base, source_name)
         conferencia = conferencia_status(base)
         if not conferencia.empty:

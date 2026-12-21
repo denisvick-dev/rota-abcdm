@@ -1857,9 +1857,11 @@ def render_vol_table_banner(icon: str, title: str) -> None:
     )
 
 
-def render_volumetria_page(uploaded_file) -> None:
+def render_volumetria_page(uploaded_file, resumo_tab=None, detalhe_tab=None) -> None:
     """Exibe o painel de volumetria do dia: indicadores, comparativo e análises."""
-    st.title("Volumetria", icon=":material/monitoring:")
+    abas_externas = resumo_tab is not None and detalhe_tab is not None
+    if not abas_externas:
+        st.title("Volumetria", icon=":material/monitoring:")
     if uploaded_file is None:
         st.info("Carregue um arquivo CSV ou XLSX na sidebar para calcular a volumetria.")
         return
@@ -1928,128 +1930,132 @@ def render_volumetria_page(uploaded_file) -> None:
     escalados = int(overall["technicians"])
 
     base_label = _vol_base_label(_vol_dominant_value(classified_day, "_EquipeBase"))
-    render_vol_banner(base_label, len(classified_day))
+    if not abas_externas:
+        render_vol_banner(base_label, len(classified_day))
 
-    render_vol_section_header(
-        "📈",
-        "Indicadores Gerais",
-        "CONSOLIDADO",
-        "blue",
-        "Visão consolidada da produção do dia com projeção final estimada.",
-    )
-    first_row = [
-        (
-            "Total alocado",
-            format_integer(overall["total"]),
-            f"{format_integer(overall['pending'])} pendentes",
-            "navy",
-        ),
-        (
-            "Executadas",
-            format_integer(overall["executed"]),
-            f"Taxa: {format_percent(overall['exec_rate'])}",
-            "green",
-        ),
-        (
-            "Projeção final",
-            format_integer(overall["projection"]),
-            "Baseado na taxa atual",
-            "slate",
-        ),
-        ("Meta", _vol_target_text(), "Referência corporativa", "orange"),
-    ]
-    for column, (label, value, caption, tone) in zip(st.columns(4), first_row):
-        with column:
-            render_vol_kpi(label, value, caption, tone)
-    pending_share = (
-        overall["pending"] / overall["total"] if overall["total"] else 0.0
-    )
-    second_row = [
-        (
-            "Não executadas",
-            format_integer(overall["unproductive"]),
-            f"Quebra: {format_percent(overall['break_rate'])}",
-            "red",
-        ),
-        ("Baixadas", format_integer(overall["decided"]), "Exec + Não Exec", "blue"),
-        (
-            "Pendentes",
-            format_integer(overall["pending"]),
-            f"{format_percent(pending_share)} do total",
-            "slate",
-        ),
-    ]
-    for column, (label, value, caption, tone) in zip(st.columns(3), second_row):
-        with column:
-            render_vol_kpi(label, value, caption, tone)
-
-    header_columns = st.columns([0.8, 0.2])
-    with header_columns[0]:
-        render_vol_section_header(
-            "👥",
-            "Escalados × Montados",
-            "COMPARATIVO",
-            "amber",
-            "Comparativo de força de trabalho e produtividade média entre técnicos "
-            "da base importada e escala fixa.",
-        )
-    with header_columns[1]:
-        montados = int(
-            st.number_input(
-                "Técnicos montados (valor fixo)",
-                min_value=0,
-                step=1,
-                value=escalados,
-                key="vol_montados",
-                help="Escala fixa usada no Painel 2 do comparativo.",
-            )
-        )
-    montados_metrics = volume_metrics_for(day_orders, montados)
-    goal = PROJECTED_ORDERS_PER_TECHNICIAN
-    panel_columns = st.columns(2)
-    with panel_columns[0]:
-        render_vol_panel(
-            "green",
-            "PAINEL 1 · IMPORTAÇÃO",
-            "Técnicos Escalados",
-            escalados,
-            _vol_compare_tiles(overall, "green"),
-            _vol_panel_foot(overall["exec_per_tech"], goal, "#F59E0B"),
-        )
-    with panel_columns[1]:
-        render_vol_panel(
-            "orange",
-            "PAINEL 2 · VALOR FIXO",
-            "Técnicos Montados",
-            montados,
-            _vol_compare_tiles(montados_metrics, "orange"),
-            _vol_panel_foot(montados_metrics["exec_per_tech"], goal, "#DC2626"),
-        )
-    render_vol_diff(
-        montados - escalados,
-        montados,
-        escalados,
-        overall["exec_per_tech"],
-        montados_metrics["exec_per_tech"],
-    )
-
-    render_vol_section_header(
-        "📊",
-        "Análises Detalhadas",
-        "DETALHAMENTO",
-        "amber",
-        "Explore os dados agrupados por equipe, técnico, monitor individual ou "
-        "consulte a base filtrada.",
-    )
     equipes = volumetry_equipes_table(classified_day, day_orders)
     tecnicos = volumetry_technicians_table(classified_day, day_orders)
-    selected_detail = st.selectbox(
-        "Escolha o detalhamento",
-        ["Equipes", "Técnicos", "Detalhe por monitor", "Base consolidada"],
-        key="volumetria_detail_view",
-    )
 
-    if selected_detail == "Equipes":
+    # Padrão Resumo + Detalhe: a aba Resumo concentra os indicadores e o
+    # comparativo; a aba Detalhe empilha os quatro detalhamentos sem seletor.
+    if not abas_externas:
+        resumo_tab, detalhe_tab = st.tabs(
+            [
+                ":material/analytics: Resumo",
+                ":material/groups: Detalhe",
+            ]
+        )
+    with resumo_tab:
+        if abas_externas:
+            render_vol_banner(base_label, len(classified_day))
+        render_vol_section_header(
+            "📈",
+            "Indicadores Gerais",
+            "CONSOLIDADO",
+            "blue",
+            "Visão consolidada da produção do dia com projeção final estimada.",
+        )
+        first_row = [
+            (
+                "Total alocado",
+                format_integer(overall["total"]),
+                f"{format_integer(overall['pending'])} pendentes",
+                "navy",
+            ),
+            (
+                "Executadas",
+                format_integer(overall["executed"]),
+                f"Taxa: {format_percent(overall['exec_rate'])}",
+                "green",
+            ),
+            (
+                "Projeção final",
+                format_integer(overall["projection"]),
+                "Baseado na taxa atual",
+                "slate",
+            ),
+            ("Meta", _vol_target_text(), "Referência corporativa", "orange"),
+        ]
+        for column, (label, value, caption, tone) in zip(st.columns(4), first_row):
+            with column:
+                render_vol_kpi(label, value, caption, tone)
+        pending_share = (
+            overall["pending"] / overall["total"] if overall["total"] else 0.0
+        )
+        second_row = [
+            (
+                "Não executadas",
+                format_integer(overall["unproductive"]),
+                f"Quebra: {format_percent(overall['break_rate'])}",
+                "red",
+            ),
+            ("Baixadas", format_integer(overall["decided"]), "Exec + Não Exec", "blue"),
+            (
+                "Pendentes",
+                format_integer(overall["pending"]),
+                f"{format_percent(pending_share)} do total",
+                "slate",
+            ),
+        ]
+        for column, (label, value, caption, tone) in zip(st.columns(3), second_row):
+            with column:
+                render_vol_kpi(label, value, caption, tone)
+
+        header_columns = st.columns([0.8, 0.2])
+        with header_columns[0]:
+            render_vol_section_header(
+                "👥",
+                "Escalados × Montados",
+                "COMPARATIVO",
+                "amber",
+                "Comparativo de força de trabalho e produtividade média entre técnicos "
+                "da base importada e escala fixa.",
+            )
+        with header_columns[1]:
+            montados = int(
+                st.number_input(
+                    "Técnicos montados (valor fixo)",
+                    min_value=0,
+                    step=1,
+                    value=escalados,
+                    key="vol_montados",
+                    help="Escala fixa usada no Painel 2 do comparativo.",
+                )
+            )
+        montados_metrics = volume_metrics_for(day_orders, montados)
+        goal = PROJECTED_ORDERS_PER_TECHNICIAN
+        panel_columns = st.columns(2)
+        with panel_columns[0]:
+            render_vol_panel(
+                "green",
+                "PAINEL 1 · IMPORTAÇÃO",
+                "Técnicos Escalados",
+                escalados,
+                _vol_compare_tiles(overall, "green"),
+                _vol_panel_foot(overall["exec_per_tech"], goal, "#F59E0B"),
+            )
+        with panel_columns[1]:
+            render_vol_panel(
+                "orange",
+                "PAINEL 2 · VALOR FIXO",
+                "Técnicos Montados",
+                montados,
+                _vol_compare_tiles(montados_metrics, "orange"),
+                _vol_panel_foot(montados_metrics["exec_per_tech"], goal, "#DC2626"),
+            )
+        render_vol_diff(
+            montados - escalados,
+            montados,
+            escalados,
+            overall["exec_per_tech"],
+            montados_metrics["exec_per_tech"],
+        )
+
+    with detalhe_tab:
+        st.caption(
+            "Explore os dados agrupados por equipe, técnico, monitor individual ou "
+            "consulte a base filtrada."
+        )
         render_vol_table_banner("👥", f"VOLUMETRIA POR EQUIPE — {selected_date}")
         render_professional_dataframe(
             equipes,
@@ -2065,8 +2071,7 @@ def render_volumetria_page(uploaded_file) -> None:
             mime="text/csv",
             icon=":material/download:",
         )
-
-    elif selected_detail == "Técnicos":
+        st.divider()
         render_vol_table_banner("🔧", f"VOLUMETRIA POR TÉCNICO — {selected_date}")
         render_professional_dataframe(
             tecnicos,
@@ -2082,8 +2087,7 @@ def render_volumetria_page(uploaded_file) -> None:
             mime="text/csv",
             icon=":material/download:",
         )
-
-    elif selected_detail == "Detalhe por monitor":
+        st.divider()
         monitor_options = [
             str(value) for value in equipes["Monitor"] if value != "TOTAL GERAL"
         ]
@@ -2195,8 +2199,7 @@ def render_volumetria_page(uploaded_file) -> None:
                 mime="text/csv",
                 icon=":material/download:",
             )
-
-    else:
+        st.divider()
         render_vol_table_banner("🗂️", f"BASE CONSOLIDADA — {selected_date}")
         base_summary = (
             f"Arquivo: {uploaded_file.name} · {format_integer(len(classified_day))} "
@@ -2226,6 +2229,36 @@ def render_volumetria_page(uploaded_file) -> None:
                 "O upload não contém uma coluna de contrato; a coluna Contrato "
                 "não aparece na base consolidada."
             )
+
+
+def render_producao_page(
+    uploaded_file,
+    activities: pd.DataFrame,
+    contract_column: str | None,
+    baixa_column: str | None,
+) -> None:
+    """Produção do dia: projeção da rota + volumetria nas abas Resumo/Detalhe."""
+    resumo_tab, detalhe_tab = st.tabs(
+        [
+            ":material/analytics: Resumo",
+            ":material/groups: Detalhe",
+        ]
+    )
+    render_projection_page(
+        activities,
+        contract_column,
+        baixa_column,
+        uploaded_file.name,
+        resumo_tab=resumo_tab,
+        detalhe_tab=detalhe_tab,
+    )
+    with resumo_tab:
+        st.divider()
+    with detalhe_tab:
+        st.divider()
+    render_volumetria_page(
+        uploaded_file, resumo_tab=resumo_tab, detalhe_tab=detalhe_tab
+    )
 
 
 def count_orders(
@@ -3047,6 +3080,8 @@ def render_projection_page(
     contract_column: str | None,
     baixa_column: str | None,
     source_name: str,
+    resumo_tab=None,
+    detalhe_tab=None,
 ) -> None:
     data = activities.copy()
     status_key = data["Status da Atividade"].map(normalize_header)
@@ -3153,94 +3188,6 @@ def render_projection_page(
     route_entity_label = "contratos" if contract_column else "O.S."
 
     area_chip_label = "cidades" if area_column == "Cidade" else "áreas"
-    render_totale_overview_bar(
-        technician_count,
-        projected_average,
-        overall_break,
-        areas_count,
-        area_chip_label,
-    )
-
-    hero_columns = st.columns(2)
-    with hero_columns[0]:
-        render_totale_metric_card(
-            "Rota concluída",
-            f"{route_completion:.1%}".replace(".", ","),
-            accent="green",
-            caption=f"{executed_orders} de {total_orders} O.S.",
-        )
-    with hero_columns[1]:
-        render_totale_metric_card(
-            "Projeção de O.S. executadas",
-            f"{projected_orders:,}".replace(",", "."),
-            accent="blue",
-            caption=f"Meta de quebra ≤ {target_break_percent}%",
-        )
-    st.markdown(
-        f"""
-        <section class="totale-area-summary" aria-label="Áreas de atendimento">
-          <span class="totale-area-label">📍&nbsp; Quantidade de {escape(area_chip_label)} de atendimento do dia</span>
-          <strong>{areas_count}</strong>
-        </section>
-        """,
-        unsafe_allow_html=True,
-    )
-    st.subheader("Produção da rota")
-    st.progress(
-        min(max(route_completion, 0.0), 1.0),
-        text=f"{executed_contracts} {route_entity_label} executados · {unproductive_contracts} improdutivos",
-    )
-
-    executed_adhesion = count_orders(
-        day_orders,
-        day_orders["_Executada"] & day_orders["_NovosDomicilios"],
-    )
-    detail_columns = st.columns(3)
-    detail_metrics = [
-        ("ADESÃO (ND) executadas", executed_adhesion),
-        ("O.S. improdutivas", unproductive_orders),
-        ("O.S. pendentes", pending_orders),
-    ]
-    for column, (label, value) in zip(detail_columns, detail_metrics):
-        with column:
-            render_totale_metric_card(
-                label,
-                value,
-                accent="blue",
-            )
-
-    category_specs = [
-        ("Quebra de novos domicílios", "_NovosDomicilios", "orange"),
-        ("Quebra PME", "_PME", "navy"),
-        ("Quebra de migração", "_Migracao", "blue"),
-    ]
-    category_columns = st.columns(3)
-    category_summary: list[dict[str, object]] = []
-    for column, (title, category_column, accent) in zip(category_columns, category_specs):
-        category_mask = day_orders[category_column].fillna(False)
-        category_rows = day_orders.loc[category_mask]
-        category_executed = count_orders(category_rows, category_rows["_Executada"])
-        category_unproductive = count_orders(category_rows, category_rows["_Improdutiva"])
-        denominator = category_executed + category_unproductive
-        category_rate = category_unproductive / denominator if denominator else 0.0
-        category_summary.append(
-            {
-                "title": title,
-                "rate": category_rate,
-                "executed": category_executed,
-                "unproductive": category_unproductive,
-                "total": count_orders(category_rows),
-            }
-        )
-        with column:
-            render_totale_break_card(
-                title,
-                category_rate,
-                category_unproductive,
-                count_orders(category_rows),
-                accent,
-            )
-
     monitor_lookup = technician_monitor_lookup()
     route_login_column = find_column(list(day.columns), "Login do Técnico")
 
@@ -3285,107 +3232,206 @@ def render_projection_page(
             }
         )
 
-    st.subheader("Resumo por monitor")
-    monitor_table = pd.DataFrame(monitor_rows)
-    render_professional_dataframe(
-        monitor_table,
-        alt="Resumo por monitor com técnicos, projeção, produtividade e quebra",
-        column_config={
-            "Monitor": st.column_config.TextColumn("Monitor", width="medium"),
-            "Técnicos": st.column_config.NumberColumn("Técnicos", format="localized"),
-            "Quebra": st.column_config.TextColumn("Quebra", width="small"),
-        },
-    )
-    public_url = DASHBOARD_PUBLIC_URL.strip().rstrip("/")
-    report_image = build_projection_share_image(
-        selected_date=selected_date,
-        source_name=source_name,
-        technicians=technician_count,
-        areas=areas_count,
-        total_orders=total_orders,
-        completion=route_completion,
-        projection=projected_orders,
-        executed=executed_orders,
-        adhesion=executed_adhesion,
-        unproductive=unproductive_orders,
-        pending=pending_orders,
-        break_rate_value=overall_break,
-        target_break_percent=target_break_percent,
-        route_entity_label=route_entity_label,
-        executed_contracts=executed_contracts,
-        unproductive_contracts=unproductive_contracts,
-        category_rows=category_summary,
-        monitor_rows=monitor_rows,
-    )
-    parsed_url = urlparse(public_url)
-    if parsed_url.scheme in {"http", "https"} and parsed_url.hostname not in {
-        "localhost", "127.0.0.1", "0.0.0.0"
-    }:
-        monitor_summary = "\n".join(
-            f"• {row['Monitor']}: {row['Técnicos']} técnicos · "
-            f"projeção {row['Projeção O.S.']} · média {row['Média O.S./técnico']} O.S./técnico · "
-            f"rota {row['Rota concluída']} · executadas {row['O.S. executadas']} · "
-            f"adesões {row['ADESÃO (ND) executadas']} · improdutivas {row['O.S. improdutivas']} · "
-            f"pendentes {row['O.S. pendentes']} · quebra {row['Quebra']}"
-            for row in monitor_rows
+    # Padrão Resumo + Detalhe: a aba Resumo concentra os indicadores da rota;
+    # a aba Detalhe traz o resumo por monitor e o compartilhamento.
+    if resumo_tab is None or detalhe_tab is None:
+        resumo_tab, detalhe_tab = st.tabs(
+            [
+                ":material/analytics: Resumo",
+                ":material/groups: Detalhe",
+            ]
         )
-        share_text = (
-            f"📊 ACOMPANHAMENTO E PROJEÇÃO — {selected_date}\n"
-            f"Fonte: {source_name}\n\n"
-            f"RESUMO DA ROTA\n"
-            f"Técnicos: {technician_count} · Áreas atendidas: {areas_count}\n"
-            f"O.S. na rota: {total_orders} · Rota concluída: {route_completion:.1%}\n"
-            f"Projeção de O.S. executadas: {projected_orders} "
-            f"(média prevista {projected_average:.1f} por técnico)\n"
-            f"Executadas: {executed_orders} · Adesões (ND): {executed_adhesion} · "
-            f"Improdutivas: {unproductive_orders} · Pendentes: {pending_orders}\n"
-            f"Quebra geral: {overall_break:.1%} · Meta de quebra: até {target_break_percent}%\n"
-            f"{route_entity_label.capitalize()}: {executed_contracts} executados · "
-            f"{unproductive_contracts} improdutivos\n\n"
-            f"QUEBRA POR TIPO DE SERVIÇO\n"
-            + "\n".join(
-                f"{category['title']}: quebra {float(category['rate']):.1%} · "
-                f"{category['unproductive']} improdutivas / {category['total']} O.S."
-                for category in category_summary
+    with resumo_tab:
+        render_totale_overview_bar(
+            technician_count,
+            projected_average,
+            overall_break,
+            areas_count,
+            area_chip_label,
+        )
+
+        hero_columns = st.columns(2)
+        with hero_columns[0]:
+            render_totale_metric_card(
+                "Rota concluída",
+                f"{route_completion:.1%}".replace(".", ","),
+                accent="green",
+                caption=f"{executed_orders} de {total_orders} O.S.",
             )
-            + "\n\n"
-            f"RESUMO COMPLETO POR MONITOR\n{monitor_summary}\n\n"
-            f"Acessar dashboard completo: {public_url}\n"
-            "Retornos, cancelados, suspensos e não concluídos ficam fora dos indicadores."
+        with hero_columns[1]:
+            render_totale_metric_card(
+                "Projeção de O.S. executadas",
+                f"{projected_orders:,}".replace(",", "."),
+                accent="blue",
+                caption=f"Meta de quebra ≤ {target_break_percent}%",
+            )
+        st.markdown(
+            f"""
+            <section class="totale-area-summary" aria-label="Áreas de atendimento">
+              <span class="totale-area-label">📍&nbsp; Quantidade de {escape(area_chip_label)} de atendimento do dia</span>
+              <strong>{areas_count}</strong>
+            </section>
+            """,
+            unsafe_allow_html=True,
         )
-        share_url = "https://wa.me/?" + urlencode({"text": share_text})
-        share_columns = st.columns([1, 1])
-        with share_columns[0]:
-            render_native_image_share(report_image, share_text, share_url)
-        with share_columns[1]:
-            st.download_button(
-                "Baixar imagem completa do dashboard",
-                data=report_image,
-                file_name=f"dashboard_rota_{selected_date.replace('/', '-')}.png",
-                mime="image/png",
-                icon=":material/download:",
-                use_container_width=True,
+        st.subheader("Produção da rota")
+        st.progress(
+            min(max(route_completion, 0.0), 1.0),
+            text=f"{executed_contracts} {route_entity_label} executados · {unproductive_contracts} improdutivos",
+        )
+
+        executed_adhesion = count_orders(
+            day_orders,
+            day_orders["_Executada"] & day_orders["_NovosDomicilios"],
+        )
+        detail_columns = st.columns(3)
+        detail_metrics = [
+            ("ADESÃO (ND) executadas", executed_adhesion),
+            ("O.S. improdutivas", unproductive_orders),
+            ("O.S. pendentes", pending_orders),
+        ]
+        for column, (label, value) in zip(detail_columns, detail_metrics):
+            with column:
+                render_totale_metric_card(
+                    label,
+                    value,
+                    accent="blue",
+                )
+
+        category_specs = [
+            ("Quebra de novos domicílios", "_NovosDomicilios", "orange"),
+            ("Quebra PME", "_PME", "navy"),
+            ("Quebra de migração", "_Migracao", "blue"),
+        ]
+        category_columns = st.columns(3)
+        category_summary: list[dict[str, object]] = []
+        for column, (title, category_column, accent) in zip(category_columns, category_specs):
+            category_mask = day_orders[category_column].fillna(False)
+            category_rows = day_orders.loc[category_mask]
+            category_executed = count_orders(category_rows, category_rows["_Executada"])
+            category_unproductive = count_orders(category_rows, category_rows["_Improdutiva"])
+            denominator = category_executed + category_unproductive
+            category_rate = category_unproductive / denominator if denominator else 0.0
+            category_summary.append(
+                {
+                    "title": title,
+                    "rate": category_rate,
+                    "executed": category_executed,
+                    "unproductive": category_unproductive,
+                    "total": count_orders(category_rows),
+                }
+            )
+            with column:
+                render_totale_break_card(
+                    title,
+                    category_rate,
+                    category_unproductive,
+                    count_orders(category_rows),
+                    accent,
+                )
+
+    with detalhe_tab:
+        st.subheader("Resumo por monitor")
+        monitor_table = pd.DataFrame(monitor_rows)
+        render_professional_dataframe(
+            monitor_table,
+            alt="Resumo por monitor com técnicos, projeção, produtividade e quebra",
+            column_config={
+                "Monitor": st.column_config.TextColumn("Monitor", width="medium"),
+                "Técnicos": st.column_config.NumberColumn("Técnicos", format="localized"),
+                "Quebra": st.column_config.TextColumn("Quebra", width="small"),
+            },
+        )
+        public_url = DASHBOARD_PUBLIC_URL.strip().rstrip("/")
+        report_image = build_projection_share_image(
+            selected_date=selected_date,
+            source_name=source_name,
+            technicians=technician_count,
+            areas=areas_count,
+            total_orders=total_orders,
+            completion=route_completion,
+            projection=projected_orders,
+            executed=executed_orders,
+            adhesion=executed_adhesion,
+            unproductive=unproductive_orders,
+            pending=pending_orders,
+            break_rate_value=overall_break,
+            target_break_percent=target_break_percent,
+            route_entity_label=route_entity_label,
+            executed_contracts=executed_contracts,
+            unproductive_contracts=unproductive_contracts,
+            category_rows=category_summary,
+            monitor_rows=monitor_rows,
+        )
+        parsed_url = urlparse(public_url)
+        if parsed_url.scheme in {"http", "https"} and parsed_url.hostname not in {
+            "localhost", "127.0.0.1", "0.0.0.0"
+        }:
+            monitor_summary = "\n".join(
+                f"• {row['Monitor']}: {row['Técnicos']} técnicos · "
+                f"projeção {row['Projeção O.S.']} · média {row['Média O.S./técnico']} O.S./técnico · "
+                f"rota {row['Rota concluída']} · executadas {row['O.S. executadas']} · "
+                f"adesões {row['ADESÃO (ND) executadas']} · improdutivas {row['O.S. improdutivas']} · "
+                f"pendentes {row['O.S. pendentes']} · quebra {row['Quebra']}"
+                for row in monitor_rows
+            )
+            share_text = (
+                f"📊 ACOMPANHAMENTO E PROJEÇÃO — {selected_date}\n"
+                f"Fonte: {source_name}\n\n"
+                f"RESUMO DA ROTA\n"
+                f"Técnicos: {technician_count} · Áreas atendidas: {areas_count}\n"
+                f"O.S. na rota: {total_orders} · Rota concluída: {route_completion:.1%}\n"
+                f"Projeção de O.S. executadas: {projected_orders} "
+                f"(média prevista {projected_average:.1f} por técnico)\n"
+                f"Executadas: {executed_orders} · Adesões (ND): {executed_adhesion} · "
+                f"Improdutivas: {unproductive_orders} · Pendentes: {pending_orders}\n"
+                f"Quebra geral: {overall_break:.1%} · Meta de quebra: até {target_break_percent}%\n"
+                f"{route_entity_label.capitalize()}: {executed_contracts} executados · "
+                f"{unproductive_contracts} improdutivos\n\n"
+                f"QUEBRA POR TIPO DE SERVIÇO\n"
+                + "\n".join(
+                    f"{category['title']}: quebra {float(category['rate']):.1%} · "
+                    f"{category['unproductive']} improdutivas / {category['total']} O.S."
+                    for category in category_summary
+                )
+                + "\n\n"
+                f"RESUMO COMPLETO POR MONITOR\n{monitor_summary}\n\n"
+                f"Acessar dashboard completo: {public_url}\n"
+                "Retornos, cancelados, suspensos e não concluídos ficam fora dos indicadores."
+            )
+            share_url = "https://wa.me/?" + urlencode({"text": share_text})
+            share_columns = st.columns([1, 1])
+            with share_columns[0]:
+                render_native_image_share(report_image, share_text, share_url)
+            with share_columns[1]:
+                st.download_button(
+                    "Baixar imagem completa do dashboard",
+                    data=report_image,
+                    file_name=f"dashboard_rota_{selected_date.replace('/', '-')}.png",
+                    mime="image/png",
+                    icon=":material/download:",
+                    use_container_width=True,
+                )
+            st.caption(
+                "No celular, o compartilhamento nativo anexa o PNG: escolha WhatsApp e depois a conversa. "
+                "O navegador ainda exige sua confirmação antes de enviar."
+            )
+        else:
+            st.info(
+                "Para compartilhar o dashboard completo pelo WhatsApp, configure "
+                "`dashboard_public_url` em `.streamlit/secrets.toml` com o endereço "
+                "público do painel."
             )
         st.caption(
-            "No celular, o compartilhamento nativo anexa o PNG: escolha WhatsApp e depois a conversa. "
-            "O navegador ainda exige sua confirmação antes de enviar."
+            f"{route_entity_label.capitalize()}: {executed_contracts} executados · "
+            f"{unproductive_contracts} improdutivos"
         )
-    else:
-        st.info(
-            "Para compartilhar o dashboard completo pelo WhatsApp, configure "
-            "`dashboard_public_url` em `.streamlit/secrets.toml` com o endereço "
-            "público do painel."
+        if not baixa_column:
+            st.warning("A projeção não encontrou uma coluna de código de baixa; O.S. improdutivas podem não estar classificadas.")
+        st.caption(
+            "Retornos, cancelados, suspensos e não concluídos ficam fora dos indicadores."
         )
-    st.caption(
-        f"{route_entity_label.capitalize()}: {executed_contracts} executados · "
-        f"{unproductive_contracts} improdutivos"
-    )
-    if not baixa_column:
-        st.warning("A projeção não encontrou uma coluna de código de baixa; O.S. improdutivas podem não estar classificadas.")
-    st.caption(
-        "Retornos, cancelados, suspensos e não concluídos ficam fora dos indicadores."
-    )
-    st.caption(f"Fonte: {source_name} · Data selecionada: {selected_date}")
+        st.caption(f"Fonte: {source_name} · Data selecionada: {selected_date}")
 
 
 def render_overview(activities: pd.DataFrame) -> None:
@@ -5422,24 +5468,18 @@ def main() -> None:
         "Navegação",
         [
             "Atividades",
-            "Acompanhamento e projeção",
-            "Volumetria",
-            "Quebra Geral",
+            "Produção do dia",
             "Diário de Bordo",
         ],
         horizontal=False,
         format_func=lambda page: {
             "Atividades": ":material/assignment: Atividades",
-            "Acompanhamento e projeção": ":material/monitoring: Acompanhamento e projeção",
-            "Volumetria": ":material/monitoring: Volumetria",
-            "Quebra Geral": ":material/report_problem: Quebra Geral",
+            "Produção do dia": ":material/monitoring: Produção do dia",
             "Diário de Bordo": ":material/event_note: Diário de Bordo",
         }[page],
         captions=[
-            "Ordens de serviço",
-            "Rota e previsões",
-            "Equipe e O.S.",
-            "Matriz de quebra e projeções",
+            "Ordens de serviço e quebra geral",
+            "Rota, projeção e volumetria",
             "Status diário da equipe",
         ],
         label_visibility="collapsed",
@@ -5451,16 +5491,9 @@ def main() -> None:
 
     uploaded_file = render_upload_sidebar()
 
-    if selected_page == "Volumetria":
-        render_volumetria_page(uploaded_file)
-        return
-
-    if selected_page == "Acompanhamento e projeção":
-        st.title("Acompanhamento e projeção", icon=":material/monitoring:")
-        st.caption("Carregue a base diária para acompanhar a rota e projetar as O.S.")
-    elif selected_page == "Quebra Geral":
-        st.title("Quebra Geral", icon=":material/report_problem:")
-        st.caption("O.S. executadas, improdutivas e pendentes com matriz, cenários e causa raiz.")
+    if selected_page == "Produção do dia":
+        st.title("Produção do dia", icon=":material/monitoring:")
+        st.caption("Rota, projeção de O.S. e volumetria da base diária carregada.")
     else:
         st.title("Painel de atividades ABCDM", icon=":material/assignment:")
         st.caption("Acompanhamento das ordens de serviço da base TOTALE.")
@@ -5499,20 +5532,9 @@ def main() -> None:
     team_selections = render_team_filters(activities, team_assets is not None)
     team_filtered = filter_activities(activities, team_selections, "", [])
 
-    if selected_page == "Acompanhamento e projeção":
-        render_projection_page(
-            team_filtered, contract_column, baixa_column, uploaded_file.name
-        )
-        return
-
-    if selected_page == "Quebra Geral":
-        date_values = [
-            value for value in activities["Data"].unique() if value and value.strip()
-        ]
-        render_quebra_geral(
-            team_filtered,
-            uploaded_file.name,
-            selected_date=", ".join(sorted(date_values)),
+    if selected_page == "Produção do dia":
+        render_producao_page(
+            uploaded_file, team_filtered, contract_column, baixa_column
         )
         return
 
@@ -5560,57 +5582,50 @@ def main() -> None:
     if filtered.empty:
         st.info("Nenhuma atividade encontrada com os filtros selecionados.")
     else:
-        executive_tab, team_tab, operations_tab = st.tabs(
+        # Padrão Resumo + Detalhe: a aba Resumo concentra os indicadores
+        # principais; as abas de detalhe empilham os painéis sem seletor e a
+        # aba Quebra geral traz o super relatório de quebra da base.
+        resumo_tab, equipe_tab, operacao_tab, quebra_tab = st.tabs(
             [
-                ":material/analytics: Visão executiva",
-                ":material/groups: Equipe",
-                ":material/settings: Operação",
+                ":material/analytics: Resumo",
+                ":material/groups: Detalhe — Equipe e cidade",
+                ":material/settings: Detalhe — Operação",
+                ":material/report_problem: Quebra geral",
             ]
         )
-        with executive_tab:
-            executive_view = st.selectbox(
-                "Painel executivo",
-                ["Torre de controle", "Visão geral", "Desempenho por cidade", "Resumo para gestão"],
-                key="activities_executive_view",
-            )
-            if executive_view == "Torre de controle":
-                render_torre_controle_dia(filtered)
-            elif executive_view == "Visão geral":
-                render_overview(filtered)
-            elif executive_view == "Desempenho por cidade":
-                render_cities(filtered)
-            else:
-                render_management_summary(filtered, uploaded_file.name, report_filters)
+        with resumo_tab:
+            render_torre_controle_dia(filtered)
+            st.divider()
+            render_overview(filtered)
 
-        with team_tab:
-            team_view = st.selectbox(
-                "Painel de equipe",
-                ["Produtividade x meta", "Capacidade x demanda", "Produtividade por técnico", "Carga e equilíbrio"],
-                key="activities_team_view",
-            )
-            if team_view == "Produtividade x meta":
-                render_produtividade_meta(filtered)
-            elif team_view == "Capacidade x demanda":
-                render_capacidade_demanda(filtered)
-            elif team_view == "Produtividade por técnico":
-                render_technicians(filtered)
-            else:
-                render_team_load(filtered)
+        with equipe_tab:
+            render_produtividade_meta(filtered)
+            st.divider()
+            render_technicians(filtered)
+            st.divider()
+            render_capacidade_demanda(filtered)
+            st.divider()
+            render_team_load(filtered)
+            st.divider()
+            render_cities(filtered)
+            st.divider()
+            render_management_summary(filtered, uploaded_file.name, report_filters)
 
-        with operations_tab:
-            operations_view = st.selectbox(
-                "Painel operacional",
-                ["Quebras e motivos", "Reincidência de quebra", "Demanda por horário", "Lista de O.S."],
-                key="activities_operations_view",
+        with operacao_tab:
+            render_break_dashboard(filtered)
+            st.divider()
+            render_reincidencia_quebras(filtered)
+            st.divider()
+            render_demand_heatmap(filtered)
+            st.divider()
+            render_activity_list(filtered, show_date, contract_column, baixa_column)
+
+        with quebra_tab:
+            render_quebra_geral(
+                filtered,
+                uploaded_file.name,
+                selected_date=", ".join(sorted(date_values)),
             )
-            if operations_view == "Quebras e motivos":
-                render_break_dashboard(filtered)
-            elif operations_view == "Reincidência de quebra":
-                render_reincidencia_quebras(filtered)
-            elif operations_view == "Demanda por horário":
-                render_demand_heatmap(filtered)
-            else:
-                render_activity_list(filtered, show_date, contract_column, baixa_column)
 
 
 if __name__ == "__main__":

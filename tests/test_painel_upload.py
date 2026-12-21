@@ -83,16 +83,16 @@ def test_painel_abre_sem_arquivo_e_pede_o_upload():
     assert at.session_state.get("robot_sent_file") is None
 
 
-def test_volumetria_abre_sem_base_diaria():
+def test_producao_do_dia_abre_sem_base_diaria():
     from streamlit.testing.v1 import AppTest
 
     at = AppTest.from_file(str(PROJETO / "main.py"), default_timeout=180)
     at.run()
-    at.sidebar.radio[0].set_value("Volumetria")
+    at.sidebar.radio[0].set_value("Produção do dia")
     at.run()
 
     assert [e.value for e in at.exception] == []
-    assert [t.value for t in at.title] == ["Volumetria"]
+    assert [t.value for t in at.title] == ["Produção do dia"]
     assert any("Carregue" in info.value for info in at.info)
 
 
@@ -206,12 +206,12 @@ def test_upload_do_csv_alimenta_o_painel(tmp_path):
     assert [e.value for e in at.error] == []
     captions = [c.value for c in at.caption if c.value.startswith("Arquivo:")]
     assert captions and "Base Diária 09-12-2026.csv" in captions[0]
-    # Os painéis aparecem depois da leitura da base (título da visão executiva).
-    assert any("Visão executiva" in str(item) for item in at.tabs)
+    # Os painéis aparecem depois da leitura da base (abas Resumo + Detalhe).
+    assert any("Resumo" in str(item) for item in at.tabs)
 
 
 # ---------------------------------------------------------------------------
-# Volumetria: classificação, métricas e tabelas do painel renovado
+# Produção do dia (volumetria): classificação, métricas e tabelas do painel renovado
 # ---------------------------------------------------------------------------
 
 
