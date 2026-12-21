@@ -2,14 +2,18 @@
 
 Painel Streamlit para acompanhar as atividades da base ABCDM TOTALE.
 
-Todas as páginas seguem o padrão **Resumo + Detalhe**: a aba **Resumo**
-concentra os indicadores principais do dia e as abas de **Detalhe** empilham
-os painéis completos (tabelas, gráficos e downloads), sem seletores escondendo
-conteúdo. Na página **Atividades**, são três abas — **Resumo** (torre de
-controle e visão geral), **Detalhe — Equipe e cidade** (produtividade, carga,
-cidade e resumo gerencial) e **Detalhe — Operação** (quebras, reincidência,
-demanda e lista de O.S.). **Volumetria**, **Quebra Geral**, **Acompanhamento e
-projeção** e **Diário de Bordo** usam duas abas: **Resumo** e **Detalhe**.
+O painel tem três páginas — **Atividades**, **Produção do dia** e **Diário de
+Bordo** — e segue o padrão **Resumo + Detalhe**: a aba **Resumo** concentra
+os indicadores principais do dia e as abas de **Detalhe** empilham os painéis
+completos (tabelas, gráficos e downloads), sem seletores escondendo conteúdo.
+Em **Atividades** são quatro abas — **Resumo** (torre de controle e visão
+geral), **Detalhe — Equipe e cidade** (produtividade, carga, cidade e resumo
+gerencial), **Detalhe — Operação** (quebras, reincidência, demanda e lista de
+O.S.) e **Quebra geral** (matriz executiva, análise detalhada e auditoria).
+**Produção do dia** reúne, nas abas **Resumo** e **Detalhe**, o
+acompanhamento da rota e a projeção de O.S. com a volumetria do dia; o
+**Diário de Bordo** mantém os indicadores sempre visíveis e as abas
+**Resumo**/**Detalhe**.
 
 ## Executar
 
@@ -17,19 +21,18 @@ projeção** e **Diário de Bordo** usam duas abas: **Resumo** e **Detalhe**.
 streamlit run main.py
 ```
 
-Para usar as páginas **Atividades** e **Acompanhamento e projeção**, carregue
+Para usar as páginas **Atividades** e **Produção do dia**, carregue
 a base diária em CSV ou XLSX pela sidebar. A página **Lista de ativos** já inclui
 um snapshot da planilha vinculada e aceita uma exportação CSV mais recente para
 atualização.
 
-A página **Volumetria** mostra o painel consolidado do dia, com a faixa da base
+A volumetria da página **Produção do dia** mostra o painel consolidado do dia, com a faixa da base
 ativa (região e registros), os **Indicadores Gerais** (total alocado, executadas,
 projeção final, meta, não executadas, baixadas e pendentes) e o comparativo
 **Escalados × Montados**, que confronta os técnicos da base importada com a
 escala fixa ajustável na própria página. A projeção final extrapola a taxa de
-execução atual (executadas sobre baixadas) para todas as O.S. alocadas. Nas
-**Análises Detalhadas** ficam as abas Equipes (volumetria por monitor), Técnicos
-(Escalados × Montados), Detalhe por Monitor e Base Consolidada, todas com
+execução atual (executadas sobre baixadas) para todas as O.S. alocadas. Na aba **Detalhe** ficam empilhados Volumetria por equipe (monitor),
+Volumetria por técnico, Detalhe por Monitor e Base Consolidada, todas com
 download em CSV. Em todo o painel, O.S. são contadas pelo Número da WO distinta;
 retornos, cancelados, suspensos e não concluídos ficam fora dos indicadores.
 
@@ -54,7 +57,7 @@ ativos, pesquisa por RE/login/nome e filtros por situação, base, unidade e mon
 A lista inicial é um snapshot da aba vinculada e pode ser atualizada na própria
 página enviando a exportação CSV mais recente da planilha.
 
-A página **Quebra Geral** segue o layout da página de mesmo nome do Painel
+A aba **Quebra geral** da página **Atividades** segue o layout da página de mesmo nome do Painel
 TOTALE e é dividida em três seções: **Resumo executivo** (matriz de quebra por
 monitor × segmento — Novos Domicílios, PME, Migração e Outros — com meta de 20%
 e 25% para migração, linha TOTAL GERAL e quebra detalhada por monitor, técnico,
@@ -62,7 +65,7 @@ cidade ou base), **Análise detalhada** (cenários otimista/base/pessimista,
 projeção personalizada com conversão necessária, rankings, Pareto de motivos de
 baixa e fila priorizada de backoffice) e **Auditoria** (como as linhas
 carregadas viraram O.S. classificadas, com conferência da coluna de status da
-planilha). A página usa fonte única de dados: a base diária já carregada, com o
+planilha). A aba usa fonte única de dados: a base diária já carregada, com o
 segmento vindo da coluna **Tipo O.S 1** e o cálculo feito em **tarefas** (coluna
 `Total de tarefas`, contada uma única vez por contrato). A quebra é sempre
 **Tarefas não executadas ÷ (Tarefas não executadas + Tarefas executadas)** —
@@ -75,7 +78,7 @@ preenchidas na planilha). Por isso a matriz mostra as colunas “Tarefas” e
 “Contratos”, e a quebra é sempre percentual de tarefas (O.S.), nunca de
 contratos. Toda seção permite baixar o resultado em CSV.
 
-O painel **Acompanhamento e projeção** usa a mesma base de atividades diária,
+A seção de acompanhamento da página **Produção do dia** usa a mesma base de atividades diária,
 com data selecionável, projeção configurável por técnico, comparação de entrada e
 saída de contratos entre datas, quebra por tipo e resumo por monitor. A projeção
 padrão usa média prevista de 5,3 O.S. por técnico e meta de quebra de 20%; ambos

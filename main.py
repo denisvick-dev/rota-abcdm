@@ -1857,9 +1857,11 @@ def render_vol_table_banner(icon: str, title: str) -> None:
     )
 
 
-def render_volumetria_page(uploaded_file) -> None:
+def render_volumetria_page(uploaded_file, resumo_tab=None, detalhe_tab=None) -> None:
     """Exibe o painel de volumetria do dia: indicadores, comparativo e análises."""
-    st.title("Volumetria", icon=":material/monitoring:")
+    abas_externas = resumo_tab is not None and detalhe_tab is not None
+    if not abas_externas:
+        st.title("Volumetria", icon=":material/monitoring:")
     if uploaded_file is None:
         st.info("Carregue um arquivo CSV ou XLSX na sidebar para calcular a volumetria.")
         return
@@ -1928,20 +1930,24 @@ def render_volumetria_page(uploaded_file) -> None:
     escalados = int(overall["technicians"])
 
     base_label = _vol_base_label(_vol_dominant_value(classified_day, "_EquipeBase"))
-    render_vol_banner(base_label, len(classified_day))
+    if not abas_externas:
+        render_vol_banner(base_label, len(classified_day))
 
     equipes = volumetry_equipes_table(classified_day, day_orders)
     tecnicos = volumetry_technicians_table(classified_day, day_orders)
 
     # Padrão Resumo + Detalhe: a aba Resumo concentra os indicadores e o
     # comparativo; a aba Detalhe empilha os quatro detalhamentos sem seletor.
-    resumo_tab, detalhe_tab = st.tabs(
-        [
-            ":material/analytics: Resumo",
-            ":material/groups: Detalhe",
-        ]
-    )
+    if not abas_externas:
+        resumo_tab, detalhe_tab = st.tabs(
+            [
+                ":material/analytics: Resumo",
+                ":material/groups: Detalhe",
+            ]
+        )
     with resumo_tab:
+        if abas_externas:
+            render_vol_banner(base_label, len(classified_day))
         render_vol_section_header(
             "📈",
             "Indicadores Gerais",
@@ -2223,6 +2229,36 @@ def render_volumetria_page(uploaded_file) -> None:
                 "O upload não contém uma coluna de contrato; a coluna Contrato "
                 "não aparece na base consolidada."
             )
+
+
+def render_producao_page(
+    uploaded_file,
+    activities: pd.DataFrame,
+    contract_column: str | None,
+    baixa_column: str | None,
+) -> None:
+    """Produção do dia: projeção da rota + volumetria nas abas Resumo/Detalhe."""
+    resumo_tab, detalhe_tab = st.tabs(
+        [
+            ":material/analytics: Resumo",
+            ":material/groups: Detalhe",
+        ]
+    )
+    render_projection_page(
+        activities,
+        contract_column,
+        baixa_column,
+        uploaded_file.name,
+        resumo_tab=resumo_tab,
+        detalhe_tab=detalhe_tab,
+    )
+    with resumo_tab:
+        st.divider()
+    with detalhe_tab:
+        st.divider()
+    render_volumetria_page(
+        uploaded_file, resumo_tab=resumo_tab, detalhe_tab=detalhe_tab
+    )
 
 
 def count_orders(
@@ -3044,6 +3080,8 @@ def render_projection_page(
     contract_column: str | None,
     baixa_column: str | None,
     source_name: str,
+    resumo_tab=None,
+    detalhe_tab=None,
 ) -> None:
     data = activities.copy()
     status_key = data["Status da Atividade"].map(normalize_header)
@@ -3196,12 +3234,13 @@ def render_projection_page(
 
     # Padrão Resumo + Detalhe: a aba Resumo concentra os indicadores da rota;
     # a aba Detalhe traz o resumo por monitor e o compartilhamento.
-    resumo_tab, detalhe_tab = st.tabs(
-        [
-            ":material/analytics: Resumo",
-            ":material/groups: Detalhe",
-        ]
-    )
+    if resumo_tab is None or detalhe_tab is None:
+        resumo_tab, detalhe_tab = st.tabs(
+            [
+                ":material/analytics: Resumo",
+                ":material/groups: Detalhe",
+            ]
+        )
     with resumo_tab:
         render_totale_overview_bar(
             technician_count,
@@ -5429,24 +5468,18 @@ def main() -> None:
         "Navegação",
         [
             "Atividades",
-            "Acompanhamento e projeção",
-            "Volumetria",
-            "Quebra Geral",
+            "Produção do dia",
             "Diário de Bordo",
         ],
         horizontal=False,
         format_func=lambda page: {
             "Atividades": ":material/assignment: Atividades",
-            "Acompanhamento e projeção": ":material/monitoring: Acompanhamento e projeção",
-            "Volumetria": ":material/monitoring: Volumetria",
-            "Quebra Geral": ":material/report_problem: Quebra Geral",
+            "Produção do dia": ":material/monitoring: Produção do dia",
             "Diário de Bordo": ":material/event_note: Diário de Bordo",
         }[page],
         captions=[
-            "Ordens de serviço",
-            "Rota e previsões",
-            "Equipe e O.S.",
-            "Matriz de quebra e projeções",
+            "Ordens de serviço e quebra geral",
+            "Rota, projeção e volumetria",
             "Status diário da equipe",
         ],
         label_visibility="collapsed",
@@ -5458,16 +5491,9 @@ def main() -> None:
 
     uploaded_file = render_upload_sidebar()
 
-    if selected_page == "Volumetria":
-        render_volumetria_page(uploaded_file)
-        return
-
-    if selected_page == "Acompanhamento e projeção":
-        st.title("Acompanhamento e projeção", icon=":material/monitoring:")
-        st.caption("Carregue a base diária para acompanhar a rota e projetar as O.S.")
-    elif selected_page == "Quebra Geral":
-        st.title("Quebra Geral", icon=":material/report_problem:")
-        st.caption("O.S. executadas, improdutivas e pendentes com matriz, cenários e causa raiz.")
+    if selected_page == "Produção do dia":
+        st.title("Produção do dia", icon=":material/monitoring:")
+        st.caption("Rota, projeção de O.S. e volumetria da base diária carregada.")
     else:
         st.title("Painel de atividades ABCDM", icon=":material/assignment:")
         st.caption("Acompanhamento das ordens de serviço da base TOTALE.")
@@ -5506,20 +5532,9 @@ def main() -> None:
     team_selections = render_team_filters(activities, team_assets is not None)
     team_filtered = filter_activities(activities, team_selections, "", [])
 
-    if selected_page == "Acompanhamento e projeção":
-        render_projection_page(
-            team_filtered, contract_column, baixa_column, uploaded_file.name
-        )
-        return
-
-    if selected_page == "Quebra Geral":
-        date_values = [
-            value for value in activities["Data"].unique() if value and value.strip()
-        ]
-        render_quebra_geral(
-            team_filtered,
-            uploaded_file.name,
-            selected_date=", ".join(sorted(date_values)),
+    if selected_page == "Produção do dia":
+        render_producao_page(
+            uploaded_file, team_filtered, contract_column, baixa_column
         )
         return
 
@@ -5568,12 +5583,14 @@ def main() -> None:
         st.info("Nenhuma atividade encontrada com os filtros selecionados.")
     else:
         # Padrão Resumo + Detalhe: a aba Resumo concentra os indicadores
-        # principais; as abas de detalhe empilham os painéis sem seletor.
-        resumo_tab, equipe_tab, operacao_tab = st.tabs(
+        # principais; as abas de detalhe empilham os painéis sem seletor e a
+        # aba Quebra geral traz o super relatório de quebra da base.
+        resumo_tab, equipe_tab, operacao_tab, quebra_tab = st.tabs(
             [
                 ":material/analytics: Resumo",
                 ":material/groups: Detalhe — Equipe e cidade",
                 ":material/settings: Detalhe — Operação",
+                ":material/report_problem: Quebra geral",
             ]
         )
         with resumo_tab:
@@ -5602,6 +5619,13 @@ def main() -> None:
             render_demand_heatmap(filtered)
             st.divider()
             render_activity_list(filtered, show_date, contract_column, baixa_column)
+
+        with quebra_tab:
+            render_quebra_geral(
+                filtered,
+                uploaded_file.name,
+                selected_date=", ".join(sorted(date_values)),
+            )
 
 
 if __name__ == "__main__":
