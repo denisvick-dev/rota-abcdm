@@ -2,6 +2,15 @@
 
 Painel Streamlit para acompanhar as atividades da base ABCDM TOTALE.
 
+Todas as páginas seguem o padrão **Resumo + Detalhe**: a aba **Resumo**
+concentra os indicadores principais do dia e as abas de **Detalhe** empilham
+os painéis completos (tabelas, gráficos e downloads), sem seletores escondendo
+conteúdo. Na página **Atividades**, são três abas — **Resumo** (torre de
+controle e visão geral), **Detalhe — Equipe e cidade** (produtividade, carga,
+cidade e resumo gerencial) e **Detalhe — Operação** (quebras, reincidência,
+demanda e lista de O.S.). **Volumetria**, **Quebra Geral**, **Acompanhamento e
+projeção** e **Diário de Bordo** usam duas abas: **Resumo** e **Detalhe**.
+
 ## Executar
 
 ```powershell

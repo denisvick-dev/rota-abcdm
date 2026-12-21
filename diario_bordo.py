@@ -421,14 +421,17 @@ if colunas_dias:
 
 st.divider()
 
-# --- ABAS PRINCIPAIS ---
-visao_diario = st.selectbox(
-    "Visão do diário",
-    [f"Grade diária — {aba_selecionada}", "Resumo por técnico"],
-    key="diario_visao_principal",
+# --- ABAS PRINCIPAIS (padrão Resumo + Detalhe) ---
+# Os indicadores do dia acima ficam sempre visíveis; a aba Resumo traz o
+# resumo por técnico e a aba Detalhe, a grade diária interativa.
+resumo_tab, detalhe_tab = st.tabs(
+    [
+        ":material/analytics: Resumo",
+        ":material/groups: Detalhe",
+    ]
 )
 
-if visao_diario == f"Grade diária — {aba_selecionada}":
+with detalhe_tab:
     st.info(
         "Clique diretamente em qualquer célula de data para abrir o pop-up de preenchimento.",
         icon=":material/touch_app:",
@@ -515,7 +518,7 @@ if visao_diario == f"Grade diária — {aba_selecionada}":
         else:
             st.toast("Selecione uma coluna de data (ex: 1/dez., 2/dez.) para editar o status.", icon="ℹ️")
 
-else:
+with resumo_tab:
     df_longo = df_filtrado.melt(
         id_vars=colunas_fixas,
         value_vars=colunas_dias,

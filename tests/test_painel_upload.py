@@ -206,8 +206,8 @@ def test_upload_do_csv_alimenta_o_painel(tmp_path):
     assert [e.value for e in at.error] == []
     captions = [c.value for c in at.caption if c.value.startswith("Arquivo:")]
     assert captions and "Base Diária 09-12-2026.csv" in captions[0]
-    # Os painéis aparecem depois da leitura da base (título da visão executiva).
-    assert any("Visão executiva" in str(item) for item in at.tabs)
+    # Os painéis aparecem depois da leitura da base (abas Resumo + Detalhe).
+    assert any("Resumo" in str(item) for item in at.tabs)
 
 
 # ---------------------------------------------------------------------------
