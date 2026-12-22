@@ -144,11 +144,11 @@ def test_matriz_executiva_tem_segmentos_total_geral_e_taxa_correta():
     assert matriz["Monitor"].iloc[-1] == "TOTAL GERAL"
     assert matriz["Contratos"].iloc[-1] == 10
     assert matriz["Tarefas"].iloc[-1] == 12
-    # TOTAL GERAL em tarefas: 3 não executadas / (3 + 6) = 33,3%.
-    assert np.isclose(float(matriz["Quebra Geral"].iloc[-1]), 3 / 9)
-    # MONITOR 1: tarefas executadas 2 + 1 = 3; não executadas 2 → 2/5.
+    # TOTAL GERAL: Σ Improdutivo / Σ Total = 3 / 12 = 25%.
+    assert np.isclose(float(matriz["Quebra Geral"].iloc[-1]), 3 / 12)
+    # MONITOR 1: não executadas 2 sobre Σ Total 6 → 33,3%.
     monitor_1 = matriz.loc[matriz["Monitor"].eq("MONITOR 1")].iloc[0]
-    assert np.isclose(float(monitor_1["Quebra Geral"]), 2 / 5)
+    assert np.isclose(float(monitor_1["Quebra Geral"]), 2 / 6)
     # Segmentos sem tarefas avaliadas no monitor ficam sem valor (—), não em 0%.
     assert np.isnan(monitor_1["PME"])
 
@@ -212,8 +212,8 @@ def test_motivos_por_dimensao_ignora_vazios_e_calcula_taxa():
     ]
     assert tabela["Tarefas avaliadas"].sum() == 9
     assert tabela["Tarefas não executadas"].sum() == 3
-    # MONITOR 1: 2/5 · MONITOR 2: 1/4.
-    assert np.isclose(tabela["Taxa de quebra"].sum(), 2 / 5 + 1 / 4)
+    # MONITOR 1: 2/6 · MONITOR 2: 1/6 (não executadas sobre Σ Total).
+    assert np.isclose(tabela["Taxa de quebra"].sum(), 2 / 6 + 1 / 6)
 
 
 def test_quebra_geral_esta_na_pagina_de_atividades():
@@ -236,11 +236,10 @@ def test_fonte_unica_do_segmento_e_tipo_os_1():
     assert set(sem_tipo["_Segmento"]) == {"Outros"}
 
 
-def test_formula_quebra_e_nao_executadas_sobre_avaliadas():
-    assert FORMULA_QUEBRA == (
-        "Quebra = Tarefas não executadas ÷ (Tarefas não executadas + Tarefas executadas)"
-    )
+def test_formula_quebra_e_improdutivo_sobre_total():
+    assert FORMULA_QUEBRA == "Quebra = Σ Improdutivo ÷ Σ Total"
     assert taxa_quebra(2, 6) == 0.25
+    assert taxa_quebra(2, 6, total=16) == 0.125
     assert taxa_quebra(0, 0) == 0.0
     serie = taxa_quebra(pd.Series([1, 0]), pd.Series([3, 0]))
     assert serie.tolist() == [0.25, 0.0]
@@ -271,14 +270,44 @@ def test_contar_os_vs_contar_tarefas():
     assert contar(base, base["Status Quebra"].eq("Executada")) == 6
 
 
-def test_nomenclatura_os_contratos_tarefas_os():
-    """O.S. = Contratos e Tarefas = O.S.: os rótulos da tela seguem essa regra."""
+def test_nomenclatura_contratos_os_quebra():
+    """Contratos = Contrato*, O.S. = Total, Quebra = Improdutivo/Total."""
     from app_pages.quebra_geral import NOMENCLATURA_TELA, PESO_TAREFAS
 
     assert PESO_TAREFAS == "Total de tarefas"
-    assert NOMENCLATURA_TELA == "Nomenclatura: O.S. = Contratos · Tarefas = O.S."
+    assert NOMENCLATURA_TELA == (
+        "Nomenclatura: Contratos = Contrato* · O.S. = Total · "
+        "Quebra = Improdutivo/Total"
+    )
     matriz = matriz_executiva(preparar_base(base_exemplo()))
     # A matriz mostra contratos e tarefas (nunca "O.S." solto como quantidade).
     assert {"Tarefas", "Contratos"} <= set(matriz.columns)
     fonte = (ROOT / "app_pages" / "quebra_geral.py").read_text(encoding="utf-8")
     assert "{NOMENCLATURA_TELA}" in fonte
+
+
+def test_quebra_ponderada_improdutivo_sobre_total():
+    base = preparar_base(
+        pd.DataFrame(
+            {
+                "Número da WO": ["WO1", "WO2"],
+                "Contrato*": ["C1", "C1"],
+                "Status da Atividade": ["concluido", "pendente"],
+                "_StatusBaixa": ["Executada", "Não Executada"],
+                "Total": [4, 2],
+                "Improdutivo": [1, 2],
+            }
+        )
+    )
+    assert contar_os(base) == 1  # Contrato* distinto (não a WO)
+    assert contar(base) == 6  # Σ Total
+    assert int(base["Tarefas não executadas"].sum()) == 3  # Σ Improdutivo
+    assert int(base["Tarefas executadas"].sum()) == 3
+    assert (
+        taxa_quebra(
+            int(base["Tarefas não executadas"].sum()),
+            int(base["Tarefas executadas"].sum()),
+            total=contar(base),
+        )
+        == 0.5
+    )

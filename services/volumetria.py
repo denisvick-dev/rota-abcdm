@@ -49,7 +49,13 @@ def volume_counts(
     frame: pd.DataFrame, contract_column: str | None
 ) -> dict[str, int]:
     """Métricas observadas e estimadas com base no número de técnicos do upload."""
-    order_count = len(entity_set(frame, "Número da WO"))
+    if "Total" in frame.columns:
+        # Aba Base: O.S. = Σ Total (Contratos continua sendo o distinto de Contrato*).
+        order_count = int(
+            pd.to_numeric(frame["Total"], errors="coerce").fillna(0).clip(lower=0).sum()
+        )
+    else:
+        order_count = len(entity_set(frame, "Número da WO"))
     technician_count = len(entity_set(frame, "Recurso"))
     contract_count = (
         len(entity_set(frame, contract_column)) if contract_column else 0
@@ -116,13 +122,30 @@ def volume_metrics_for(orders: pd.DataFrame, technicians: int) -> dict[str, floa
     A projeção final extrapola a taxa de execução atual (executadas sobre
     baixadas) para todas as O.S. alocadas do recorte.
     """
-    total = count_orders(orders)
-    executed = count_orders(orders, orders["_Executada"])
-    unproductive = count_orders(orders, orders["_Improdutiva"])
-    pending = count_orders(orders, orders["_Pendente"])
-    decided = executed + unproductive
-    exec_rate = executed / decided if decided else 0.0
-    break_rate_value = unproductive / decided if decided else 0.0
+    if {"Total", "Improdutivo", "_Executada"}.issubset(orders.columns):
+        # Aba Base (ponderado): O.S. = Σ Total; quebra = Σ Improdutivo / Σ Total.
+        totais = pd.to_numeric(orders["Total"], errors="coerce").fillna(0).clip(lower=0)
+        improdutivos = (
+            pd.to_numeric(orders["Improdutivo"], errors="coerce")
+            .fillna(0)
+            .clip(lower=0)
+        )
+        improdutivos = improdutivos.where(improdutivos <= totais, totais)
+        total = int(totais.sum())
+        unproductive = int(improdutivos.sum())
+        executed = int(((totais - improdutivos).where(orders["_Executada"], 0)).sum())
+        pending = max(total - executed - unproductive, 0)
+        decided = executed + unproductive
+        exec_rate = executed / decided if decided else 0.0
+        break_rate_value = unproductive / total if total else 0.0
+    else:
+        total = count_orders(orders)
+        executed = count_orders(orders, orders["_Executada"])
+        unproductive = count_orders(orders, orders["_Improdutiva"])
+        pending = count_orders(orders, orders["_Pendente"])
+        decided = executed + unproductive
+        exec_rate = executed / decided if decided else 0.0
+        break_rate_value = unproductive / decided if decided else 0.0
     projection = round(total * exec_rate)
     return {
         "total": total,

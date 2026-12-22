@@ -63,11 +63,12 @@ TIPO_OS_OFICIAL = "Tipo O.S 1"
 #: Coluna que define o peso de cada contrato no cálculo (unidade = tarefa/O.S.).
 PESO_TAREFAS = "Total de tarefas"
 #: Nomenclatura exibida na tela: O.S. = Contratos e Tarefas = O.S.
-NOMENCLATURA_TELA = "Nomenclatura: O.S. = Contratos · Tarefas = O.S."
-#: Fórmula da quebra, exibida nas legendas para não deixar dúvida.
-FORMULA_QUEBRA = (
-    "Quebra = Tarefas não executadas ÷ (Tarefas não executadas + Tarefas executadas)"
+NOMENCLATURA_TELA = (
+    "Nomenclatura: Contratos = Contrato* · O.S. = Total · "
+    "Quebra = Improdutivo/Total"
 )
+#: Fórmula da quebra, exibida nas legendas para não deixar dúvida.
+FORMULA_QUEBRA = "Quebra = Σ Improdutivo ÷ Σ Total"
 LIMITE_LINHAS_GRAFICO = 15
 COLUNAS_PCT = (
     "Quebra",
@@ -156,10 +157,17 @@ def classificar_segmento(tipo_os: Any, habilidade: Any) -> str:
 
 
 def _peso_tarefas(data: pd.DataFrame) -> pd.Series:
-    """Tarefas (O.S. da planilha) do contrato; usa 1 se a coluna não existir/vier vazia."""
-    if PESO_TAREFAS in data.columns:
+    """Tarefas (O.S. da planilha) do contrato; usa 1 se a coluna não existir/vier vazia.
+
+    Fonte do peso: ``Total de tarefas`` (base canônica) ou ``Total`` (aba
+    Base do Rota ABCDM) — O.S. = Σ Total.
+    """
+    coluna_peso = next(
+        (c for c in (PESO_TAREFAS, "Total") if c in data.columns), None
+    )
+    if coluna_peso:
         peso = pd.to_numeric(
-            clean_text(data[PESO_TAREFAS]).str.replace(",", ".", regex=False),
+            clean_text(data[coluna_peso]).str.replace(",", ".", regex=False),
             errors="coerce",
         )
     else:
@@ -263,6 +271,27 @@ def preparar_base(activities: pd.DataFrame) -> pd.DataFrame:
         data["Status Quebra"].eq("Pendente"), data["_Tarefas"], 0
     ).astype(int)
 
+    # Aba Base (Rota ABCDM): a quebra da linha é a própria coluna Improdutivo
+    # (dentro das Total da linha) — executadas = Total - Improdutivo nas
+    # linhas executadas; o agregado vira Σ Improdutivo / Σ Total.
+    if "Improdutivo" in data.columns:
+        improdutivo = pd.to_numeric(
+            clean_text(data["Improdutivo"]).str.replace(",", ".", regex=False),
+            errors="coerce",
+        ).fillna(0).clip(lower=0)
+        improdutivo = improdutivo.where(
+            improdutivo <= data["_Tarefas"], data["_Tarefas"]
+        ).round().astype(int)
+        data["Tarefas não executadas"] = improdutivo
+        data["Tarefas executadas"] = np.where(
+            data["Status Quebra"].eq("Executada"),
+            data["_Tarefas"] - improdutivo,
+            0,
+        ).astype(int)
+        data["Tarefas pendentes"] = (
+            data["_Tarefas"] - data["Tarefas não executadas"] - data["Tarefas executadas"]
+        ).astype(int)
+
     motivo_coluna = "Motivo de Fechamento Externo"
     if "_Baixa" in data.columns:
         motivo = clean_text(data["_Baixa"])
@@ -287,35 +316,53 @@ def contar(frame: pd.DataFrame, mask: pd.Series | None = None) -> int:
     return int(pd.to_numeric(selected["_Tarefas"], errors="coerce").fillna(0).sum())
 
 
+def _coluna_contratos(frame: pd.DataFrame) -> str:
+    """Coluna de identidade do contrato: Contrato* (aba Base) ou Número da WO."""
+    return "Contrato*" if "Contrato*" in frame.columns else "Número da WO"
+
+
 def contar_os(frame: pd.DataFrame, mask: pd.Series | None = None) -> int:
-    """Contratos (O.S. na nomenclatura da operação) no recorte informado."""
+    """Contratos no recorte: distintos em Contrato* (fallback: Número da WO)."""
     if frame is None or frame.empty:
         return 0
     selected = frame if mask is None else frame.loc[mask]
     if selected.empty:
         return 0
-    return int(clean_text(selected["Número da WO"]).nunique())
+    coluna = _coluna_contratos(selected)
+    if coluna not in selected.columns:
+        return 0
+    return int(clean_text(selected[coluna]).nunique())
 
 
 def taxa_quebra(
     nao_executadas: pd.Series | float,
     executadas: pd.Series | float,
     padrao: float = 0.0,
+    total: pd.Series | float | None = None,
 ) -> float | pd.Series:
-    """Fórmula única da quebra: não executadas ÷ (não executadas + executadas).
+    """Quebra = Σ Improdutivo ÷ Σ Total (denominador ``total`` informado).
 
-    Os valores são tarefas — as O.S. da planilha —, não os contratos.
+    Sem ``total``, cai para não executadas ÷ (não executadas + executadas)
+    (bases sem a coluna Total). Os valores são tarefas — as O.S. da
+    planilha —, não os contratos.
     """
     if not isinstance(nao_executadas, pd.Series):
         nao_executadas = pd.Series([float(nao_executadas)])
     if not isinstance(executadas, pd.Series):
         executadas = pd.Series([float(executadas)], index=nao_executadas.index)
-    resultado = divisao_segura(
-        pd.to_numeric(nao_executadas, errors="coerce").fillna(0),
-        pd.to_numeric(executadas, errors="coerce").fillna(0)
-        + pd.to_numeric(nao_executadas, errors="coerce").fillna(0),
-        padrao=padrao,
-    )
+    nao_numerico = pd.to_numeric(nao_executadas, errors="coerce").fillna(0)
+    if total is None:
+        denominador = (
+            pd.to_numeric(executadas, errors="coerce").fillna(0) + nao_numerico
+        )
+    else:
+        if not isinstance(total, pd.Series):
+            total = pd.Series([float(total)], index=nao_numerico.index)
+        total_numerico = pd.to_numeric(total, errors="coerce").fillna(0)
+        denominador = pd.Series(
+            np.asarray(total_numerico, dtype=float), index=nao_numerico.index
+        )
+    resultado = divisao_segura(nao_numerico, denominador, padrao=padrao)
     if len(resultado) == 1:
         return float(resultado.iloc[0])
     return resultado
@@ -356,22 +403,42 @@ def matriz_executiva(df: pd.DataFrame) -> pd.DataFrame:
         aggfunc="sum",
         fill_value=0,
     )
+    total_pivot = validos.pivot_table(
+        index="_QuebraMonitor",
+        columns="_Segmento",
+        values="_Tarefas",
+        aggfunc="sum",
+        fill_value=0,
+    )
+    coluna_contrato = _coluna_contratos(validos)
     total = validos.groupby("_QuebraMonitor").agg(
         executada=("_Executada", "sum"),
         nao_executada=("_NaoExecutada", "sum"),
         tarefas=("_Tarefas", "sum"),
-        os=("Número da WO", "nunique"),
+        os=(coluna_contrato, "nunique"),
     )
     matriz = pd.DataFrame(index=total.index)
     for segmento in SEGMENTOS:
         if segmento in pivot.columns:
             nao_exec = pd.to_numeric(pivot[segmento], errors="coerce").fillna(0)
             exec_ = pd.to_numeric(executadas.get(segmento), errors="coerce").fillna(0)
-            matriz[segmento] = taxa_quebra(nao_exec, exec_, padrao=np.nan)
+            matriz[segmento] = taxa_quebra(
+                nao_exec,
+                exec_,
+                padrao=np.nan,
+                total=(
+                    total_pivot[segmento]
+                    if segmento in total_pivot.columns
+                    else None
+                ),
+            )
         else:
             matriz[segmento] = np.nan
     matriz["Quebra Geral"] = taxa_quebra(
-        total["nao_executada"], total["executada"], padrao=np.nan
+        total["nao_executada"],
+        total["executada"],
+        padrao=np.nan,
+        total=total["tarefas"],
     )
     matriz["Tarefas"] = total["tarefas"].astype(int)
     matriz["Contratos"] = total["os"].astype(int)
@@ -384,9 +451,10 @@ def matriz_executiva(df: pd.DataFrame) -> pd.DataFrame:
             float(validos["_NaoExecutada"].sum()),
             float(validos["_Executada"].sum()),
             padrao=np.nan,
+            total=float(validos["_Tarefas"].sum()),
         ),
         "Tarefas": int(validos["_Tarefas"].sum()),
-        "Contratos": int(validos["Número da WO"].nunique()),
+        "Contratos": int(clean_text(validos[coluna_contrato]).nunique()),
     }
     for segmento in SEGMENTOS:
         recorte = validos.loc[validos["_Segmento"].eq(segmento)]
@@ -394,6 +462,7 @@ def matriz_executiva(df: pd.DataFrame) -> pd.DataFrame:
             float(recorte["_NaoExecutada"].sum()),
             float(recorte["_Executada"].sum()),
             padrao=np.nan,
+            total=float(recorte["_Tarefas"].sum()),
         )
     return pd.concat(
         [matriz, pd.DataFrame([total_row], columns=matriz.columns)],
@@ -445,7 +514,9 @@ def tabela_cenarios(
         agregado[coluna] = pd.to_numeric(agregado[coluna], errors="coerce").fillna(0).astype(int)
     agregado["Considerado"] = agregado["Executada"] + agregado["Não Executada"]
     agregado["Alocado"] = agregado["Considerado"] + agregado["Pendente"]
-    agregado["Quebra Atual"] = taxa_quebra(agregado["Não Executada"], agregado["Executada"])
+    agregado["Quebra Atual"] = taxa_quebra(
+        agregado["Não Executada"], agregado["Executada"], total=agregado["Alocado"]
+    )
     for nome, probabilidade in (
         ("Otimista", p_otimista),
         ("Base", p_base),
@@ -501,7 +572,9 @@ def projetar(
         agregado[coluna] = pd.to_numeric(agregado[coluna], errors="coerce").fillna(0).astype(int)
     agregado["Alocado"] = agregado["Executada"] + agregado["Não Executada"] + agregado["Pendente"]
     agregado = agregado.loc[agregado["Alocado"] >= minimo_alocacao].copy()
-    agregado["Quebra Atual"] = taxa_quebra(agregado["Não Executada"], agregado["Executada"])
+    agregado["Quebra Atual"] = taxa_quebra(
+        agregado["Não Executada"], agregado["Executada"], total=agregado["Alocado"]
+    )
     agregado["Projeção Fechamento"] = divisao_segura(
         agregado["Não Executada"] + agregado["Pendente"] * (1 - probabilidade),
         agregado["Alocado"],
@@ -615,7 +688,10 @@ def resumo_segmentos(df: pd.DataFrame) -> pd.DataFrame:
             recorte.loc[recorte["Status Quebra"].eq("Não Executada"), "Tarefas não executadas"].sum()
         )
         avaliadas = executadas + nao_executadas
-        quebra = float(taxa_quebra(nao_executadas, executadas))
+        total_segmento = int(df.loc[df["_Segmento"].eq(segmento), "_Tarefas"].sum())
+        quebra = float(
+            taxa_quebra(nao_executadas, executadas, total=total_segmento)
+        )
         meta = SLA_MIGRACAO_MAXIMA if segmento == "Migração" else SLA_QUEBRA_MAXIMA
         linhas.append(
             {
@@ -665,8 +741,11 @@ def motivos_por_dimensao(df: pd.DataFrame, dimensao: str, top_n: int = LIMITE_LI
     for rotulo in ("Tarefas não executadas", "Tarefas executadas"):
         tabela[rotulo] = pd.to_numeric(tabela[rotulo], errors="coerce").fillna(0).astype(int)
     tabela["Tarefas avaliadas"] = tabela["Tarefas não executadas"] + tabela["Tarefas executadas"]
+    totais_dimensao = base.groupby(coluna)["_Tarefas"].sum()
     tabela["Taxa de quebra"] = taxa_quebra(
-        tabela["Tarefas não executadas"], tabela["Tarefas executadas"]
+        tabela["Tarefas não executadas"],
+        tabela["Tarefas executadas"],
+        total=tabela[dimensao].map(totais_dimensao),
     )
     return (
         tabela.sort_values(
@@ -748,7 +827,7 @@ def render_matriz_executiva(matriz: pd.DataFrame) -> None:
     st.markdown("".join(linhas), unsafe_allow_html=True)
     st.caption(
         f"Segmento pela coluna {TIPO_OS_OFICIAL} · metas: quebra ≤ 20% (≤ 25% em Migração) · "
-        f"{FORMULA_QUEBRA} · uma linha por contrato (Contrato = Número da WO) · "
+        f"{FORMULA_QUEBRA} · uma linha por contrato (Contrato*) · "
         f"{NOMENCLATURA_TELA}"
     )
 
@@ -1018,7 +1097,7 @@ def render_auditoria(df: pd.DataFrame, source_name: str) -> None:
     tabela = pd.DataFrame(
         [
             ("Arquivo de origem", source_name),
-            ("Contratos (O.S.) analisados — Número da WO distinto", format_integer(total_os)),
+            ("Contratos analisados", format_integer(total_os)),
             ("Linhas repetidas do mesmo contrato consolidadas", format_integer(max(duplicadas, 0))),
             (
                 f"Tarefas (O.S.) da coluna {PESO_TAREFAS} (soma)",
@@ -1103,12 +1182,14 @@ def render_quebra_geral(
     nao_executadas = contar(base, base["Status Quebra"].eq("Não Executada"))
     pendentes = contar(base, base["Status Quebra"].eq("Pendente"))
     avaliadas = executadas + nao_executadas
-    quebra = float(taxa_quebra(nao_executadas, executadas))
+    quebra = float(
+        taxa_quebra(nao_executadas, executadas, total=contar(base))
+    )
     monitores = int(base["_QuebraMonitor"].nunique())
     segmentos_presentes = [segmento for segmento in SEGMENTOS if base["_Segmento"].eq(segmento).any()]
 
     contexto = [
-        f"Contratos (O.S.): {format_integer(contar_os(base))}",
+        f"Contratos: {format_integer(contar_os(base))}",
         f"Tarefas (O.S. da planilha): {format_integer(contar(base))}",
         f"{monitores} monitores",
     ]

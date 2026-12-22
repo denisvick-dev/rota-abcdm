@@ -21,6 +21,10 @@ Todas as mudanças relevantes do portal são registradas aqui. O formato segue
   `planilha_master.google_drive_file_id` cadastrado, a planilha é baixada
   do Drive (`uc?export=download`, fonte prioritária sobre Graph/URL direta;
   a Home indica “Google Drive” na fonte).
+- **Definições da aba Base nos indicadores:** Contratos = distintos de
+  `Contrato*`; O.S. = Σ `Total`; quebra = Σ `Improdutivo` ÷ Σ `Total`
+  (Quebra Geral e Volumetria ponderadas, com fallback às contagens
+  atuais quando as colunas não existem).
 - **Derivações da aba Base p/ os dashboards:** sem colunas canônicas, o
   loader preenche `Data` com o dia corrente (arquivo do dia), `Início`
   pelo `Período` (Manhã 08h/Tarde I 13h/Tarde II 17h), `Fim` pelo

@@ -374,3 +374,37 @@ def test_load_activities_deriva_data_horario_e_cidade_da_aba_base():
         "São Bernardo do Campo",
         "São Caetano do Sul",
     ]
+
+
+def test_volume_ponderado_por_total_e_improdutivo():
+    from services.volumetria import volume_counts, volume_metrics_for
+
+    orders = pd.DataFrame(
+        {
+            "_Executada": [True, False, False],
+            "_Improdutiva": [False, True, False],
+            "_Pendente": [False, False, True],
+            "Total": [4, 2, 3],
+            "Improdutivo": [1, 2, 0],
+        }
+    )
+    metricas = volume_metrics_for(orders, technicians=2)
+    assert metricas["total"] == 9
+    assert metricas["unproductive"] == 3
+    assert metricas["executed"] == 3
+    assert metricas["pending"] == 3
+    assert metricas["break_rate"] == pytest.approx(1 / 3)
+
+    contagens = volume_counts(
+        pd.DataFrame(
+            {
+                "Total": [4, 2],
+                "Número da WO": ["A", "B"],
+                "Recurso": ["Ana", "Ana"],
+                "Contrato*": ["C1", "C1"],
+            }
+        ),
+        "Contrato*",
+    )
+    assert contagens["Contratos"] == 1
+    assert contagens["Total de tarefas"] == 6
