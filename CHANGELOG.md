@@ -14,6 +14,10 @@ Todas as mudanças relevantes do portal são registradas aqui. O formato segue
 - **Sincronização automática** da planilha master (`services/sincronizacao.py`,
   URL em secrets `planilha_master.url`, cache `data/base_sincronizada.csv`).
 - **`style.css`** compartilhado (base visual do Monitoria adaptada à TOTALE).
+- **Ligação Microsoft Graph (app-only)** para a planilha master: token do
+  tenant TOTALE via Entra ID (`microsoft_graph.*` em secrets) e download
+  pelo `/shares` do Graph, com fallback para a URL direta; conta
+  responsável em `planilha_master.conta_email`.
 
 ### Alterado
 - **Dados separados por papel:** bases de runtime em `data/base/`

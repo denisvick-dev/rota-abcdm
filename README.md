@@ -31,6 +31,13 @@ chama a implementação correspondente em `app_pages/`. A base diária pode
 vir do upload manual (sidebar) ou da **sincronização automática** da
 planilha master (`services/sincronizacao.py`): configure
 `planilha_master.url` nos secrets e o painel baixa/atualiza a base sozinho
+Para links que exigem login TOTALE, cadastre também um app no Microsoft
+Entra (tenant da conta `planilha_master.conta_email`) com a permissão de
+aplicação **Files.Read.All** e preencha `microsoft_graph.tenant_id`,
+`client_id` e `client_secret`: a sincronização passa a baixar via
+Microsoft Graph (`/shares`, fallback para a URL direta). O e-mail é só o
+responsável identificado — nunca coloque a senha da conta Microsoft nos
+secrets.
 (cache em `data/base_sincronizada.csv`, auto-refresh de 60s nas páginas de
 dados). Dados ficam em `services/`, componentes visuais em
 `components/` e o CSS compartilhado em `style.css`.
