@@ -18,8 +18,18 @@ acompanhamento da rota e a projeção de O.S. com a volumetria do dia; o
 ## Executar
 
 ```powershell
-streamlit run main.py
+streamlit run streamlit_app.py
 ```
+
+## Estrutura
+
+Espelha a arquitetura do [Painel TOTALE](https://github.com/denisvick-dev/painel-totale):
+`streamlit_app.py` é o entrypoint; `config/navegacao.py` declara as páginas
+(fonte única da navegação); `components/` reúne a sidebar corporativa e
+os componentes visuais/gráficos; cada página fica em `pages/`; e o acesso
+aos dados da base diária fica em `services/` (`base_diaria`, `atividades`
+e `volumetria`). O antigo `main.py` permanece apenas como shim de
+compatibilidade.
 
 Para usar as páginas **Atividades** e **Produção do dia**, carregue
 a base diária em CSV ou XLSX pela sidebar. A página **Lista de ativos** já inclui
