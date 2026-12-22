@@ -109,3 +109,68 @@ def test_sem_graph_usa_url_direta(monkeypatch):
 
     assert via_graph is False
     assert conteudo == b"conteudo,cru"
+
+
+# --- seleção de aba da planilha master (Rota ABCDM: aba Base) ---
+
+from io import BytesIO  # noqa: E402
+
+from openpyxl import Workbook  # noqa: E402
+
+from services.base_diaria import REQUIRED_COLUMNS  # noqa: E402
+
+
+def _xlsx(abas: dict) -> bytes:
+    wb = Workbook()
+    wb.remove(wb.active)
+    for nome, linhas in abas.items():
+        ws = wb.create_sheet(nome)
+        for linha in linhas:
+            ws.append(linha)
+    buf = BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def _linha_valida(recurso: str):
+    return [recurso, "09/12/2026", "Concluída", "Rua A", "SBC", "08:00", "09:00", "Instalação", "WO1"]
+
+
+def test_prefere_aba_base_sobre_rota_e_primeira(monkeypatch):
+    monkeypatch.setattr(sincronizacao, "aba_planilha_master", lambda: "Base")
+    conteudo = _xlsx(
+        {
+            "CONSULTIVO": [["ColunaErrada"], ["x"]],
+            "ROTA": [REQUIRED_COLUMNS, _linha_valida("Rota")],
+            "Base": [REQUIRED_COLUMNS, _linha_valida("Base")],
+        }
+    )
+    df, folha = sincronizacao._ler_conteudo_sync_com_aba(conteudo)
+    assert folha == "Base"
+    assert df.iloc[0]["Recurso"] == "Base"
+
+
+def test_base_sem_colunas_cai_para_rota(monkeypatch):
+    monkeypatch.setattr(sincronizacao, "aba_planilha_master", lambda: "Base")
+    conteudo = _xlsx(
+        {
+            "Base": [["Foo", "Bar"], ["1", "2"]],
+            "ROTA": [REQUIRED_COLUMNS, _linha_valida("Rota")],
+        }
+    )
+    df, folha = sincronizacao._ler_conteudo_sync_com_aba(conteudo)
+    assert folha == "ROTA"
+    assert df.iloc[0]["Recurso"] == "Rota"
+
+
+def test_aba_configurada_tem_prioridade_sobre_base(monkeypatch):
+    monkeypatch.setattr(sincronizacao, "aba_planilha_master", lambda: "ROTA")
+    conteudo = _xlsx(
+        {
+            "Base": [REQUIRED_COLUMNS, _linha_valida("Base")],
+            "ROTA": [REQUIRED_COLUMNS, _linha_valida("Rota")],
+        }
+    )
+    df, folha = sincronizacao._ler_conteudo_sync_com_aba(conteudo)
+    assert folha == "ROTA"
+    assert df.iloc[0]["Recurso"] == "Rota"

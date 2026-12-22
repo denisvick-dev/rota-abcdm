@@ -29,7 +29,9 @@ sincronização) e cada painel é um script numerado em `pages/`
 (`1_Atividades.py`, `2_Produção_do_dia.py`, `3_Diário_de_Bordo.py`) que
 chama a implementação correspondente em `app_pages/`. A base diária pode
 vir do upload manual (sidebar) ou da **sincronização automática** da
-planilha master (`services/sincronizacao.py`): configure
+planilha master — arquivo **Rota ABCDM**, cuja aba **Base** é a lida
+por padrão (`planilha_master.aba` nos secrets; fallback: aba ROTA) —
+(`services/sincronizacao.py`): configure
 `planilha_master.url` nos secrets e o painel baixa/atualiza a base sozinho
 Para links que exigem login TOTALE, cadastre também um app no Microsoft
 Entra (tenant da conta `planilha_master.conta_email`) com a permissão de

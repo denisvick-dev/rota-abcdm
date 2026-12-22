@@ -189,30 +189,72 @@ def _baixar_planilha_master(url: str) -> tuple[bytes | None, bool]:
     return None, False
 
 
+def aba_planilha_master() -> str:
+    """Aba a ler da planilha master (``planilha_master.aba``); padrão: Base."""
+    return _secrets_valor("aba", secao="planilha_master") or "Base"
+
+
 def fonte_base_sincronizada() -> str:
     """Fonte atual da base sincronizada (nuvem ou cache local)."""
     return str(st.session_state.get(SESSION_FONTE_KEY, ""))
 
 
-def _ler_conteudo_sync(conteudo: bytes) -> pd.DataFrame:
-    """Lê o conteúdo baixado; em Excel, prefere a aba ROTA (como o Monitoria)."""
-    if conteudo[:2] == b"PK":
-        folha: str | None = None
-        try:
-            from openpyxl import load_workbook
+def _ler_conteudo_sync_com_aba(conteudo: bytes) -> tuple[pd.DataFrame, str | None]:
+    """Lê o conteúdo baixado e devolve ``(df, aba_utilizada)``.
 
-            workbook = load_workbook(
-                BytesIO(conteudo), read_only=True, data_only=True
-            )
-            try:
-                if "ROTA" in workbook.sheetnames:
-                    folha = "ROTA"
-            finally:
-                workbook.close()
+    Em Excel, a prioridade é: aba configurada (``planilha_master.aba``),
+    **Base** (aba do arquivo Rota ABCDM), ROTA (legado do Monitoria) e a
+    primeira aba. Vence a primeira candidata com as colunas obrigatórias da
+    base diária; sem nenhuma válida, devolve a primeira candidata lida (a
+    validação seguinte barra o cache, como antes).
+    """
+    if conteudo[:2] != b"PK":
+        return load_activities(conteudo, "planilha_master.csv"), None
+
+    candidatas: list[str] = []
+    try:
+        from openpyxl import load_workbook
+
+        workbook = load_workbook(BytesIO(conteudo), read_only=True, data_only=True)
+        try:
+            nomes = list(workbook.sheetnames)
+        finally:
+            workbook.close()
+    except Exception:
+        nomes = []
+    if not nomes:
+        return load_activities(conteudo, "planilha_master.xlsx"), None
+
+    por_normalizado = {nome.strip().casefold(): nome for nome in nomes}
+
+    def _adicionar(nome: str | None) -> None:
+        if nome and nome not in candidatas:
+            candidatas.append(nome)
+
+    configurada = aba_planilha_master()
+    _adicionar(por_normalizado.get(configurada.strip().casefold()))
+    _adicionar(por_normalizado.get("base"))
+    _adicionar(por_normalizado.get("rota"))
+    _adicionar(nomes[0])
+
+    primeiro: tuple[pd.DataFrame, str] | None = None
+    for folha in candidatas:
+        try:
+            df = load_activities(conteudo, "planilha_master.xlsx", sheet_name=folha)
         except Exception:
-            folha = None
-        return load_activities(conteudo, "planilha_master.xlsx", sheet_name=folha)
-    return load_activities(conteudo, "planilha_master.csv")
+            continue
+        if primeiro is None:
+            primeiro = (df, folha)
+        if set(REQUIRED_COLUMNS).issubset(df.columns):
+            return df, folha
+    if primeiro is not None:
+        return primeiro
+    return load_activities(conteudo, "planilha_master.xlsx"), None
+
+
+def _ler_conteudo_sync(conteudo: bytes) -> pd.DataFrame:
+    """Lê o conteúdo baixado (compatibilidade; ver ``_ler_conteudo_sync_com_aba``)."""
+    return _ler_conteudo_sync_com_aba(conteudo)[0]
 
 
 def sincronizar_base_master(force: bool = False) -> pd.DataFrame | None:
@@ -225,13 +267,16 @@ def sincronizar_base_master(force: bool = False) -> pd.DataFrame | None:
         try:
             conteudo, via_graph = _baixar_planilha_master(url)
             if conteudo:
-                df = _ler_conteudo_sync(conteudo)
+                df, folha = _ler_conteudo_sync_com_aba(conteudo)
                 if not set(REQUIRED_COLUMNS).issubset(df.columns):
                     raise ValueError("Planilha master sem as colunas da base diária.")
                 st.session_state[SESSION_KEY] = df
                 st.session_state[SESSION_TS_KEY] = agora
+                rotulo_aba = f"aba {folha}" if folha else "nuvem"
                 st.session_state[SESSION_FONTE_KEY] = (
-                    "Planilha master (Microsoft Graph)" if via_graph else "Planilha master (nuvem)"
+                    f"Planilha master ({rotulo_aba} · Microsoft Graph)"
+                    if via_graph
+                    else f"Planilha master ({rotulo_aba})"
                 )
                 try:
                     CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
