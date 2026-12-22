@@ -9,7 +9,12 @@ nada é baixado e as páginas usam o upload manual da sidebar.
 Se o tenant tiver um app registrado no Microsoft Entra (secrets
 ``microsoft_graph.tenant_id``/``client_id``/``client_secret``, permissão de
 aplicação ``Files.Read.All``), a planilha é baixada via Microsoft Graph com
-token de aplicação — a “ligação” com a conta/tenant TOTALE. O e-mail em
+token de aplicação — a “ligação” com a conta/tenant TOTALE. Nesse caminho, o
+arquivo é localizado **por nome na pasta do OneDrive** da conta responsável
+(``planilha_master.pasta_onedrive``/``arquivo_onedrive``; padrão: procurar
+“Rota ABCDM” em “Área de Trabalho/Totale”, a pasta local
+``C:\\Users\\<usuário>\\OneDrive - TOTALE TECNOLOGIA\\Área de Trabalho\\Totale``
+vista da nuvem) e só depois pelo link compartilhado (``/shares``). O e-mail em
 ``planilha_master.conta_email`` identifica o responsável; ele **não** é a
 credencial (nunca use a senha da conta Microsoft aqui).
 """
@@ -140,6 +145,95 @@ def _token_microsoft_graph(config: dict[str, str]) -> str | None:
     return token
 
 
+def pasta_onedrive_master() -> str:
+    """Pasta do OneDrive onde fica o Rota ABCDM (relativa à raiz da conta)."""
+    return (
+        _secrets_valor("pasta_onedrive", secao="planilha_master")
+        or "Área de Trabalho/Totale"
+    )
+
+
+def arquivo_onedrive_master() -> str:
+    """Nome (ou trecho do nome) do arquivo da planilha no OneDrive."""
+    return _secrets_valor("arquivo_onedrive", secao="planilha_master") or "Rota ABCDM"
+
+
+def _baixar_via_caminho_onedrive(token: str) -> tuple[bytes | None, str]:
+    """Localiza o arquivo na pasta do OneDrive da conta e baixa via Graph.
+
+    Lista ``root:/{pasta}:/children`` do drive do usuário de
+    ``planilha_master.conta_email``, escolhe o item cujo nome contém
+    ``arquivo_onedrive`` (preferindo .xlsx/.xlsm) e baixa pela
+    ``@microsoft.graph.downloadUrl`` retornada pelo Graph.
+    """
+    from urllib.parse import quote
+
+    conta = conta_planilha_master()
+    if not conta:
+        return None, "planilha_master.conta_email vazio — sem a conta TOTALE do OneDrive."
+    pasta = pasta_onedrive_master().strip("/")
+    termo = arquivo_onedrive_master().strip().casefold()
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/json",
+        "User-Agent": "Mozilla/5.0",
+    }
+    caminho_url = (
+        f"https://graph.microsoft.com/v1.0/users/{conta}"
+        f"/drive/root:/{quote(pasta, safe='/')}:/children"
+    )
+    resposta = requests.get(
+        caminho_url,
+        headers=headers,
+        params={"$select": "name,file,@microsoft.graph.downloadUrl,size", "$top": "200"},
+        timeout=30,
+    )
+    if resposta.status_code != 200:
+        return None, (
+            f"OneDrive: pasta '{pasta}' respondeu HTTP {resposta.status_code} "
+            "(arquivo só local não sincronizado ou sem permissão Files.Read.All)."
+        )
+    itens = resposta.json().get("value") or []
+    candidatos = [
+        item
+        for item in itens
+        if item.get("file") and termo in str(item.get("name", "")).casefold()
+    ]
+
+    def _prioridade(item: dict) -> tuple[int, int, str]:
+        nome = str(item.get("name", "")).casefold()
+        exato = 0 if nome.rsplit(".", 1)[0] == termo else 1
+        extensao = 0 if nome.endswith((".xlsx", ".xlsm")) else 1
+        return (exato, extensao, nome)
+
+    if not candidatos:
+        encontrados = ", ".join(str(i.get("name", "?")) for i in itens[:8]) or "pasta vazia"
+        return None, (
+            f"OneDrive: nenhum arquivo '{arquivo_onedrive_master()}' em "
+            f"'{pasta}' (encontrados: {encontrados})."
+        )
+    escolhido = sorted(candidatos, key=_prioridade)[0]
+    download_url = str(escolhido.get("@microsoft.graph.downloadUrl") or "")
+    if not download_url and escolhido.get("id"):
+        detalhe = requests.get(
+            f"https://graph.microsoft.com/v1.0/users/{conta}"
+            f"/drive/items/{escolhido['id']}",
+            headers=headers,
+            params={"$select": "@microsoft.graph.downloadUrl,name"},
+            timeout=30,
+        )
+        if detalhe.status_code == 200:
+            download_url = str(
+                detalhe.json().get("@microsoft.graph.downloadUrl") or ""
+            )
+    if not download_url:
+        return None, "OneDrive: Graph não retornou a URL de download do arquivo."
+    download = requests.get(download_url, timeout=60)
+    if download.status_code == 200 and download.content:
+        return download.content, ""
+    return None, f"OneDrive: download respondeu HTTP {download.status_code}."
+
+
 def _baixar_via_microsoft_graph(url: str, token: str) -> tuple[bytes | None, str]:
     """Baixa o arquivo do link compartilhado via Graph ``/shares``."""
     codificado = base64.urlsafe_b64encode(url.encode("utf-8")).decode().rstrip("=")
@@ -178,6 +272,10 @@ def _baixar_planilha_master(url: str) -> tuple[bytes | None, bool, str]:
         try:
             token = _token_microsoft_graph(config)
             if token:
+                conteudo, erro_caminho = _baixar_via_caminho_onedrive(token)
+                if conteudo:
+                    return conteudo, True, ""
+                erros.append(erro_caminho)
                 conteudo, erro_graph = _baixar_via_microsoft_graph(url, token)
                 if conteudo:
                     return conteudo, True, ""

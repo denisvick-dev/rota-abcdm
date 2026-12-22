@@ -52,6 +52,8 @@ def test_conta_responsavel_vem_dos_secrets(monkeypatch):
 
 
 def test_baixa_via_microsoft_graph(monkeypatch):
+    # Sem conta OneDrive configurada, o caminho pula a pasta e usa o /shares.
+    monkeypatch.setattr(sincronizacao, "conta_planilha_master", lambda: "")
     monkeypatch.setattr(
         sincronizacao,
         "_configuracao_microsoft_graph",
@@ -207,3 +209,73 @@ def test_sincronizar_registra_o_erro_da_tentativa(monkeypatch, tmp_path):
 
     assert resultado is None
     assert "HTTP 401" in sincronizacao.ultimo_erro_sincronizacao()
+
+
+# --- busca do Rota ABCDM por caminho na pasta do OneDrive ---
+
+
+def _preparar_caminho_onedrive(monkeypatch, itens):
+    monkeypatch.setattr(
+        sincronizacao, "conta_planilha_master", lambda: EMAIL
+    )
+    monkeypatch.setattr(
+        sincronizacao, "pasta_onedrive_master", lambda: "Área de Trabalho/Totale"
+    )
+    monkeypatch.setattr(
+        sincronizacao, "arquivo_onedrive_master", lambda: "Rota ABCDM"
+    )
+
+    def get_falso(url, headers=None, params=None, timeout=None):
+        if "/children" in url:
+            assert "Totale" in url
+            assert headers["Authorization"] == "Bearer token-x"
+            return RespostaFalsa(payload={"value": itens})
+        assert url == "https://dl.exemplo/rota.xlsx"
+        return RespostaFalsa(content=b"PK\x03\x04rota")
+
+    monkeypatch.setattr(sincronizacao.requests, "get", get_falso)
+
+
+def test_baixa_pela_pasta_onedrive_antes_do_shares(monkeypatch):
+    _preparar_caminho_onedrive(
+        monkeypatch,
+        [
+            {"name": "leia-me.txt", "file": {}},
+            {
+                "name": "Rota ABCDM.xlsx",
+                "file": {"mimeType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
+                "@microsoft.graph.downloadUrl": "https://dl.exemplo/rota.xlsx",
+            },
+        ],
+    )
+    monkeypatch.setattr(
+        sincronizacao,
+        "_configuracao_microsoft_graph",
+        lambda: {"tenant_id": "t", "client_id": "c", "client_secret": "s"},
+    )
+    monkeypatch.setattr(
+        sincronizacao.requests,
+        "post",
+        lambda url, data=None, timeout=None: RespostaFalsa(
+            payload={"access_token": "token-x", "expires_in": 3600}
+        ),
+    )
+
+    conteudo, via_graph, erro = sincronizacao._baixar_planilha_master(URL)
+
+    assert via_graph is True
+    assert erro == ""
+    assert conteudo.startswith(b"PK")
+
+
+def test_pasta_sem_o_arquivo_retorna_erro_claro(monkeypatch):
+    _preparar_caminho_onedrive(
+        monkeypatch, [{"name": "planilha antiga.xlsx", "file": {}}]
+    )
+
+    conteudo, erro = sincronizacao._baixar_via_caminho_onedrive("token-x")
+
+    assert conteudo is None
+    assert "nenhum arquivo" in erro
+    assert "Rota ABCDM" in erro
+    assert "Área de Trabalho/Totale" in erro

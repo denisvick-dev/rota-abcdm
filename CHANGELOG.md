@@ -17,6 +17,10 @@ Todas as mudanças relevantes do portal são registradas aqui. O formato segue
 - **Sincronização lê a aba `Base`** do arquivo Rota ABCDM
   (`planilha_master.aba = "Base"` nos secrets, prioridade sobre a aba ROTA;
   a Home mostra a aba efetivamente lida).
+- **Busca do Rota ABCDM por caminho no OneDrive:** com o app Entra
+  credenciado, a sincronização lista a pasta `pasta_onedrive`
+  (Área de Trabalho/Totale) da conta TOTALE e baixa o arquivo
+  `arquivo_onedrive` encontrado, antes de tentar `/shares`/URL direta.
 - **Diagnóstico de sincronização na Home:** o motivo real da falha de
   download/leitura (HTTP, HTML de login, colunas/aba) é registrado e
   exibido, em vez do aviso genérico de “a tentar estabelecer ligação”.
