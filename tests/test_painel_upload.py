@@ -363,3 +363,34 @@ def test_volumetria_e_quebra_tem_paginas_proprias():
     # As paginas antigas de Atividades e Producao do dia foram extintas.
     assert not (PROJETO / "pages" / "1_Atividades.py").exists()
     assert not (PROJETO / "pages" / "2_Produção_do_dia.py").exists()
+
+
+def test_dashboard_whatsapp_da_main():
+    from app_pages.compartilhar import gerar_imagem_dashboard, montar_resumo
+
+    home = ler("streamlit_app.py")
+    assert "Gerar dashboard p/ WhatsApp" in home
+    assert "dashboard_whatsapp" in home
+
+    filtrada = pd.DataFrame(
+        {
+            "Número da WO": ["WO1", "WO2", "WO3"],
+            "Contrato*": ["C1", "C2", "C3"],
+            "Recurso": ["ANA", "BIA", "ANA"],
+            "Data": ["09/12/2026"] * 3,
+            "Status da Atividade": ["concluído", "pendente", "concluído"],
+            "_StatusBaixa": ["Executada", "Não Executada", "Executada"],
+            "_Baixa": ["409 - CONCLUIDO", "106 - CLIENTE AUSENTE", "409 - CONCLUIDO"],
+            "Tipo O.S 1": ["1 - ADESAO"] * 3,
+            "Total": [4, 2, 3],
+            "Improdutivo": [1, 2, 0],
+        }
+    )
+    resumo = montar_resumo(filtrada, "Base Diária")
+    assert resumo["contratos"] == 3
+    assert resumo["os_total"] == 9
+    # Mesma conta do KPI da pagina de Quebra: nao executadas (2) / Σ Total (9).
+    assert resumo["quebra"] == 2 / 9
+    assert "Quebra" in resumo["texto_whatsapp"]
+    imagem = gerar_imagem_dashboard(resumo)
+    assert imagem[:8] == b"\x89PNG\r\n\x1a\n"

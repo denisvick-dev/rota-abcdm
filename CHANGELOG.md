@@ -5,6 +5,12 @@ Todas as mudanças relevantes do portal são registradas aqui. O formato segue
 
 ## [Não publicado]
 
+### Adicionado
+- **Botão "Gerar dashboard p/ WhatsApp" na Main:** gera uma imagem PNG
+  única (KPIs, volumetria por monitor, quebra por segmento e principais
+  motivos) para compartilhar no WhatsApp via Web Share API, com download
+  da imagem e resumo em texto de fallback (`app_pages/compartilhar.py`).
+
 ### Alterado
 - **Regras explícitas de segmento na Quebra Geral:** `Os_Migração =
   Verdadeiro` → Migração; `Tipo de Atividade = Novos Domicílios` com
