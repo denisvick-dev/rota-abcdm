@@ -26,7 +26,7 @@ verificar_auto_refresh()
 
 contexto = obter_contexto_base(render_upload_sidebar())
 if contexto is None:
-    st.info("Carregue um arquivo CSV ou XLSX pela sidebar para visualizar os dados.")
+    st.info("Carregue um arquivo CSV, XLSX ou XLSM pela sidebar para visualizar os dados.")
     st.stop()
 
 render_producao_page(contexto)

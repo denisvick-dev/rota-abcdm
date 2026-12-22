@@ -116,7 +116,7 @@ def render_volumetria_page(uploaded_file, resumo_tab=None, detalhe_tab=None) -> 
     if not abas_externas:
         st.title("Volumetria", icon=":material/monitoring:")
     if uploaded_file is None:
-        st.info("Carregue um arquivo CSV ou XLSX na sidebar para calcular a volumetria.")
+        st.info("Carregue um arquivo CSV, XLSX ou XLSM na sidebar para calcular a volumetria.")
         return
 
     try:

@@ -65,7 +65,7 @@ def test_sidebar_usa_upload_de_arquivo():
     assert "def render_upload_sidebar()" in fonte_sidebar
     assert "obter_contexto_base(render_upload_sidebar())" in fonte_pagina
     assert 'st.file_uploader(\n            "Arquivo CSV, XLSX ou XLSM"' in fonte_sidebar
-    assert 'st.info("Carregue um arquivo CSV ou XLSX pela sidebar para visualizar os dados.")' in fonte_pagina
+    assert 'st.info("Carregue um arquivo CSV, XLSX ou XLSM pela sidebar para visualizar os dados.")' in fonte_pagina
 
 
 def test_diario_de_bordo_integra_navegacao_principal():
@@ -86,7 +86,7 @@ def test_painel_abre_sem_arquivo_e_pede_o_upload():
     at.run()
 
     assert [e.value for e in at.exception] == []
-    assert "Carregue um arquivo CSV ou XLSX" in " ".join(i.value for i in at.info)
+    assert "Carregue um arquivo CSV, XLSX ou XLSM" in " ".join(i.value for i in at.info)
     assert [t.value for t in at.title] == ["Painel de atividades ABCDM"]
     # O painel parou antes de montar os indicadores.
     assert at.session_state.get("robot_sent_file") is None
@@ -204,7 +204,7 @@ def test_upload_do_csv_alimenta_o_painel(tmp_path):
 
     at = AppTest.from_file(str(projeto / "pages" / "1_Atividades.py"), default_timeout=180)
     at.run()
-    assert "Carregue um arquivo CSV ou XLSX" in " ".join(i.value for i in at.info)
+    assert "Carregue um arquivo CSV, XLSX ou XLSM" in " ".join(i.value for i in at.info)
 
     conteudo = AMOSTRA.read_bytes()
     at.sidebar.file_uploader[0].set_value(
