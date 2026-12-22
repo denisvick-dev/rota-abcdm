@@ -101,7 +101,11 @@ def load_baixas() -> dict[str, tuple[str, str]]:
 
 
 
-def load_activities(contents: bytes, file_name: str) -> pd.DataFrame:
+def load_activities(
+    contents: bytes,
+    file_name: str,
+    sheet_name: str | int | None = None,
+) -> pd.DataFrame:
     file_extension = Path(file_name).suffix.casefold()
     if file_extension == ".xlsx":
         data = pd.read_excel(
@@ -109,6 +113,7 @@ def load_activities(contents: bytes, file_name: str) -> pd.DataFrame:
             dtype=str,
             keep_default_na=False,
             engine="openpyxl",
+            **({"sheet_name": sheet_name} if sheet_name is not None else {}),
         )
     elif file_extension == ".csv":
         data = pd.read_csv(
