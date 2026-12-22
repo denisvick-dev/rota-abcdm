@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import re
-from typing import NamedTuple, cast
 import unicodedata
-
-import pandas as pd
 from datetime import datetime
 from io import BytesIO
-from typing import Any, Callable, NamedTuple, cast
+from typing import Any, NamedTuple, cast
+
+import pandas as pd
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
@@ -916,8 +915,6 @@ def management_workbook(
     selected_filters: dict[str, list[str]],
 ) -> bytes:
     """Monta um XLSX formatado com abas diária, equipe, cidade e filtros."""
-    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
-    from openpyxl.utils import get_column_letter
 
     filter_names = {
         **{column: label for label, column in TEAM_FILTERS.items()},

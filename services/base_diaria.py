@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+import re
 from io import BytesIO
 from pathlib import Path
-import re
-from typing import Any, Callable, NamedTuple, cast
-import unicodedata
+from typing import Any, NamedTuple
+
 import pandas as pd
-import streamlit as st
+
 from services.atividades import (
     ASSET_JOIN_COLUMNS,
     EMPTY_VALUES,
@@ -18,8 +18,27 @@ from services.atividades import (
     is_present,
     normalize_person,
 )
-from services.atividades import (baixa_label, baixa_status, count_orders, count_orders_without_value, entity_set, find_column, normalize_header)
-
+from services.atividades import (
+    baixa_label as baixa_label,
+)
+from services.atividades import (
+    baixa_status as baixa_status,
+)
+from services.atividades import (
+    count_orders as count_orders,
+)
+from services.atividades import (
+    count_orders_without_value as count_orders_without_value,
+)
+from services.atividades import (
+    entity_set as entity_set,
+)
+from services.atividades import (
+    find_column as find_column,
+)
+from services.atividades import (
+    normalize_header as normalize_header,
+)
 
 REQUIRED_COLUMNS = [
     "Recurso",
@@ -34,7 +53,7 @@ REQUIRED_COLUMNS = [
 ]
 
 
-DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+DATA_DIR = Path(__file__).resolve().parent.parent / "data" / "base"
 
 
 BAIXAS_FILE = DATA_DIR / "baixas.tsv"

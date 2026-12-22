@@ -1,122 +1,96 @@
-"""Entrypoint do Painel ABCDM.
+"""Home do Painel ABCDM (multipage nativa, base operacional do Monitoria).
 
-Espelha a arquitetura do Painel TOTALE (denisvick-dev/painel-totale): a
-navegação é declarada em ``config/navegacao.py`` (fonte única), a sidebar
-corporativa fica em ``components/sidebar.py``, os componentes visuais em
-``components/componentes.py``/``graficos.py``, as páginas em ``pages/`` e o
-acesso aos dados da base diária em ``services/``.
+O entrypoint mostra o status da sincronização automática da planilha master
+(``services.sincronizacao``) e atalhos para as páginas em ``pages/``
+(navegação automática do Streamlit). As páginas de dados obtêm a base do
+upload manual da sidebar ou da sincronização/cache.
 """
 
 from __future__ import annotations
 
-from zipfile import BadZipFile
-
-import pandas as pd
 import streamlit as st
-from openpyxl.utils.exceptions import InvalidFileException
 
-from components.componentes import aplicar_estilo_totale
-from components.sidebar import (
-    render_sidebar_brand,
-    render_sidebar_footer_info,
-    render_sidebar_theme_selector,
-    render_team_filters,
-    render_upload_sidebar,
-)
-from config.navegacao import PAGINAS, resolver_render_pagina
-from services.base_diaria import (
-    BaseDiariaPreparada,
-    REQUIRED_COLUMNS,
-    add_team_metadata,
-    filter_activities,
-    load_activities,
-    load_asset_snapshot,
-    prepare_activities,
+from components.componentes import aplicar_estilo_totale, injetar_style_css
+from components.sidebar import render_sidebar_theme_selector
+from services.sincronizacao import (
+    fonte_base_sincronizada,
+    sincronizar_base_master,
+    url_planilha_master,
+    verificar_auto_refresh,
 )
 
+st.set_page_config(
+    page_title="Painel ABCDM",
+    page_icon=":material/assignment:",
+    layout="wide",
+    initial_sidebar_state="collapsed",
+)
+injetar_style_css()
+aplicar_estilo_totale(render_sidebar_theme_selector())
+verificar_auto_refresh()
 
-def _preparar_contexto(uploaded_file) -> BaseDiariaPreparada:
-    """Carrega, prepara e filtra a base diária uma única vez por execução."""
-    try:
-        activities = load_activities(uploaded_file.getvalue(), uploaded_file.name)
-    except (
-        UnicodeDecodeError,
-        pd.errors.ParserError,
-        pd.errors.EmptyDataError,
-        InvalidFileException,
-        BadZipFile,
-        ValueError,
-    ) as error:
-        st.error(f"Não foi possível interpretar o arquivo enviado: {error}")
-        st.stop()
+st.markdown(
+    '<h1 style="font-size: 34px; font-weight: 900; color: #012869; '
+    'text-align: center; margin-top: 20px; margin-bottom: 5px;">'
+    "📊 PAINEL ABCDM</h1>",
+    unsafe_allow_html=True,
+)
+st.markdown(
+    '<div style="text-align: center; color: #666; font-size: 14px; '
+    'margin-bottom: 25px;">Controle integrado da operação ABCDM · TOTALE</div>',
+    unsafe_allow_html=True,
+)
 
-    missing_columns = [column for column in REQUIRED_COLUMNS if column not in activities]
-    if missing_columns:
-        st.error(
-            "O arquivo não contém todas as colunas necessárias para o painel: "
-            + ", ".join(missing_columns)
+df_base = sincronizar_base_master()
+if df_base is not None and not df_base.empty:
+    with st.container(border=True):
+        st.markdown(
+            f"""
+            <div style="text-align: center; padding: 25px 10px;">
+                <h2 style="color: #2e7d32; font-size: 28px; margin-bottom: 10px;">
+                    🚀 BASE SINCRONIZADA!
+                </h2>
+                <p style="color: #444; font-size: 16px; margin-bottom: 20px;">
+                    {len(df_base)} registros carregados ·
+                    fonte: {fonte_base_sincronizada()}
+                </p>
+                <div style="display: inline-block; background-color: #e8f5e9;
+                    color: #1b5e20; padding: 8px 20px; border-radius: 20px;
+                    font-weight: bold; font-size: 14px;">
+                    🎯 Painéis prontos — use o menu lateral
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
         )
-        st.stop()
-
-    prepared = prepare_activities(activities)
-    data = prepared.data
-    team_assets = load_asset_snapshot()
-    data = add_team_metadata(data, team_assets)
-    team_selections = render_team_filters(data, team_assets is not None)
-    filtrada = filter_activities(data, team_selections, "", [])
-
-    return BaseDiariaPreparada(
-        uploaded_file=uploaded_file,
-        source_name=uploaded_file.name,
-        data=data,
-        contract_column=prepared.contract_column,
-        baixa_column=prepared.baixa_column,
-        filtrada=filtrada,
-        selecoes_equipe=dict(team_selections),
-        contratos_vazios_removidos=prepared.removed_empty_contracts,
+elif url_planilha_master():
+    st.warning("⏳ A tentar estabelecer ligação com a planilha master...")
+else:
+    st.info(
+        "💡 Configure a URL da planilha master nos secrets (`planilha_master.url`) "
+        "para sincronização automática ou faça upload do arquivo nas páginas de dados."
     )
 
+if st.button("🔄 Sincronizar agora"):
+    sincronizar_base_master(force=True)
+    st.rerun()
 
-def main() -> None:
-    st.set_page_config(
-        page_title="Painel ABCDM",
-        page_icon=":material/assignment:",
-        layout="wide",
+st.markdown("---")
+coluna_esq, coluna_dir = st.columns(2)
+with coluna_esq:
+    st.page_link(
+        "pages/1_Atividades.py",
+        label="Atividades — O.S. e Quebra geral",
+        icon=":material/assignment:",
     )
-
-    render_sidebar_brand()
-    font_theme_name = render_sidebar_theme_selector()
-    aplicar_estilo_totale(font_theme_name)
-
-    mapa = {pagina.titulo: pagina for pagina in PAGINAS}
-    selected_title = st.sidebar.radio(
-        "Navegação",
-        [pagina.titulo for pagina in PAGINAS],
-        horizontal=False,
-        format_func=lambda titulo: f"{mapa[titulo].icone} {titulo}",
-        captions=[pagina.descricao for pagina in PAGINAS],
-        label_visibility="collapsed",
+    st.page_link(
+        "pages/2_Produção_do_dia.py",
+        label="Produção do dia — Rota, projeção e volumetria",
+        icon=":material/monitoring:",
     )
-    render_sidebar_footer_info()
-
-    pagina = mapa[selected_title]
-    render = resolver_render_pagina(pagina)
-
-    if not pagina.usa_base_diaria:
-        render()
-        return
-
-    st.title(pagina.titulo_pagina, icon=pagina.icone)
-    st.caption(pagina.descricao_pagina)
-
-    uploaded_file = render_upload_sidebar()
-    if uploaded_file is None:
-        st.info("Carregue um arquivo CSV ou XLSX pela sidebar para visualizar os dados.")
-        st.stop()
-
-    contexto = _preparar_contexto(uploaded_file)
-    render(contexto)
-
-
-if __name__ == "__main__":
-    main()
+with coluna_dir:
+    st.page_link(
+        "pages/3_Diário_de_Bordo.py",
+        label="Diário de Bordo — Status da equipe",
+        icon=":material/event_note:",
+    )

@@ -1,0 +1,11 @@
+# Dependências mínimas para testes; o CI instala requirements-dev.txt para incluir o app completo.
+pytest>=8,<9
+ruff>=0.16,<0.17
+streamlit>=1.40,<2.0
+pandas>=2.0,<4.0
+numpy>=1.26,<3.0
+openpyxl>=3.1,<4.0
+pydeck>=0.9,<1.0
+matplotlib>=3.8,<4.0
+plotly>=7,<12
+requests>=2.31,<3.0

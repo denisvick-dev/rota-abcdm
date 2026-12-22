@@ -1,0 +1,36 @@
+# Changelog — Painel ABCDM
+
+Todas as mudanças relevantes do portal são registradas aqui. O formato segue
+[Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
+
+## [Não publicado]
+
+### Adicionado
+- **CI (`.github/workflows/quality.yml`)** espelhando o Quality do Painel
+  TOTALE: `pip check`, smoke de imports, `ruff check .` e `pytest -q`.
+- **`pytest.ini`, `.ruff.toml`, `requirements-test.txt` e
+  `requirements-dev.txt`** no padrão do painel-totale.
+- **Este `CHANGELOG.md`**.
+- **Sincronização automática** da planilha master (`services/sincronizacao.py`,
+  URL em secrets `planilha_master.url`, cache `data/base_sincronizada.csv`).
+- **`style.css`** compartilhado (base visual do Monitoria adaptada à TOTALE).
+
+### Alterado
+- **Dados separados por papel:** bases de runtime em `data/base/`
+  (`ativos.csv`, `baixas.tsv`) e arquivo de exemplo em `data/exemplos/`.
+- **Multipage nativa estilo Monitoria:** Home em `streamlit_app.py` + páginas
+  numeradas em `pages/` (implementação em `app_pages/`); `config/` removido.
+- **Entrypoint único `streamlit_app.py`** (shim `main.py` removido).
+
+### Removido
+- **`data/base_diaria/`** (saída legada do antigo robô) — suíte 100% verde.
+- **`__pycache__` versionado** no Git.
+
+## [2026-12-22]
+
+### Resumo
+- Páginas no padrão **Resumo + Detalhe** e navegação reduzida a 3 páginas
+  (Atividades com a Quebra geral absorvida, Produção do dia e Diário de
+  Bordo) — PR #29.
+- Reestruturação na arquitetura do Painel TOTALE (`streamlit_app.py`,
+  `config/`, `components/`, `pages/`, `services/`) — PR #30.

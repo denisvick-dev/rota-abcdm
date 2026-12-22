@@ -23,16 +23,23 @@ streamlit run streamlit_app.py
 
 ## Estrutura
 
-Espelha a arquitetura do [Painel TOTALE](https://github.com/denisvick-dev/painel-totale):
-`streamlit_app.py` é o entrypoint; `config/navegacao.py` declara as páginas
-(fonte única da navegação); `components/` reúne a sidebar corporativa e
-os componentes visuais/gráficos; cada página fica em `pages/`; e o acesso
-aos dados da base diária fica em `services/` (`base_diaria`, `atividades`
-e `volumetria`). O antigo `main.py` permanece apenas como shim de
-compatibilidade.
+Usa como base operacional o [Monitoria](https://github.com/elcioflaviano-dev/monitoria):
+multipage nativa do Streamlit — `streamlit_app.py` é a Home (status da
+sincronização) e cada painel é um script numerado em `pages/`
+(`1_Atividades.py`, `2_Produção_do_dia.py`, `3_Diário_de_Bordo.py`) que
+chama a implementação correspondente em `app_pages/`. A base diária pode
+vir do upload manual (sidebar) ou da **sincronização automática** da
+planilha master (`services/sincronizacao.py`): configure
+`planilha_master.url` nos secrets e o painel baixa/atualiza a base sozinho
+(cache em `data/base_sincronizada.csv`, auto-refresh de 60s nas páginas de
+dados). Dados ficam em `services/`, componentes visuais em
+`components/` e o CSS compartilhado em `style.css`.
 
 Para usar as páginas **Atividades** e **Produção do dia**, carregue
-a base diária em CSV ou XLSX pela sidebar. A página **Lista de ativos** já inclui
+a base diária em CSV ou XLSX pela sidebar — ou configure a sincronização
+automática da planilha master nos secrets (`planilha_master.url`), caso em
+que a base é baixada/atualizada automaticamente (cache local em
+`data/base_sincronizada.csv`). A página **Lista de ativos** já inclui
 um snapshot da planilha vinculada e aceita uma exportação CSV mais recente para
 atualização.
 
@@ -49,14 +56,14 @@ retornos, cancelados, suspensos e não concluídos ficam fora dos indicadores.
 O painel oferece filtros por status, tipo de atividade, cidade, código e situação
 da baixa, busca por técnico/endereço/contrato/ordem de serviço, indicadores,
 gráficos, total de O.S. distintas e exportação dos resultados filtrados. A
-referência de códigos e situações de baixa está em `data/baixas.tsv`; linhas
+referência de códigos e situações de baixa está em `data/base/baixas.tsv`; linhas
 sem contrato preenchido são removidas antes da análise sempre que o CSV inclui
 uma coluna cujo nome contém “contrato”.
 
 As abas **Produtividade por técnico** e **Desempenho por cidade** mostram
 indicadores, gráficos, mapa por cidade e um resumo exportável em CSV.
 
-No resumo por técnico, cada técnico das OS é cruzado com `data/ativos.csv` pelo
+No resumo por técnico, cada técnico das OS é cruzado com `data/base/ativos.csv` pelo
 nome, pelo login ou pelo RE, ignorando acento, caixa e pontuação. A tabela e o
 CSV passam a mostrar RE, login, monitor, base e situação, e quem não aparece na
 lista é sinalizado como **Fora da lista** (com um aviso e o indicador “Fora da

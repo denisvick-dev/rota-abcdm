@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from io import BytesIO
 import base64
 from html import escape
+from io import BytesIO
 from pathlib import Path
-from typing import Any, Callable, NamedTuple, cast
+from typing import cast
 from urllib.parse import urlencode, urlparse
 from zipfile import BadZipFile
-from openpyxl.utils.exceptions import InvalidFileException
+
 import pandas as pd
 import streamlit as st
 from matplotlib import font_manager
@@ -17,6 +17,8 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 from matplotlib.font_manager import FontProperties
 from matplotlib.patches import FancyBboxPatch
+from openpyxl.utils.exceptions import InvalidFileException
+
 from components.componentes import (
     _vol_compare_tiles,
     _vol_panel_foot,
@@ -65,7 +67,6 @@ from services.volumetria import (
     volumetry_equipes_table,
     volumetry_technicians_table,
 )
-
 
 DASHBOARD_PUBLIC_URL = "https://rota-abcdm.streamlit.app/"
 

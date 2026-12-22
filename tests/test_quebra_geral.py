@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from pages.quebra_geral import (
+from app_pages.quebra_geral import (
     FORMULA_QUEBRA,
     SLA_QUEBRA_MAXIMA,
     TIPO_OS_OFICIAL,
@@ -217,9 +217,9 @@ def test_motivos_por_dimensao_ignora_vazios_e_calcula_taxa():
 
 
 def test_quebra_geral_esta_na_pagina_de_atividades():
-    fonte = (ROOT / "pages" / "atividades.py").read_text(encoding="utf-8")
+    fonte = (ROOT / "app_pages" / "atividades.py").read_text(encoding="utf-8")
     assert '":material/report_problem: Quebra geral"' in fonte
-    assert "from pages.quebra_geral import render_quebra_geral" in fonte
+    assert "from app_pages.quebra_geral import render_quebra_geral" in fonte
     assert "render_quebra_geral(" in fonte
     assert SLA_QUEBRA_MAXIMA == 0.20
 
@@ -247,7 +247,7 @@ def test_formula_quebra_e_nao_executadas_sobre_avaliadas():
 
 
 def test_rotulos_mostram_fonte_e_formula():
-    fonte = (ROOT / "pages" / "quebra_geral.py").read_text(encoding="utf-8")
+    fonte = (ROOT / "app_pages" / "quebra_geral.py").read_text(encoding="utf-8")
     assert "{TIPO_OS_OFICIAL}" in fonte
     assert "{FORMULA_QUEBRA}" in fonte
 
@@ -273,12 +273,12 @@ def test_contar_os_vs_contar_tarefas():
 
 def test_nomenclatura_os_contratos_tarefas_os():
     """O.S. = Contratos e Tarefas = O.S.: os rótulos da tela seguem essa regra."""
-    from pages.quebra_geral import NOMENCLATURA_TELA, PESO_TAREFAS
+    from app_pages.quebra_geral import NOMENCLATURA_TELA, PESO_TAREFAS
 
     assert PESO_TAREFAS == "Total de tarefas"
     assert NOMENCLATURA_TELA == "Nomenclatura: O.S. = Contratos · Tarefas = O.S."
     matriz = matriz_executiva(preparar_base(base_exemplo()))
     # A matriz mostra contratos e tarefas (nunca "O.S." solto como quantidade).
     assert {"Tarefas", "Contratos"} <= set(matriz.columns)
-    fonte = (ROOT / "pages" / "quebra_geral.py").read_text(encoding="utf-8")
+    fonte = (ROOT / "app_pages" / "quebra_geral.py").read_text(encoding="utf-8")
     assert "{NOMENCLATURA_TELA}" in fonte

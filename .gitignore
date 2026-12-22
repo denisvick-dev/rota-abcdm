@@ -2,3 +2,14 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+
+# qualidade e ferramentas
+.ruff_cache/
+.coverage
+htmlcov/
+.env
+*.log
+.DS_Store
+
+# cache da sincronização automática
+data/base_sincronizada.csv

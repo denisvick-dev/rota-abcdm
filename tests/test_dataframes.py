@@ -18,9 +18,9 @@ from services.atividades import (  # noqa: E402
     is_missing,
     is_present,
     most_frequent_type,
+    prepare_dashboard_orders,  # noqa: E402
     summarize_by,
 )
-from services.atividades import prepare_dashboard_orders  # noqa: E402
 from services.base_diaria import (  # noqa: E402
     count_orders,
     entity_set,
