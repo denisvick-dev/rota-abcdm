@@ -21,7 +21,11 @@ from components.componentes import (
     render_titulo_secao,
     render_totale_metric_card,
 )
-from components.sidebar import render_upload_sidebar
+from components.sidebar import (
+    render_sidebar_brand,
+    render_sidebar_navigation,
+    render_upload_sidebar,
+)
 from services.base_diaria import BaseDiariaPreparada
 from services.sincronizacao import obter_contexto_base, verificar_auto_refresh
 
@@ -57,6 +61,8 @@ def iniciar_pagina(pagina: Pagina, *, auto_refresh: bool = True) -> None:
         ),
     )
     injetar_style_css()
+    render_sidebar_brand()
+    render_sidebar_navigation()
     render_cabecalho_pagina(pagina.titulo, pagina.subtitulo)
     if auto_refresh:
         verificar_auto_refresh()

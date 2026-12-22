@@ -158,7 +158,176 @@ h1, h2, h3 { letter-spacing: -.025em; }
     border-right: 1px solid rgba(255,255,255,.12);
 }
 [data-testid="stSidebar"] > div:first-child {
-    padding-top: 1.15rem;
+    padding: 1rem .85rem 1.25rem;
+}
+.totale-sidebar-brand {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    min-height: 62px;
+    margin: 0 0 14px;
+    padding: 10px 10px;
+    border: 1px solid rgba(255,255,255,.16);
+    border-radius: 14px;
+    background: linear-gradient(135deg, rgba(255,255,255,.11), rgba(255,255,255,.04));
+    box-shadow: 0 10px 24px rgba(0,16,46,.16);
+}
+.totale-sidebar-brand-mark {
+    display: grid;
+    place-items: center;
+    flex: 0 0 42px;
+    width: 42px;
+    height: 42px;
+    border-radius: 12px;
+    background: linear-gradient(135deg, var(--totale-orange), #FFB45C);
+    color: #FFFFFF;
+    font-size: 1.15rem;
+    font-weight: 900;
+    box-shadow: 0 7px 16px rgba(243,124,4,.28);
+}
+.totale-sidebar-brand-name {
+    color: #FFFFFF;
+    font-size: 1rem;
+    font-weight: 800;
+    line-height: 1.1;
+}
+.totale-sidebar-brand-subtitle {
+    margin-top: 4px;
+    color: #CBD5E1;
+    font-size: .72rem;
+    font-weight: 650;
+    letter-spacing: .055em;
+    text-transform: uppercase;
+}
+.totale-sidebar-section {
+    margin: 10px 0 8px;
+    padding: 11px 10px 8px;
+    border-top: 1px solid rgba(255,255,255,.12);
+}
+.totale-sidebar-section-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: #FFFFFF;
+    font-size: .79rem;
+    font-weight: 800;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+}
+.totale-sidebar-section-icon {
+    display: inline-grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: rgba(255,255,255,.11);
+    color: #FDBA74;
+    font-size: .62rem;
+    letter-spacing: .02em;
+}
+.totale-sidebar-section-caption {
+    margin: 7px 0 2px;
+    color: #B8C7DD;
+    font-size: .78rem;
+    line-height: 1.35;
+}
+[data-testid="stSidebarNav"] {
+    display: none !important;
+}
+[data-testid="stSidebarNav"] a {
+    min-height: 42px;
+    margin: 2px 0;
+    border-radius: 9px;
+    color: #E7EEF8 !important;
+    font-size: .88rem;
+    font-weight: 700;
+}
+[data-testid="stSidebarNav"] a:hover {
+    background: rgba(255,255,255,.09) !important;
+}
+[data-testid="stSidebarNav"] a[aria-current="page"] {
+    background: linear-gradient(90deg, rgba(243,124,4,.26), rgba(243,124,4,.09)) !important;
+    box-shadow: inset 3px 0 0 var(--totale-orange);
+    color: #FFFFFF !important;
+}
+.totale-sidebar-navigation {
+    margin-top: 2px;
+    margin-bottom: 3px;
+    padding-bottom: 4px;
+}
+[data-testid="stSidebar"] [data-testid="stPageLink"] {
+    margin: 3px 0;
+}
+[data-testid="stSidebar"] [data-testid="stPageLink"] a {
+    min-height: 42px;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    padding: 7px 10px;
+    color: #E7EEF8 !important;
+    font-size: .88rem;
+    font-weight: 700;
+    transition: background .15s ease, border-color .15s ease, color .15s ease;
+}
+[data-testid="stSidebar"] [data-testid="stPageLink"] a:hover {
+    border-color: rgba(255,255,255,.10);
+    background: rgba(255,255,255,.09);
+    color: #FFFFFF !important;
+}
+[data-testid="stSidebar"] [data-testid="stPageLink"] a [data-testid="stIconEmoji"],
+[data-testid="stSidebar"] [data-testid="stPageLink"] a [data-testid="stIconMaterial"] {
+    color: #FDBA74;
+}
+.totale-sidebar-nav-list {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    margin-top: 8px;
+}
+.totale-sidebar-nav-link {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 42px;
+    padding: 7px 10px;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    color: #E7EEF8 !important;
+    font-size: .88rem;
+    font-weight: 700;
+    text-decoration: none !important;
+    transition: background .15s ease, border-color .15s ease, color .15s ease;
+}
+.totale-sidebar-nav-link:hover {
+    border-color: rgba(255,255,255,.10);
+    background: rgba(255,255,255,.09);
+    color: #FFFFFF !important;
+}
+.totale-sidebar-nav-link svg {
+    width: 18px;
+    height: 18px;
+    flex: 0 0 18px;
+    fill: #FDBA74;
+}
+[data-testid="stSidebar"] [data-testid="stButton"] {
+    width: 100%;
+    margin: 3px 0;
+}
+[data-testid="stSidebar"] [data-testid="stButton"] button {
+    justify-content: flex-start;
+    min-height: 42px;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    background: transparent;
+    color: #E7EEF8;
+    font-size: .88rem;
+    font-weight: 700;
+    box-shadow: none;
+}
+[data-testid="stSidebar"] [data-testid="stButton"] button:hover {
+    border-color: rgba(255,255,255,.10);
+    background: rgba(255,255,255,.09);
+    color: #FFFFFF;
+    transform: none;
 }
 [data-testid="stSidebar"] [data-testid="stMarkdownContainer"],
 [data-testid="stSidebar"] [data-testid="stWidgetLabel"] {
@@ -185,6 +354,38 @@ h1, h2, h3 { letter-spacing: -.025em; }
 [data-testid="stSidebar"] [data-testid="stSelectbox"] > div,
 [data-testid="stSidebar"] [data-testid="stNumberInput"] > div {
     border-radius: 9px;
+}
+[data-testid="stSidebar"] [data-testid="stFileUploader"] {
+    overflow: hidden;
+    border: 1px solid rgba(255,255,255,.18);
+    border-radius: 12px;
+    background: rgba(255,255,255,.055);
+}
+[data-testid="stSidebar"] [data-testid="stFileUploader"] section {
+    padding: 10px;
+}
+[data-testid="stSidebar"] [data-testid="stFileUploader"] button {
+    border-color: #FDBA74;
+    color: #FFFFFF;
+    background: rgba(243,124,4,.16);
+    font-weight: 750;
+}
+[data-testid="stSidebar"] [data-testid="stMultiSelect"] [data-baseweb="tag"] {
+    border-radius: 999px;
+    background: #EAF2FF;
+    color: var(--totale-navy);
+}
+[data-testid="stSidebar"] [data-testid="stMultiSelect"] [data-baseweb="tag"] span {
+    color: var(--totale-navy);
+}
+[data-testid="stSidebar"] [data-testid="stMultiSelect"] [data-baseweb="select"] {
+    background: #FFFFFF;
+}
+[data-testid="collapsedControl"] {
+    background: var(--totale-navy);
+    color: #FFFFFF;
+    border: 1px solid rgba(255,255,255,.16);
+    border-radius: 0 10px 10px 0;
 }
 [data-testid="stSidebar"] [data-testid="stCaptionContainer"] {
     color: #CBD5E1;
