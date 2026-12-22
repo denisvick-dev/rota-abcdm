@@ -9,7 +9,9 @@ nada é baixado e as páginas usam o upload manual da sidebar.
 
 from __future__ import annotations
 
+import os
 import time
+from io import BytesIO
 from pathlib import Path
 from zipfile import BadZipFile
 
@@ -51,6 +53,8 @@ class ArquivoSincronizado:
 
 def url_planilha_master() -> str:
     """URL da planilha master em secrets (``planilha_master.url``), se houver."""
+    if os.environ.get("ABCDM_SEM_SINCRONIZACAO"):
+        return ""
     try:
         secrets = st.secrets
         try:
@@ -67,8 +71,25 @@ def fonte_base_sincronizada() -> str:
     return str(st.session_state.get(SESSION_FONTE_KEY, ""))
 
 
-def _nome_arquivo_sync(conteudo: bytes) -> str:
-    return "planilha_master.xlsx" if conteudo[:2] == b"PK" else "planilha_master.csv"
+def _ler_conteudo_sync(conteudo: bytes) -> pd.DataFrame:
+    """Lê o conteúdo baixado; em Excel, prefere a aba ROTA (como o Monitoria)."""
+    if conteudo[:2] == b"PK":
+        folha: str | None = None
+        try:
+            from openpyxl import load_workbook
+
+            workbook = load_workbook(
+                BytesIO(conteudo), read_only=True, data_only=True
+            )
+            try:
+                if "ROTA" in workbook.sheetnames:
+                    folha = "ROTA"
+            finally:
+                workbook.close()
+        except Exception:
+            folha = None
+        return load_activities(conteudo, "planilha_master.xlsx", sheet_name=folha)
+    return load_activities(conteudo, "planilha_master.csv")
 
 
 def sincronizar_base_master(force: bool = False) -> pd.DataFrame | None:
@@ -83,9 +104,9 @@ def sincronizar_base_master(force: bool = False) -> pd.DataFrame | None:
                 url, headers={"User-Agent": "Mozilla/5.0"}, timeout=30
             )
             if resposta.status_code == 200 and resposta.content:
-                df = load_activities(
-                    resposta.content, _nome_arquivo_sync(resposta.content)
-                )
+                df = _ler_conteudo_sync(resposta.content)
+                if not set(REQUIRED_COLUMNS).issubset(df.columns):
+                    raise ValueError("Planilha master sem as colunas da base diária.")
                 st.session_state[SESSION_KEY] = df
                 st.session_state[SESSION_TS_KEY] = agora
                 st.session_state[SESSION_FONTE_KEY] = "Planilha master (nuvem)"

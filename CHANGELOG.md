@@ -18,6 +18,8 @@ Todas as mudanças relevantes do portal são registradas aqui. O formato segue
 ### Alterado
 - **Dados separados por papel:** bases de runtime em `data/base/`
   (`ativos.csv`, `baixas.tsv`) e arquivo de exemplo em `data/exemplos/`.
+- **Planilha master configurada nos secrets** (`planilha_master.url`)
+  para sincronização automática.
 - **Multipage nativa estilo Monitoria:** Home em `streamlit_app.py` + páginas
   numeradas em `pages/` (implementação em `app_pages/`); `config/` removido.
 - **Entrypoint único `streamlit_app.py`** (shim `main.py` removido).

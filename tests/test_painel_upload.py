@@ -13,6 +13,12 @@ def ler(nome: str) -> str:
     return (PROJETO / nome).read_text(encoding="utf-8")
 
 
+@pytest.fixture(autouse=True)
+def _sem_sincronizacao(monkeypatch):
+    """Testes hermeticos: nunca baixar a planilha master (rede/CI)."""
+    monkeypatch.setenv("ABCDM_SEM_SINCRONIZACAO", "1")
+
+
 def test_robo_foi_removido_do_projeto():
     assert not (PROJETO / "robo.py").exists()
     assert not (PROJETO / "tests" / "test_robo.py").exists()
