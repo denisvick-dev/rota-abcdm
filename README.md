@@ -23,15 +23,23 @@ streamlit run streamlit_app.py
 
 ## Estrutura
 
-Espelha a arquitetura do [Painel TOTALE](https://github.com/denisvick-dev/painel-totale):
-`streamlit_app.py` é o entrypoint; `config/navegacao.py` declara as páginas
-(fonte única da navegação); `components/` reúne a sidebar corporativa e
-os componentes visuais/gráficos; cada página fica em `pages/`; e o acesso
-aos dados da base diária fica em `services/` (`base_diaria`, `atividades`
-e `volumetria`).
+Usa como base operacional o [Monitoria](https://github.com/elcioflaviano-dev/monitoria):
+multipage nativa do Streamlit — `streamlit_app.py` é a Home (status da
+sincronização) e cada painel é um script numerado em `pages/`
+(`1_Atividades.py`, `2_Produção_do_dia.py`, `3_Diário_de_Bordo.py`) que
+chama a implementação correspondente em `app_pages/`. A base diária pode
+vir do upload manual (sidebar) ou da **sincronização automática** da
+planilha master (`services/sincronizacao.py`): configure
+`planilha_master.url` nos secrets e o painel baixa/atualiza a base sozinho
+(cache em `data/base_sincronizada.csv`, auto-refresh de 60s nas páginas de
+dados). Dados ficam em `services/`, componentes visuais em
+`components/` e o CSS compartilhado em `style.css`.
 
 Para usar as páginas **Atividades** e **Produção do dia**, carregue
-a base diária em CSV ou XLSX pela sidebar. A página **Lista de ativos** já inclui
+a base diária em CSV ou XLSX pela sidebar — ou configure a sincronização
+automática da planilha master nos secrets (`planilha_master.url`), caso em
+que a base é baixada/atualizada automaticamente (cache local em
+`data/base_sincronizada.csv`). A página **Lista de ativos** já inclui
 um snapshot da planilha vinculada e aceita uma exportação CSV mais recente para
 atualização.
 

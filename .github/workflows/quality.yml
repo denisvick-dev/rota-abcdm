@@ -37,10 +37,10 @@ jobs:
 
       - name: Smoke test runtime imports
         run: >-
-          python -c "import streamlit_app, config.navegacao, pages.atividades,
-          pages.producao_dia, pages.quebra_geral, services.atividades,
-          services.base_diaria, services.volumetria, components.sidebar,
-          components.componentes, components.graficos"
+          python -c "import streamlit_app, app_pages.atividades,
+          app_pages.producao_dia, app_pages.quebra_geral, services.atividades,
+          services.base_diaria, services.sincronizacao, services.volumetria,
+          components.sidebar, components.componentes, components.graficos"
 
       - name: Lint
         run: ruff check .

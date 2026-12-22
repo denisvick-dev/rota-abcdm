@@ -54,21 +54,21 @@ def test_readme_nao_documenta_mais_o_robo():
 
 
 def test_sidebar_usa_upload_de_arquivo():
-    fonte_app = ler("streamlit_app.py")
+    fonte_pagina = ler("pages/1_Atividades.py")
     fonte_sidebar = ler("components/sidebar.py")
     assert "def render_upload_sidebar()" in fonte_sidebar
-    assert "uploaded_file = render_upload_sidebar()" in fonte_app
+    assert "obter_contexto_base(render_upload_sidebar())" in fonte_pagina
     assert 'st.file_uploader(\n            "Arquivo CSV ou XLSX"' in fonte_sidebar
-    assert 'st.info("Carregue um arquivo CSV ou XLSX pela sidebar para visualizar os dados.")' in fonte_app
+    assert 'st.info("Carregue um arquivo CSV ou XLSX pela sidebar para visualizar os dados.")' in fonte_pagina
 
 
 def test_diario_de_bordo_integra_navegacao_principal():
-    fonte = ler("config/navegacao.py")
-    diario = ler("pages/diario_bordo.py")
+    fonte = ler("pages/3_Diário_de_Bordo.py")
+    diario = ler("app_pages/diario_bordo.py")
 
-    assert '"Diário de Bordo"' in fonte
-    assert '"pages.diario_bordo"' in fonte
-    assert '"render_diario_bordo_page"' in fonte
+    assert "Diário de Bordo" in fonte
+    assert "app_pages.diario_bordo" in fonte
+    assert "render_diario_bordo_page" in fonte
     assert "def carregar_planilha(nome_aba: str)" in diario
     assert "1cczU9zFmfylM7NnG-RR07wJXMIReUdxZU-GXqS4CMw8" in diario
 
@@ -76,7 +76,7 @@ def test_diario_de_bordo_integra_navegacao_principal():
 def test_painel_abre_sem_arquivo_e_pede_o_upload():
     from streamlit.testing.v1 import AppTest
 
-    at = AppTest.from_file(str(PROJETO / "streamlit_app.py"), default_timeout=180)
+    at = AppTest.from_file(str(PROJETO / "pages" / "1_Atividades.py"), default_timeout=180)
     at.run()
 
     assert [e.value for e in at.exception] == []
@@ -89,9 +89,7 @@ def test_painel_abre_sem_arquivo_e_pede_o_upload():
 def test_producao_do_dia_abre_sem_base_diaria():
     from streamlit.testing.v1 import AppTest
 
-    at = AppTest.from_file(str(PROJETO / "streamlit_app.py"), default_timeout=180)
-    at.run()
-    at.sidebar.radio[0].set_value("Produção do dia")
+    at = AppTest.from_file(str(PROJETO / "pages" / "2_Produção_do_dia.py"), default_timeout=180)
     at.run()
 
     assert [e.value for e in at.exception] == []
@@ -186,7 +184,8 @@ def test_upload_do_csv_alimenta_o_painel(tmp_path):
     projeto = tmp_path / "projeto"
     projeto.mkdir()
     shutil.copy(PROJETO / "streamlit_app.py", projeto / "streamlit_app.py")
-    for pacote in ("config", "components", "pages", "services"):
+    shutil.copy(PROJETO / "style.css", projeto / "style.css")
+    for pacote in ("components", "app_pages", "pages", "services"):
         shutil.copytree(
             PROJETO / pacote,
             projeto / pacote,
@@ -197,7 +196,7 @@ def test_upload_do_csv_alimenta_o_painel(tmp_path):
         shutil.copy(PROJETO / "data" / "base" / nome, projeto / "data" / "base" / nome)
     (projeto / ".streamlit").mkdir()
 
-    at = AppTest.from_file(str(projeto / "streamlit_app.py"), default_timeout=180)
+    at = AppTest.from_file(str(projeto / "pages" / "1_Atividades.py"), default_timeout=180)
     at.run()
     assert "Carregue um arquivo CSV ou XLSX" in " ".join(i.value for i in at.info)
 

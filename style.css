@@ -1,0 +1,80 @@
+/* style.css — base visual do Monitoria adaptada à identidade TOTALE. */
+
+/* Modo TV: remove botão de deploy, rodapé e menu principal do Streamlit */
+.stDeployButton {
+    display: none !important;
+}
+footer {
+    visibility: hidden !important;
+}
+#MainMenu {
+    visibility: hidden !important;
+}
+
+/* Espaçamentos enxutos do corpo */
+.block-container {
+    padding-top: 0.5rem !important;
+    padding-bottom: 0rem !important;
+    padding-left: 1.5rem !important;
+    padding-right: 1.5rem !important;
+}
+
+/* Título principal das páginas */
+.main-dashboard-title {
+    font-size: 32px;
+    font-weight: 900;
+    color: #012869;
+    margin-bottom: 15px;
+    margin-top: 0px;
+    letter-spacing: -0.5px;
+}
+.title-abc-sp {
+    font-size: 26px;
+    font-weight: bold;
+    color: #111111;
+    margin-bottom: 5px;
+    border-bottom: 2px solid #eae5da;
+}
+
+/* Caixas de métrica no padrão Monitoria */
+div[data-testid="stMetric"] {
+    background-color: #f7f5f0 !important;
+    border: 1px solid #eae5da !important;
+    border-radius: 6px;
+    padding: 5px !important;
+    text-align: center;
+}
+div[data-testid="stMetricLabel"] p {
+    font-size: 10px !important;
+    font-weight: bold !important;
+    text-transform: uppercase;
+    color: #555 !important;
+}
+div[data-testid="stMetricValue"] div {
+    font-size: 24px !important;
+    font-weight: 900 !important;
+    color: #333333 !important;
+}
+
+/* Card de pendentes (vermelho) */
+.custom-pendente-box {
+    background-color: #ffcccc !important;
+    border: 2px solid #ff9999 !important;
+    border-radius: 6px;
+    padding: 5px !important;
+    text-align: center;
+    height: 100%;
+}
+.custom-pendente-label {
+    font-size: 10px !important;
+    font-weight: 800 !important;
+    text-transform: uppercase;
+    color: #800000 !important;
+    margin-bottom: 2px;
+}
+.custom-pendente-value {
+    font-size: 34px !important;
+    color: #b30000 !important;
+    font-weight: 900 !important;
+    line-height: 1.1;
+}

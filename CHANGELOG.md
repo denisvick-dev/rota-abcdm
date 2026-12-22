@@ -11,10 +11,15 @@ Todas as mudanças relevantes do portal são registradas aqui. O formato segue
 - **`pytest.ini`, `.ruff.toml`, `requirements-test.txt` e
   `requirements-dev.txt`** no padrão do painel-totale.
 - **Este `CHANGELOG.md`**.
+- **Sincronização automática** da planilha master (`services/sincronizacao.py`,
+  URL em secrets `planilha_master.url`, cache `data/base_sincronizada.csv`).
+- **`style.css`** compartilhado (base visual do Monitoria adaptada à TOTALE).
 
 ### Alterado
 - **Dados separados por papel:** bases de runtime em `data/base/`
   (`ativos.csv`, `baixas.tsv`) e arquivo de exemplo em `data/exemplos/`.
+- **Multipage nativa estilo Monitoria:** Home em `streamlit_app.py` + páginas
+  numeradas em `pages/` (implementação em `app_pages/`); `config/` removido.
 - **Entrypoint único `streamlit_app.py`** (shim `main.py` removido).
 
 ### Removido

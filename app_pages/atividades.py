@@ -1516,7 +1516,7 @@ def render_activity_list(
     )
 
 
-from pages.quebra_geral import render_quebra_geral
+from app_pages.quebra_geral import render_quebra_geral
 from services.base_diaria import BaseDiariaPreparada
 
 

@@ -51,11 +51,6 @@ def render_upload_sidebar():
     return uploaded_file
 
 
-def render_sidebar_brand() -> None:
-    """Marca do portal no topo da sidebar (espelho do Painel TOTALE)."""
-    with st.sidebar:
-        st.header("Painel ABCDM", icon=":material/dashboard:")
-        st.caption("Navegação operacional")
 
 
 def render_sidebar_theme_selector() -> str:
@@ -70,6 +65,8 @@ def render_sidebar_theme_selector() -> str:
     return font_theme_name
 
 
-def render_sidebar_footer_info() -> None:
-    """Rodapé discreto da sidebar corporativa."""
-    st.sidebar.caption("ABCDM · TOTALE")
+def tema_tipografia_atual() -> str:
+    """Tema de tipografia persistido na sessão (definido na Home)."""
+    return str(
+        st.session_state.get("portal_font_theme") or next(iter(PORTAL_FONT_THEMES))
+    )

@@ -10,3 +10,6 @@ htmlcov/
 .env
 *.log
 .DS_Store
+
+# cache da sincronização automática
+data/base_sincronizada.csv
