@@ -2,20 +2,17 @@
 
 Painel Streamlit para acompanhar as atividades da base ABCDM TOTALE.
 
-O painel tem cinco páginas — **Atividades**, **Produção do dia**,
-**Volumetria**, **Quebra Geral** e **Diário de Bordo** — e segue o padrão
-**Resumo + Detalhe**: a aba **Resumo** concentra os indicadores principais
-do dia e as abas de **Detalhe** empilham os painéis completos (tabelas,
-gráficos e downloads), sem seletores escondendo conteúdo.
-Em **Atividades** são três abas — **Resumo** (torre de controle e visão
-geral), **Detalhe — Equipe e cidade** (produtividade, carga, cidade e resumo
-gerencial) e **Detalhe — Operação** (quebras, reincidência, demanda e lista
-de O.S.). **Produção do dia** traz, nas abas **Resumo** e **Detalhe**, o
-acompanhamento da rota e a projeção de O.S.; a **Volumetria** (indicadores,
-comparativo Escalados × Montados e detalhamentos do dia) e a **Quebra
-Geral** (matriz executiva, análise detalhada e auditoria) têm páginas
-próprias; o **Diário de Bordo** mantém os indicadores sempre visíveis e as
-abas **Resumo**/**Detalhe**.
+O painel tem quatro telas — **Main** (Home), **Volumetria**, **Quebra
+Geral** e **Diário de Bordo** — e segue o padrão **Resumo + Detalhe**: a aba
+**Resumo** concentra os indicadores principais do dia e as abas de
+**Detalhe** empilham os painéis completos (tabelas, gráficos e downloads),
+sem seletores escondendo conteúdo. A **Main** mostra o status da
+sincronização, os KPIs do dia e a visão geral da base (torre de controle e
+panorama por status/tipo/duração); a **Volumetria** traz indicadores,
+comparativo Escalados × Montados, detalhamentos do dia e a lista de
+atividades filtradas; a **Quebra Geral** traz a matriz executiva, a análise
+detalhada e a auditoria; o **Diário de Bordo** mantém os indicadores sempre
+visíveis e as abas **Resumo**/**Detalhe**.
 
 ## Executar
 
@@ -26,10 +23,8 @@ streamlit run streamlit_app.py
 ## Estrutura
 
 Usa como base operacional o [Monitoria](https://github.com/elcioflaviano-dev/monitoria):
-multipage nativa do Streamlit — `streamlit_app.py` é a Home (status da
-sincronização) e cada painel é um script numerado em `pages/`
-(`1_Atividades.py`, `2_Produção_do_dia.py`, `3_Volumetria.py`,
-`4_Quebra.py`, `5_Diário_de_Bordo.py`) que
+multipage nativa do Streamlit — `streamlit_app.py` é a Main/Home (sincronização, KPIs e visão do dia) e cada painel é um script numerado em `pages/`
+(`2_Volumetria.py`, `3_Quebra.py`, `4_Diário_de_Bordo.py`) que
 chama a implementação correspondente em `app_pages/`. A base diária pode
 vir do upload manual (sidebar) ou da **sincronização automática** da
 planilha master — arquivo **Rota ABCDM**, cuja aba **Base** é a lida
@@ -57,8 +52,8 @@ secrets.
 dados). Dados ficam em `services/`, componentes visuais em
 `components/` e o CSS compartilhado em `style.css`.
 
-Para usar as páginas de dados (**Atividades**, **Produção do dia**,
-**Volumetria** e **Quebra Geral**), carregue
+Para usar as páginas de dados (**Volumetria** e **Quebra Geral**),
+carregue
 a base diária em CSV ou XLSX pela sidebar — ou configure a sincronização
 automática da planilha master nos secrets (`planilha_master.url`), caso em
 que a base é baixada/atualizada automaticamente (cache local em
@@ -83,20 +78,6 @@ referência de códigos e situações de baixa está em `data/base/baixas.tsv`; 
 sem contrato preenchido são removidas antes da análise sempre que o CSV inclui
 uma coluna cujo nome contém “contrato”.
 
-As abas **Produtividade por técnico** e **Desempenho por cidade** mostram
-indicadores, gráficos, mapa por cidade e um resumo exportável em CSV.
-
-No resumo por técnico, cada técnico das OS é cruzado com `data/base/ativos.csv` pelo
-nome, pelo login ou pelo RE, ignorando acento, caixa e pontuação. A tabela e o
-CSV passam a mostrar RE, login, monitor, base e situação, e quem não aparece na
-lista é sinalizado como **Fora da lista** (com um aviso e o indicador “Fora da
-lista”). Quando o mesmo nome aparece duas vezes na lista, vale o cadastro ativo.
-
-A navegação também inclui a **Lista de ativos**, com filtro padrão para técnicos
-ativos, pesquisa por RE/login/nome e filtros por situação, base, unidade e monitor.
-A lista inicial é um snapshot da aba vinculada e pode ser atualizada na própria
-página enviando a exportação CSV mais recente da planilha.
-
 A página **Quebra Geral** segue o layout da página de mesmo nome do Painel
 TOTALE e é dividida em três seções: **Resumo executivo** (matriz de quebra por
 monitor × segmento — Novos Domicílios, PME, Migração e Outros — com meta de 20%
@@ -117,8 +98,3 @@ canônicas, `Total de tarefas`). Por isso a matriz mostra as colunas
 “Tarefas” e “Contratos”, e a quebra é sempre percentual de tarefas (O.S.),
 nunca de contratos. Toda seção permite baixar o resultado em CSV.
 
-A seção de acompanhamento da página **Produção do dia** usa a mesma base de atividades diária,
-com data selecionável, projeção configurável por técnico, comparação de entrada e
-saída de contratos entre datas, quebra por tipo e resumo por monitor. A projeção
-padrão usa média prevista de 5,3 O.S. por técnico e meta de quebra de 20%; ambos
-os parâmetros podem ser ajustados na interface.

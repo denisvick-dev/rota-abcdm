@@ -1,8 +1,7 @@
 """Página Volumetria: indicadores, comparativo e análises do dia.
 
 Movido de ``app_pages.producao_dia`` quando a volumetria ganhou página
-própria (``pages/3_Volumetria.py``); a projeção da rota permanece em
-``app_pages.producao_dia``. A regra de cálculo vive em
+própria (hoje ``pages/2_Volumetria.py``). A regra de cálculo vive em
 ``services/volumetria.py``.
 """
 
