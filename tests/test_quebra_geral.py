@@ -376,3 +376,35 @@ def test_concluiu_atividade_marca_executada_na_quebra():
         )
     )
     assert base["Status Quebra"].iloc[0] == "Executada"
+
+
+def test_segmento_pme_e_migracao_pelas_colunas_explicitas():
+    def _base(extra: dict) -> pd.DataFrame:
+        dados = {
+            "Número da WO": ["WO1"],
+            "Contrato*": ["C1"],
+            "Status da Atividade": ["pendente"],
+            "Tipo O.S 1": ["1 - ADESAO - INSTALACAO DE ASSINATURA"],
+            "Total": [2],
+        }
+        dados.update(extra)
+        return preparar_base(pd.DataFrame(dados))
+
+    # Os_Migração = Verdadeiro vence qualquer outra fonte.
+    assert _base({"Os_Migração": ["Verdadeiro"]})["_Segmento"].iloc[0] == "Migração"
+    # Tipo de Atividade = Novos Domicílios + PME = Sim -> PME.
+    assert (
+        _base({"Tipo de Atividade.1": ["Novos Domicílios"], "PME": ["Sim"]})[
+            "_Segmento"
+        ].iloc[0]
+        == "PME"
+    )
+    # Novos Domicílios sem PME = Sim permanece Novos Domicílios.
+    assert (
+        _base({"Tipo de Atividade.1": ["Novos Domicílios"], "PME": ["Não"]})[
+            "_Segmento"
+        ].iloc[0]
+        == "Novos Domicílios"
+    )
+    # Sem as colunas explícitas, vale o fallback (Segmento/Tipo O.S 1).
+    assert _base({"Segmento": ["PME"]})["_Segmento"].iloc[0] == "PME"

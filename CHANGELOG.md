@@ -6,6 +6,12 @@ Todas as mudanças relevantes do portal são registradas aqui. O formato segue
 ## [Não publicado]
 
 ### Alterado
+- **Regras explícitas de segmento na Quebra Geral:** `Os_Migração =
+  Verdadeiro` → Migração; `Tipo de Atividade = Novos Domicílios` com
+  `PME = Sim` → PME (sem Sim, Novos Domicílios). Prioridade sobre as
+  colunas `Segmento`/`Tipo O.S 1`, que seguem como fallback.
+
+### Alterado
 - **Planilha completa (canônicas + aba Base) no loader e nos painéis:**
   `Contrato*` é a coluna de contrato preferencial (remoção de vazios e
   contagens) mesmo com `Contrato` presente; O.S. = Σ `Total` com
