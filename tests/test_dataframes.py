@@ -352,3 +352,25 @@ def test_prepare_usa_cod_baixa_como_fonte_da_baixa():
     assert prepared.contract_column == "Contrato*"
     assert prepared.data.loc[loaded.index[0], "_StatusBaixa"] == "Não Executada"
     assert prepared.data.loc[loaded.index[0], "_Baixa"].startswith("101 -")
+
+
+def test_load_activities_deriva_data_horario_e_cidade_da_aba_base():
+    from datetime import date
+
+    conteudo = (
+        "Status;Contrato*;Concat.Os;Monitor;Status.2;Período;CEP;Fim Janela\n"
+        "Executada;WO-1;WO-1;MAICON;concluido;Manhã;09010-000;12:00\n"
+        "Executada;WO-2;WO-2;MAICON;concluido;Tarde I;09710-000;16:00\n"
+        "Pendente;WO-3;WO-3;ANA;pendente;Tarde II;09510-000;21:00\n"
+    ).encode("utf-8")
+    loaded = load_activities(conteudo, "base.csv")
+
+    hoje = date.today().strftime("%d/%m/%Y")
+    assert list(loaded["Data"]) == [hoje, hoje, hoje]
+    assert list(loaded["Início"]) == ["08:00", "13:00", "17:00"]
+    assert list(loaded["Fim"]) == ["12:00", "16:00", "21:00"]
+    assert list(loaded["Cidade"]) == [
+        "Santo André",
+        "São Bernardo do Campo",
+        "São Caetano do Sul",
+    ]

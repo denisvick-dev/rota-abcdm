@@ -21,6 +21,10 @@ Todas as mudanças relevantes do portal são registradas aqui. O formato segue
   `planilha_master.google_drive_file_id` cadastrado, a planilha é baixada
   do Drive (`uc?export=download`, fonte prioritária sobre Graph/URL direta;
   a Home indica “Google Drive” na fonte).
+- **Derivações da aba Base p/ os dashboards:** sem colunas canônicas, o
+  loader preenche `Data` com o dia corrente (arquivo do dia), `Início`
+  pelo `Período` (Manhã 08h/Tarde I 13h/Tarde II 17h), `Fim` pelo
+  `Fim Janela` e `Cidade` pela faixa do CEP no ABCDM.
 - **Cód.Baixa e Concat.Os da aba Base:** o preparo usa `Cód.Baixa`
   (código de 3 dígitos) como fonte das descrições/status de baixa e o
   `Concat.Os` como número da WO preferencial (fallback: `Contrato*`).
