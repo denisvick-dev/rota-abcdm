@@ -555,10 +555,15 @@ def sincronizar_base_master(force: bool = False) -> pd.DataFrame | None:
                             "a planilha foi baixada, mas a aba lida está vazia "
                             "(verifique planilha_master.aba/Base)."
                         )
-                    if not set(REQUIRED_COLUMNS).issubset(df.columns):
+                    colunas_ausentes = [
+                        coluna for coluna in REQUIRED_COLUMNS if coluna not in df.columns
+                    ]
+                    if colunas_ausentes:
+                        colunas_encontradas = ", ".join(str(c) for c in df.columns)
                         raise ValueError(
                             "a aba lida não tem as colunas da base diária "
-                            f"(encontradas: {', '.join(str(c) for c in df.columns[:6])}...)."
+                            f"(faltando: {', '.join(colunas_ausentes)}; "
+                            f"encontradas: {colunas_encontradas})."
                         )
                 except Exception as error:
                     st.session_state[SESSION_ERRO_KEY] = (

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import sys
+from io import BytesIO
 from pathlib import Path
 
 import pandas as pd
+from openpyxl import Workbook
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -142,6 +144,28 @@ def test_load_activities_strips_columns_and_autodetects_semicolon_csv():
     assert "Recurso " not in loaded.columns
     assert loaded.loc[0, "Cidade"] == "Mauá"
     assert loaded.loc[0, "Número da WO"] == "WO1"
+
+
+def test_load_activities_maps_primary_activity_type_header():
+    csv_bytes = (
+        "Tipo de Atividade,Tipo de Atividade_2\nInstalação,Tipo secundário\n"
+    ).encode("utf-8")
+    loaded = load_activities(csv_bytes, "base.csv")
+    assert loaded.loc[0, "Tipo de Atividade.1"] == "Instalação"
+    assert loaded.loc[0, "Tipo de Atividade_2"] == "Tipo secundário"
+
+
+def test_load_activities_accepts_macro_enabled_excel_extension():
+    workbook = Workbook()
+    worksheet = workbook.active
+    worksheet.append(["Recurso", "Data"])
+    worksheet.append(["Ana", "22/12/2026"])
+    contents = BytesIO()
+    workbook.save(contents)
+
+    loaded = load_activities(contents.getvalue(), "base.xlsm")
+
+    assert loaded.loc[0, "Recurso"] == "Ana"
 
 
 def test_load_activities_autodetects_comma_csv_when_sniffer_fails():

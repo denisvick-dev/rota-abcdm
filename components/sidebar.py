@@ -43,8 +43,8 @@ def render_upload_sidebar():
         st.subheader("Base de dados", icon=":material/upload_file:")
         st.caption("O mesmo arquivo é usado nas duas abas.")
         uploaded_file = st.file_uploader(
-            "Arquivo CSV ou XLSX",
-            type=["csv", "xlsx"],
+            "Arquivo CSV, XLSX ou XLSM",
+            type=["csv", "xlsx", "xlsm"],
             help="Selecione o arquivo de atividades para usar em Atividades e em Acompanhamento e projeção.",
             key="shared_activities_csv",
         )

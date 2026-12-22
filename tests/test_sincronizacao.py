@@ -219,6 +219,37 @@ def test_sincronizar_registra_o_erro_da_tentativa(monkeypatch, tmp_path):
     assert "HTTP 401" in sincronizacao.ultimo_erro_sincronizacao()
 
 
+def test_sincronizar_informa_colunas_ausentes_e_encontradas(monkeypatch, tmp_path):
+    for chave in (
+        sincronizacao.SESSION_KEY,
+        sincronizacao.SESSION_TS_KEY,
+        sincronizacao.SESSION_ERRO_KEY,
+    ):
+        try:
+            del st.session_state[chave]
+        except Exception:
+            pass
+    conteudo = (
+        "Recurso,Login do Técnico,Data,Status da Atividade,"
+        "Concluiu Atividade,Motivo de Fechamento Externo\n"
+        "Ana,ana,22/12/2026,Concluída,Sim,Concluída\n"
+    ).encode("utf-8")
+    monkeypatch.setattr(sincronizacao, "url_planilha_master", lambda: URL)
+    monkeypatch.setattr(
+        sincronizacao,
+        "_baixar_planilha_master",
+        lambda url: (conteudo, "url_direta", ""),
+    )
+    monkeypatch.setattr(sincronizacao, "CACHE_FILE", tmp_path / "cache.csv")
+
+    resultado = sincronizacao.sincronizar_base_master(force=True)
+    erro = sincronizacao.ultimo_erro_sincronizacao()
+
+    assert resultado is None
+    assert "faltando: Endereço, Cidade, Início, Fim" in erro
+    assert "encontradas: Recurso, Login do Técnico, Data" in erro
+
+
 # --- busca do Rota ABCDM por caminho na pasta do OneDrive ---
 
 

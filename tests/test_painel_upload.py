@@ -64,7 +64,7 @@ def test_sidebar_usa_upload_de_arquivo():
     fonte_sidebar = ler("components/sidebar.py")
     assert "def render_upload_sidebar()" in fonte_sidebar
     assert "obter_contexto_base(render_upload_sidebar())" in fonte_pagina
-    assert 'st.file_uploader(\n            "Arquivo CSV ou XLSX"' in fonte_sidebar
+    assert 'st.file_uploader(\n            "Arquivo CSV, XLSX ou XLSM"' in fonte_sidebar
     assert 'st.info("Carregue um arquivo CSV ou XLSX pela sidebar para visualizar os dados.")' in fonte_pagina
 
 

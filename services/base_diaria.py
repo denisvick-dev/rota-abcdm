@@ -108,7 +108,7 @@ def load_activities(
     sheet_name: str | int | None = None,
 ) -> pd.DataFrame:
     file_extension = Path(file_name).suffix.casefold()
-    if file_extension == ".xlsx":
+    if file_extension in {".xlsx", ".xlsm"}:
         data = pd.read_excel(
             BytesIO(contents),
             dtype=str,
@@ -190,9 +190,18 @@ def load_activities(
             )
         data = melhor
     else:
-        raise ValueError("Formato de arquivo não suportado.")
+        extensao = file_extension or "sem extensão"
+        raise ValueError(
+            f"Formato de arquivo não suportado: {extensao}. "
+            "Use CSV, XLSX ou XLSM."
+        )
 
     data.columns = [str(column).strip() for column in data.columns]
+    if (
+        "Tipo de Atividade.1" not in data.columns
+        and "Tipo de Atividade" in data.columns
+    ):
+        data = data.rename(columns={"Tipo de Atividade": "Tipo de Atividade.1"})
     return data
 
 
