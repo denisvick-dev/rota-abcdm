@@ -336,3 +336,10 @@ def test_volumetry_base_table_renomeia_e_mapeia_regiao():
     com_contrato = classified.assign(Contrato=["C1", "C1", "C2", "C2"])
     table_com_contrato = main.volumetry_base_table(com_contrato, "Contrato")
     assert "Contrato" in table_com_contrato.columns
+
+
+def test_sidebar_upload_aceita_arquivo_sem_extensao():
+    fonte = ler("components/sidebar.py")
+    # Sem type=[...] no file_uploader: o Streamlit rejeitaria arquivo sem
+    # extensão antes mesmo do loader detectar o formato pelo conteúdo.
+    assert 'type=["csv", "xlsx"]' not in fonte

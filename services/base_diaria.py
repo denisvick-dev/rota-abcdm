@@ -102,13 +102,38 @@ def load_baixas() -> dict[str, tuple[str, str]]:
 
 
 
+def _parece_csv_textual(contents: bytes) -> bool:
+    """True se o conteúdo parece texto CSV (usado quando falta a extensão)."""
+    if not contents:
+        return False
+    texto = ""
+    if contents[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        try:
+            texto = contents.decode("utf-16")
+        except (UnicodeDecodeError, UnicodeError):
+            return False
+    else:
+        if b"\x00" in contents[:4096]:
+            return False
+        try:
+            texto = contents.decode("utf-8-sig")
+        except (UnicodeDecodeError, UnicodeError):
+            return False
+    amostra = texto[:8192]
+    return any(separador in amostra for separador in (";", ",", "\t", "|"))
+
+
 def load_activities(
     contents: bytes,
     file_name: str,
     sheet_name: str | int | None = None,
 ) -> pd.DataFrame:
     file_extension = Path(file_name).suffix.casefold()
-    if file_extension in {".xlsx", ".xlsm"}:
+    # Downloads (ex.: Google Drive) podem vir sem extensão ou com extensão
+    # divergente: o conteúdo manda — assinatura ZIP (PK) é XLSX/XLSM e
+    # texto com delimitador é CSV.
+    eh_zip = contents[:2] == b"PK"
+    if eh_zip or file_extension in {".xlsx", ".xlsm"}:
         data = pd.read_excel(
             BytesIO(contents),
             dtype=str,
@@ -116,7 +141,7 @@ def load_activities(
             engine="openpyxl",
             **({"sheet_name": sheet_name} if sheet_name is not None else {}),
         )
-    elif file_extension == ".csv":
+    elif file_extension == ".csv" or _parece_csv_textual(contents):
         encodings = ("utf-8-sig", "utf-16", "cp1252", "latin1")
         text = ""
         for encoding in encodings:
@@ -190,9 +215,9 @@ def load_activities(
             )
         data = melhor
     else:
-        extensao = file_extension or "sem extensão"
+        formato = file_extension or "sem extensão"
         raise ValueError(
-            f"Formato de arquivo não suportado: {extensao}. "
+            f"Formato de arquivo não suportado: {formato}. "
             "Use CSV, XLSX ou XLSM."
         )
 
