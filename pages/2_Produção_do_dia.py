@@ -1,7 +1,8 @@
 """Página Produção do dia (multipage nativa).
 
-Shell em components.layout; projeção da rota + volumetria em
-app_pages.producao_dia, nas abas Resumo/Detalhe.
+Shell em components.layout; projeção/acompanhamento da rota em
+app_pages.producao_dia, nas abas Resumo/Detalhe. A volumetria do dia
+tem página própria (pages/3_Volumetria.py).
 """
 
 from app_pages.producao_dia import render_producao_page
@@ -11,7 +12,7 @@ iniciar_pagina(
     Pagina(
         "Produção do dia",
         ":material/monitoring:",
-        "Rota, projeção de O.S. e volumetria da base diária carregada.",
+        "Rota e projeção de O.S. da base diária carregada.",
     )
 )
 render_producao_page(contexto_ou_parar())

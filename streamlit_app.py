@@ -23,8 +23,8 @@ iniciar_pagina(
     Pagina(
         "Painel ABCDM",
         ":material/assignment:",
-        "Controle integrado da operação ABCDM — atividades, produção do dia "
-        "e diário de bordo.",
+        "Controle integrado da operação ABCDM — atividades, produção, volumetria, "
+        "quebra e diário de bordo.",
         titulo_config="Painel ABCDM",
         sidebar_recolhida=True,
     )
@@ -73,21 +73,37 @@ coluna1, coluna2, coluna3 = st.columns(3)
 with coluna1:
     cartao_pagina(
         "Atividades",
-        "Ordens de serviço, torre de controle e quebra geral.",
+        "Ordens de serviço e torre de controle do dia.",
         "pages/1_Atividades.py",
         ":material/assignment:",
     )
 with coluna2:
     cartao_pagina(
         "Produção do dia",
-        "Rota, projeção e volumetria.",
+        "Rota e projeção de O.S.",
         "pages/2_Produção_do_dia.py",
         ":material/monitoring:",
     )
 with coluna3:
     cartao_pagina(
+        "Volumetria",
+        "Volumes, comparativo e projeção final do dia.",
+        "pages/3_Volumetria.py",
+        ":material/analytics:",
+    )
+
+coluna4, coluna5 = st.columns(2)
+with coluna4:
+    cartao_pagina(
+        "Quebra Geral",
+        "Matriz executiva, cenários, causa raiz e backoffice.",
+        "pages/4_Quebra.py",
+        ":material/report_problem:",
+    )
+with coluna5:
+    cartao_pagina(
         "Diário de Bordo",
         "Status da equipe em campo.",
-        "pages/3_Diário_de_Bordo.py",
+        "pages/5_Diário_de_Bordo.py",
         ":material/event_note:",
     )

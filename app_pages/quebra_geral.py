@@ -1169,11 +1169,8 @@ def render_quebra_geral(
 ) -> None:
     """Página completa: KPIs, navegação por seções e exportação."""
     base = preparar_base(activities)
-    secao(
-        "Quebra Geral",
-        "Matriz executiva, cenários de projeção, causa raiz e fila de backoffice "
-        f"— {NOMENCLATURA_TELA}",
-    )
+    # O título "Quebra Geral" é do shell da página (components.layout);
+    # aqui ficam apenas contexto, KPIs e as análises.
     if base.empty:
         st.info("Não há contratos (Contrato*) preenchidos para analisar a quebra.")
         return

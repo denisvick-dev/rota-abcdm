@@ -216,11 +216,13 @@ def test_motivos_por_dimensao_ignora_vazios_e_calcula_taxa():
     assert np.isclose(tabela["Taxa de quebra"].sum(), 2 / 6 + 1 / 6)
 
 
-def test_quebra_geral_esta_na_pagina_de_atividades():
-    fonte = (ROOT / "app_pages" / "atividades.py").read_text(encoding="utf-8")
-    assert '":material/report_problem: Quebra geral"' in fonte
-    assert "from app_pages.quebra_geral import render_quebra_geral" in fonte
-    assert "render_quebra_geral(" in fonte
+def test_quebra_geral_tem_pagina_propria():
+    pagina = (ROOT / "pages" / "4_Quebra.py").read_text(encoding="utf-8")
+    atividades = (ROOT / "app_pages" / "atividades.py").read_text(encoding="utf-8")
+    assert "from app_pages.quebra_geral import render_quebra_geral" in pagina
+    assert "render_quebra_geral(" in pagina
+    # A aba saiu de Atividades: nao ha mais a aba Quebra geral por la.
+    assert '":material/report_problem: Quebra geral"' not in atividades
     assert SLA_QUEBRA_MAXIMA == 0.20
 
 

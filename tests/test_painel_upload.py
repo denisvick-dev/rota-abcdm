@@ -72,7 +72,7 @@ def test_sidebar_usa_upload_de_arquivo():
 
 
 def test_diario_de_bordo_integra_navegacao_principal():
-    fonte = ler("pages/3_Diário_de_Bordo.py")
+    fonte = ler("pages/5_Diário_de_Bordo.py")
     diario = ler("app_pages/diario_bordo.py")
 
     assert "Diário de Bordo" in fonte
@@ -346,3 +346,17 @@ def test_sidebar_upload_aceita_arquivo_sem_extensao():
     # Sem type=[...] no file_uploader: o Streamlit rejeitaria arquivo sem
     # extensão antes mesmo do loader detectar o formato pelo conteúdo.
     assert 'type=["csv", "xlsx"]' not in fonte
+
+
+def test_volumetria_e_quebra_tem_paginas_proprias():
+    pagina_volumetria = ler("pages/3_Volumetria.py")
+    pagina_quebra = ler("pages/4_Quebra.py")
+    home = ler("streamlit_app.py")
+
+    assert "render_volumetria_page(contexto.uploaded_file)" in pagina_volumetria
+    assert "render_quebra_geral(" in pagina_quebra
+    assert "contexto_ou_parar()" in pagina_volumetria
+    assert "contexto_ou_parar()" in pagina_quebra
+    assert '"pages/3_Volumetria.py"' in home
+    assert '"pages/4_Quebra.py"' in home
+    assert '"pages/5_Diário_de_Bordo.py"' in home

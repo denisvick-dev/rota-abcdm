@@ -2,18 +2,20 @@
 
 Painel Streamlit para acompanhar as atividades da base ABCDM TOTALE.
 
-O painel tem três páginas — **Atividades**, **Produção do dia** e **Diário de
-Bordo** — e segue o padrão **Resumo + Detalhe**: a aba **Resumo** concentra
-os indicadores principais do dia e as abas de **Detalhe** empilham os painéis
-completos (tabelas, gráficos e downloads), sem seletores escondendo conteúdo.
-Em **Atividades** são quatro abas — **Resumo** (torre de controle e visão
+O painel tem cinco páginas — **Atividades**, **Produção do dia**,
+**Volumetria**, **Quebra Geral** e **Diário de Bordo** — e segue o padrão
+**Resumo + Detalhe**: a aba **Resumo** concentra os indicadores principais
+do dia e as abas de **Detalhe** empilham os painéis completos (tabelas,
+gráficos e downloads), sem seletores escondendo conteúdo.
+Em **Atividades** são três abas — **Resumo** (torre de controle e visão
 geral), **Detalhe — Equipe e cidade** (produtividade, carga, cidade e resumo
-gerencial), **Detalhe — Operação** (quebras, reincidência, demanda e lista de
-O.S.) e **Quebra geral** (matriz executiva, análise detalhada e auditoria).
-**Produção do dia** reúne, nas abas **Resumo** e **Detalhe**, o
-acompanhamento da rota e a projeção de O.S. com a volumetria do dia; o
-**Diário de Bordo** mantém os indicadores sempre visíveis e as abas
-**Resumo**/**Detalhe**.
+gerencial) e **Detalhe — Operação** (quebras, reincidência, demanda e lista
+de O.S.). **Produção do dia** traz, nas abas **Resumo** e **Detalhe**, o
+acompanhamento da rota e a projeção de O.S.; a **Volumetria** (indicadores,
+comparativo Escalados × Montados e detalhamentos do dia) e a **Quebra
+Geral** (matriz executiva, análise detalhada e auditoria) têm páginas
+próprias; o **Diário de Bordo** mantém os indicadores sempre visíveis e as
+abas **Resumo**/**Detalhe**.
 
 ## Executar
 
@@ -26,7 +28,8 @@ streamlit run streamlit_app.py
 Usa como base operacional o [Monitoria](https://github.com/elcioflaviano-dev/monitoria):
 multipage nativa do Streamlit — `streamlit_app.py` é a Home (status da
 sincronização) e cada painel é um script numerado em `pages/`
-(`1_Atividades.py`, `2_Produção_do_dia.py`, `3_Diário_de_Bordo.py`) que
+(`1_Atividades.py`, `2_Produção_do_dia.py`, `3_Volumetria.py`,
+`4_Quebra.py`, `5_Diário_de_Bordo.py`) que
 chama a implementação correspondente em `app_pages/`. A base diária pode
 vir do upload manual (sidebar) ou da **sincronização automática** da
 planilha master — arquivo **Rota ABCDM**, cuja aba **Base** é a lida
@@ -54,7 +57,8 @@ secrets.
 dados). Dados ficam em `services/`, componentes visuais em
 `components/` e o CSS compartilhado em `style.css`.
 
-Para usar as páginas **Atividades** e **Produção do dia**, carregue
+Para usar as páginas de dados (**Atividades**, **Produção do dia**,
+**Volumetria** e **Quebra Geral**), carregue
 a base diária em CSV ou XLSX pela sidebar — ou configure a sincronização
 automática da planilha master nos secrets (`planilha_master.url`), caso em
 que a base é baixada/atualizada automaticamente (cache local em
@@ -62,7 +66,7 @@ que a base é baixada/atualizada automaticamente (cache local em
 um snapshot da planilha vinculada e aceita uma exportação CSV mais recente para
 atualização.
 
-A volumetria da página **Produção do dia** mostra o painel consolidado do dia, com a faixa da base
+A página **Volumetria** mostra o painel consolidado do dia, com a faixa da base
 ativa (região e registros), os **Indicadores Gerais** (total alocado, executadas,
 projeção final, meta, não executadas, baixadas e pendentes) e o comparativo
 **Escalados × Montados**, que confronta os técnicos da base importada com a
@@ -93,7 +97,7 @@ ativos, pesquisa por RE/login/nome e filtros por situação, base, unidade e mon
 A lista inicial é um snapshot da aba vinculada e pode ser atualizada na própria
 página enviando a exportação CSV mais recente da planilha.
 
-A aba **Quebra geral** da página **Atividades** segue o layout da página de mesmo nome do Painel
+A página **Quebra Geral** segue o layout da página de mesmo nome do Painel
 TOTALE e é dividida em três seções: **Resumo executivo** (matriz de quebra por
 monitor × segmento — Novos Domicílios, PME, Migração e Outros — com meta de 20%
 e 25% para migração, linha TOTAL GERAL e quebra detalhada por monitor, técnico,
@@ -104,15 +108,14 @@ carregadas viraram O.S. classificadas, com conferência da coluna de status da
 planilha). A aba usa fonte única de dados: a base diária já carregada, com o
 segmento vindo da coluna **Tipo O.S 1** e o cálculo feito em **tarefas** (coluna
 `Total de tarefas`, contada uma única vez por contrato). A quebra é sempre
-**Tarefas não executadas ÷ (Tarefas não executadas + Tarefas executadas)** —
-pendentes e em rota ficam fora do denominador e entram apenas nas projeções.
+**Σ Improdutivo ÷ Σ Total** (ponderada pelas colunas da aba Base) —
+pendentes em rota entram apenas nas projeções.
 
-A nomenclatura da página segue a da operação, e não a da torre:
-**O.S. = Contratos** (coluna `Contrato`, 1:1 com o `Número da WO`) e
-**Tarefas = O.S.** (`Total de tarefas` = quantidade de colunas "Número da O.S k"
-preenchidas na planilha). Por isso a matriz mostra as colunas “Tarefas” e
-“Contratos”, e a quebra é sempre percentual de tarefas (O.S.), nunca de
-contratos. Toda seção permite baixar o resultado em CSV.
+A nomenclatura segue as definições da aba Base: **Contratos** = valores
+distintos de `Contrato*` e **O.S.** = soma da coluna `Total` (nas bases
+canônicas, `Total de tarefas`). Por isso a matriz mostra as colunas
+“Tarefas” e “Contratos”, e a quebra é sempre percentual de tarefas (O.S.),
+nunca de contratos. Toda seção permite baixar o resultado em CSV.
 
 A seção de acompanhamento da página **Produção do dia** usa a mesma base de atividades diária,
 com data selecionável, projeção configurável por técnico, comparação de entrada e

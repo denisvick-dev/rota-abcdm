@@ -1,4 +1,4 @@
-"""Página Atividades: KPIs, abas de detalhe e aba Quebra geral."""
+"""Página Atividades: KPIs e abas de detalhe (a Quebra Geral tem página própria)."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
-from app_pages.quebra_geral import render_quebra_geral
 from components.componentes import (
     CHART_ROW_LIMIT,
     TOTALE_BLUE,
@@ -1511,7 +1510,10 @@ def render_activity_list(
 
 
 def render_atividades_page(contexto: BaseDiariaPreparada) -> None:
-    """Página Atividades: KPIs do dia e abas Resumo/Detalhe/Quebra geral."""
+    """Página Atividades: KPIs do dia e abas Resumo/Detalhe.
+
+    A quebra geral da base vive na página própria (pages/4_Quebra.py).
+    """
     filtered = contexto.filtrada
     uploaded_file = contexto.uploaded_file
     report_filters = dict(contexto.selecoes_equipe)
@@ -1539,14 +1541,12 @@ def render_atividades_page(contexto: BaseDiariaPreparada) -> None:
         return
 
     # Padrão Resumo + Detalhe: o Resumo concentra os indicadores principais;
-    # os Detalhes empilham os painéis sem seletor e a aba Quebra geral traz
-    # o relatório de quebra da base.
-    resumo_tab, equipe_tab, operacao_tab, quebra_tab = st.tabs(
+    # os Detalhes empilham os painéis sem seletor.
+    resumo_tab, equipe_tab, operacao_tab = st.tabs(
         [
             ":material/analytics: Resumo",
             ":material/groups: Detalhe — Equipe e cidade",
             ":material/settings: Detalhe — Operação",
-            ":material/report_problem: Quebra geral",
         ]
     )
     with resumo_tab:
@@ -1567,11 +1567,4 @@ def render_atividades_page(contexto: BaseDiariaPreparada) -> None:
         render_demand_heatmap(filtered)
         render_activity_list(
             filtered, show_date, contexto.contract_column, contexto.baixa_column
-        )
-
-    with quebra_tab:
-        render_quebra_geral(
-            filtered,
-            contexto.source_name,
-            selected_date=", ".join(sorted(date_values)),
         )

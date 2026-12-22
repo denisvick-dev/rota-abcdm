@@ -5,6 +5,14 @@ Todas as mudanças relevantes do portal são registradas aqui. O formato segue
 
 ## [Não publicado]
 
+### Alterado
+- **Volumetria e Quebra Geral ganharam páginas próprias**
+  (`pages/3_Volumetria.py`, `pages/4_Quebra.py`; Diário de Bordo vira a
+  página 5): `render_volumetria_page` migrado de `app_pages/producao_dia.py`
+  para `app_pages/volumetria.py`, aba Quebra removida de Atividades e
+  título da Quebra movido para o shell (`components.layout`). Home com os
+  cinco destinos em duas linhas.
+
 ### Adicionado
 - **CI (`.github/workflows/quality.yml`)** espelhando o Quality do Painel
   TOTALE: `pip check`, smoke de imports, `ruff check .` e `pytest -q`.
