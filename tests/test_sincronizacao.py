@@ -16,9 +16,10 @@ CHAVES_SESSAO = (
 
 
 class RespostaFalsa:
-    def __init__(self, status_code=200, content=b"", payload=None):
+    def __init__(self, status_code=200, content=b"", payload=None, headers=None):
         self.status_code = status_code
         self.content = content
+        self.headers = headers or {}
         self._payload = payload or {}
 
     def json(self):
@@ -279,3 +280,53 @@ def test_pasta_sem_o_arquivo_retorna_erro_claro(monkeypatch):
     assert "nenhum arquivo" in erro
     assert "Rota ABCDM" in erro
     assert "Área de Trabalho/Totale" in erro
+
+
+def test_token_recusado_captura_codigo_e_correlacao(monkeypatch):
+    monkeypatch.setattr(
+        sincronizacao.requests,
+        "post",
+        lambda url, data=None, timeout=None: RespostaFalsa(
+            status_code=400,
+            payload={
+                "error": "AADSTS700016",
+                "error_description": (
+                    "Application with identifier 'app-x' was not found in the directory. "
+                    "Correlation ID user-tail"
+                ),
+                "correlation_id": "0f0f5ba2-909b-d000-9017-2a54d3c81779",
+                "timestamp": "2026-12-22 17:21:48Z",
+            },
+            headers={"x-ms-request-id": "req-abc-123"},
+        ),
+    )
+
+    token, erro = sincronizacao._token_microsoft_graph(
+        {"tenant_id": "t", "client_id": "c", "client_secret": "s"}
+    )
+
+    assert token is None
+    assert "AADSTS700016" in erro
+    assert "0f0f5ba2-909b-d000-9017-2a54d3c81779" in erro
+    assert "req-abc-123" in erro
+
+
+def test_detalhe_erro_graph_inclui_request_id():
+    resposta = RespostaFalsa(
+        status_code=403,
+        payload={
+            "error": {
+                "code": "AccessDenied",
+                "message": "Access denied to the resource.",
+                "innerError": {
+                    "request-id": "req-graph-999",
+                    "date": "2026-12-22T17:21:48Z",
+                },
+            }
+        },
+    )
+
+    detalhe = sincronizacao._detalhe_erro_microsoft(resposta)
+
+    assert "AccessDenied" in detalhe
+    assert "req-graph-999" in detalhe

@@ -17,6 +17,9 @@ Todas as mudanças relevantes do portal são registradas aqui. O formato segue
 - **Sincronização lê a aba `Base`** do arquivo Rota ABCDM
   (`planilha_master.aba = "Base"` nos secrets, prioridade sobre a aba ROTA;
   a Home mostra a aba efetivamente lida).
+- **Código e ID de correlação dos erros Microsoft no diagnóstico:**
+  recusas do Entra ID/Graph (HTTP não-200) passam a mostrar código
+  (ex.: AADSTS), mensagem e o ID de correlação (`x-ms-request-id`) na Home.
 - **Busca do Rota ABCDM por caminho no OneDrive:** com o app Entra
   credenciado, a sincronização lista a pasta `pasta_onedrive`
   (Área de Trabalho/Totale) da conta TOTALE e baixa o arquivo

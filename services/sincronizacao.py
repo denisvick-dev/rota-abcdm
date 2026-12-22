@@ -113,13 +113,54 @@ def _configuracao_microsoft_graph() -> dict[str, str]:
     return config
 
 
-def _token_microsoft_graph(config: dict[str, str]) -> str | None:
+def _detalhe_erro_microsoft(resposta) -> str:
+    """Extrai código/mensagem/correlação de um erro do Entra ID ou do Graph.
+
+    O ID de correlação (``x-ms-request-id``/``correlation_id``) é o rastro que
+    a Microsoft usa para investigar o erro — por isso ele entra no diagnóstico
+    exibido na Home junto do código (ex.: ``AADSTS700016``) e da mensagem.
+    """
+    partes: list[str] = []
+    try:
+        payload = resposta.json() or {}
+    except Exception:
+        payload = {}
+    if isinstance(payload, dict):
+        erro = payload.get("error")
+        if isinstance(erro, dict):
+            codigo = str(erro.get("code") or "").strip()
+            mensagem = " ".join(str(erro.get("message") or "").split())
+            interno = erro.get("innerError") or {}
+            correlacao = str(interno.get("request-id") or "").strip()
+            if correlacao:
+                partes.append(f"correlação {correlacao}")
+        else:
+            codigo = str(erro or payload.get("error_code") or "").strip()
+            mensagem = " ".join(str(payload.get("error_description") or "").split())
+            correlacao = str(payload.get("correlation_id") or "").strip()
+            if correlacao:
+                partes.append(f"correlação {correlacao}")
+        if codigo:
+            partes.append(codigo)
+        if mensagem:
+            partes.append(mensagem[:220])
+    headers = getattr(resposta, "headers", {}) or {}
+    try:
+        request_id = headers.get("x-ms-request-id") or headers.get("client-request-id")
+    except Exception:
+        request_id = None
+    if request_id and f"correlação {request_id}" not in partes:
+        partes.append(f"correlação {request_id}")
+    return " · ".join(partes)
+
+
+def _token_microsoft_graph(config: dict[str, str]) -> tuple[str | None, str]:
     """Token de aplicação (client_credentials) do Microsoft Graph, com cache."""
     agora = time.time()
     em_cache = st.session_state.get(_GRAPH_TOKEN_KEY)
     expira_em = float(st.session_state.get(_GRAPH_TOKEN_EXP_KEY, 0.0) or 0.0)
     if em_cache and expira_em > agora + 60:
-        return str(em_cache)
+        return str(em_cache), ""
     resposta = requests.post(
         f"https://login.microsoftonline.com/{config['tenant_id']}/oauth2/v2.0/token",
         data={
@@ -131,18 +172,25 @@ def _token_microsoft_graph(config: dict[str, str]) -> str | None:
         timeout=30,
     )
     if resposta.status_code != 200:
-        return None
+        detalhe = _detalhe_erro_microsoft(resposta)
+        return None, (
+            f"Token do Entra ID recusado (HTTP {resposta.status_code})"
+            + (f": {detalhe}" if detalhe else ".")
+        )
     payload = resposta.json()
     token = str(payload.get("access_token") or "")
     if not token:
-        return None
+        detalhe = _detalhe_erro_microsoft(resposta)
+        return None, "Token do Entra ID sem access_token" + (
+            f": {detalhe}" if detalhe else "."
+        )
     try:
         validade = int(payload.get("expires_in", 3600))
     except (TypeError, ValueError):
         validade = 3600
     st.session_state[_GRAPH_TOKEN_KEY] = token
     st.session_state[_GRAPH_TOKEN_EXP_KEY] = agora + validade
-    return token
+    return token, ""
 
 
 def pasta_onedrive_master() -> str:
@@ -189,9 +237,11 @@ def _baixar_via_caminho_onedrive(token: str) -> tuple[bytes | None, str]:
         timeout=30,
     )
     if resposta.status_code != 200:
+        detalhe = _detalhe_erro_microsoft(resposta)
         return None, (
             f"OneDrive: pasta '{pasta}' respondeu HTTP {resposta.status_code} "
-            "(arquivo só local não sincronizado ou sem permissão Files.Read.All)."
+            "(arquivo só local não sincronizado ou sem permissão Files.Read.All)"
+            + (f": {detalhe}" if detalhe else ".")
         )
     itens = resposta.json().get("value") or []
     candidatos = [
@@ -231,7 +281,10 @@ def _baixar_via_caminho_onedrive(token: str) -> tuple[bytes | None, str]:
     download = requests.get(download_url, timeout=60)
     if download.status_code == 200 and download.content:
         return download.content, ""
-    return None, f"OneDrive: download respondeu HTTP {download.status_code}."
+    detalhe_dl = _detalhe_erro_microsoft(download)
+    return None, f"OneDrive: download respondeu HTTP {download.status_code}." + (
+        f" {detalhe_dl}" if detalhe_dl else ""
+    )
 
 
 def _baixar_via_microsoft_graph(url: str, token: str) -> tuple[bytes | None, str]:
@@ -248,14 +301,20 @@ def _baixar_via_microsoft_graph(url: str, token: str) -> tuple[bytes | None, str
         timeout=30,
     )
     if resposta.status_code != 200:
-        return None, f"Microsoft Graph /shares respondeu HTTP {resposta.status_code}."
+        detalhe = _detalhe_erro_microsoft(resposta)
+        return None, f"Microsoft Graph /shares respondeu HTTP {resposta.status_code}." + (
+            f" {detalhe}" if detalhe else ""
+        )
     download_url = str(resposta.json().get("@microsoft.graph.downloadUrl") or "")
     if not download_url:
         return None, "Microsoft Graph não retornou a URL de download do arquivo."
     download = requests.get(download_url, timeout=60)
     if download.status_code == 200 and download.content:
         return download.content, ""
-    return None, f"Download do Graph respondeu HTTP {download.status_code}."
+    detalhe_dl = _detalhe_erro_microsoft(download)
+    return None, f"Download do Graph respondeu HTTP {download.status_code}." + (
+        f" {detalhe_dl}" if detalhe_dl else ""
+    )
 
 
 def _baixar_planilha_master(url: str) -> tuple[bytes | None, bool, str]:
@@ -270,7 +329,9 @@ def _baixar_planilha_master(url: str) -> tuple[bytes | None, bool, str]:
     config = _configuracao_microsoft_graph()
     if all(config.values()):
         try:
-            token = _token_microsoft_graph(config)
+            token, erro_token = _token_microsoft_graph(config)
+            if not token:
+                erros.append(erro_token)
             if token:
                 conteudo, erro_caminho = _baixar_via_caminho_onedrive(token)
                 if conteudo:
@@ -280,11 +341,6 @@ def _baixar_planilha_master(url: str) -> tuple[bytes | None, bool, str]:
                 if conteudo:
                     return conteudo, True, ""
                 erros.append(erro_graph)
-            else:
-                erros.append(
-                    "Microsoft Graph: token de aplicação não obtido "
-                    "(verifique tenant_id/client_id/client_secret)."
-                )
         except Exception as error:  # rede/DNS etc. no caminho Graph
             erros.append(f"Microsoft Graph: {type(error).__name__}: {error}")
     else:
