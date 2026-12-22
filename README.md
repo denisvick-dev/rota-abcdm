@@ -33,6 +33,12 @@ planilha master — arquivo **Rota ABCDM**, cuja aba **Base** é a lida
 por padrão (`planilha_master.aba` nos secrets; fallback: aba ROTA) —
 (`services/sincronizacao.py`): configure
 `planilha_master.url` nos secrets e o painel baixa/atualiza a base sozinho
+Com o app cadastrado, a sincronização localiza o arquivo
+`arquivo_onedrive` (padrão: **Rota ABCDM**) na pasta `pasta_onedrive`
+(padrão: **Área de Trabalho/Totale** — a pasta local
+`C:\Users\<usuário>\OneDrive - TOTALE TECNOLOGIA\Área de Trabalho\Totale`
+vista da nuvem) do OneDrive da conta responsável e baixa de lá; se não
+encontrar, cai para o link compartilhado (`/shares`) e a URL direta.
 Para links que exigem login TOTALE, cadastre também um app no Microsoft
 Entra (tenant da conta `planilha_master.conta_email`) com a permissão de
 aplicação **Files.Read.All** e preencha `microsoft_graph.tenant_id`,

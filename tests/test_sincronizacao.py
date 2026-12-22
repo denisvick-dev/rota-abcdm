@@ -16,9 +16,10 @@ CHAVES_SESSAO = (
 
 
 class RespostaFalsa:
-    def __init__(self, status_code=200, content=b"", payload=None):
+    def __init__(self, status_code=200, content=b"", payload=None, headers=None):
         self.status_code = status_code
         self.content = content
+        self.headers = headers or {}
         self._payload = payload or {}
 
     def json(self):
@@ -52,6 +53,8 @@ def test_conta_responsavel_vem_dos_secrets(monkeypatch):
 
 
 def test_baixa_via_microsoft_graph(monkeypatch):
+    # Sem conta OneDrive configurada, o caminho pula a pasta e usa o /shares.
+    monkeypatch.setattr(sincronizacao, "conta_planilha_master", lambda: "")
     monkeypatch.setattr(
         sincronizacao,
         "_configuracao_microsoft_graph",
@@ -207,3 +210,123 @@ def test_sincronizar_registra_o_erro_da_tentativa(monkeypatch, tmp_path):
 
     assert resultado is None
     assert "HTTP 401" in sincronizacao.ultimo_erro_sincronizacao()
+
+
+# --- busca do Rota ABCDM por caminho na pasta do OneDrive ---
+
+
+def _preparar_caminho_onedrive(monkeypatch, itens):
+    monkeypatch.setattr(
+        sincronizacao, "conta_planilha_master", lambda: EMAIL
+    )
+    monkeypatch.setattr(
+        sincronizacao, "pasta_onedrive_master", lambda: "Área de Trabalho/Totale"
+    )
+    monkeypatch.setattr(
+        sincronizacao, "arquivo_onedrive_master", lambda: "Rota ABCDM"
+    )
+
+    def get_falso(url, headers=None, params=None, timeout=None):
+        if "/children" in url:
+            assert "Totale" in url
+            assert headers["Authorization"] == "Bearer token-x"
+            return RespostaFalsa(payload={"value": itens})
+        assert url == "https://dl.exemplo/rota.xlsx"
+        return RespostaFalsa(content=b"PK\x03\x04rota")
+
+    monkeypatch.setattr(sincronizacao.requests, "get", get_falso)
+
+
+def test_baixa_pela_pasta_onedrive_antes_do_shares(monkeypatch):
+    _preparar_caminho_onedrive(
+        monkeypatch,
+        [
+            {"name": "leia-me.txt", "file": {}},
+            {
+                "name": "Rota ABCDM.xlsx",
+                "file": {"mimeType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
+                "@microsoft.graph.downloadUrl": "https://dl.exemplo/rota.xlsx",
+            },
+        ],
+    )
+    monkeypatch.setattr(
+        sincronizacao,
+        "_configuracao_microsoft_graph",
+        lambda: {"tenant_id": "t", "client_id": "c", "client_secret": "s"},
+    )
+    monkeypatch.setattr(
+        sincronizacao.requests,
+        "post",
+        lambda url, data=None, timeout=None: RespostaFalsa(
+            payload={"access_token": "token-x", "expires_in": 3600}
+        ),
+    )
+
+    conteudo, via_graph, erro = sincronizacao._baixar_planilha_master(URL)
+
+    assert via_graph is True
+    assert erro == ""
+    assert conteudo.startswith(b"PK")
+
+
+def test_pasta_sem_o_arquivo_retorna_erro_claro(monkeypatch):
+    _preparar_caminho_onedrive(
+        monkeypatch, [{"name": "planilha antiga.xlsx", "file": {}}]
+    )
+
+    conteudo, erro = sincronizacao._baixar_via_caminho_onedrive("token-x")
+
+    assert conteudo is None
+    assert "nenhum arquivo" in erro
+    assert "Rota ABCDM" in erro
+    assert "Área de Trabalho/Totale" in erro
+
+
+def test_token_recusado_captura_codigo_e_correlacao(monkeypatch):
+    monkeypatch.setattr(
+        sincronizacao.requests,
+        "post",
+        lambda url, data=None, timeout=None: RespostaFalsa(
+            status_code=400,
+            payload={
+                "error": "AADSTS700016",
+                "error_description": (
+                    "Application with identifier 'app-x' was not found in the directory. "
+                    "Correlation ID user-tail"
+                ),
+                "correlation_id": "0f0f5ba2-909b-d000-9017-2a54d3c81779",
+                "timestamp": "2026-12-22 17:21:48Z",
+            },
+            headers={"x-ms-request-id": "req-abc-123"},
+        ),
+    )
+
+    token, erro = sincronizacao._token_microsoft_graph(
+        {"tenant_id": "t", "client_id": "c", "client_secret": "s"}
+    )
+
+    assert token is None
+    assert "AADSTS700016" in erro
+    assert "0f0f5ba2-909b-d000-9017-2a54d3c81779" in erro
+    assert "req-abc-123" in erro
+
+
+def test_detalhe_erro_graph_inclui_request_id():
+    resposta = RespostaFalsa(
+        status_code=403,
+        payload={
+            "error": {
+                "code": "AccessDenied",
+                "message": "Access denied to the resource.",
+                "innerError": {
+                    "request-id": "req-graph-999",
+                    "date": "2026-12-22T17:21:48Z",
+                },
+            }
+        },
+    )
+
+    detalhe = sincronizacao._detalhe_erro_microsoft(resposta)
+
+    assert "AccessDenied" in detalhe
+    assert "req-graph-999" in detalhe
