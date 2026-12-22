@@ -11,6 +11,11 @@ from __future__ import annotations
 
 import streamlit as st
 
+from app_pages.compartilhar import (
+    gerar_imagem_dashboard,
+    montar_resumo,
+    render_envio_whatsapp,
+)
 from app_pages.visao_dia import render_overview, render_torre_controle_dia
 from components.layout import (
     Pagina,
@@ -58,6 +63,46 @@ if contexto is not None:
             ):
                 sincronizar_base_master(force=True)
                 st.rerun()
+            if st.button(
+                "Gerar dashboard p/ WhatsApp",
+                icon=":material/share:",
+                width="stretch",
+                type="primary",
+            ):
+                resumo_wa = montar_resumo(contexto.filtrada, contexto.source_name)
+                st.session_state["dashboard_whatsapp"] = {
+                    "png": gerar_imagem_dashboard(resumo_wa),
+                    "texto": resumo_wa["texto_whatsapp"],
+                    "nome_arquivo": (
+                        "dashboard_abcdm_"
+                        f"{resumo_wa['data'].replace('/', '-') or 'dia'}.png"
+                    ),
+                }
+
+    painel_wa = st.session_state.get("dashboard_whatsapp")
+    if painel_wa:
+        with st.container(border=True):
+            st.markdown("**Dashboard pronto para enviar**")
+            coluna_imagem, coluna_envio = st.columns([2, 3], vertical_alignment="top")
+            with coluna_imagem:
+                st.image(painel_wa["png"], width=420)
+            with coluna_envio:
+                st.download_button(
+                    "Baixar imagem (PNG)",
+                    data=painel_wa["png"],
+                    file_name=painel_wa["nome_arquivo"],
+                    mime="image/png",
+                    icon=":material/download:",
+                    width="stretch",
+                )
+                render_envio_whatsapp(painel_wa["png"], painel_wa["texto"])
+                st.caption(
+                    "No celular, o envio abre a folha de compartilhamento com a "
+                    "imagem anexada. No PC, baixe a imagem e anexe à conversa "
+                    "(o botão envia o resumo em texto)."
+                )
+                st.markdown("**Resumo em texto**")
+                st.code(painel_wa["texto"])
 
     filtrada = contexto.filtrada
     status_values = filtrada["Status da Atividade"].str.casefold()

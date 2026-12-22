@@ -172,6 +172,14 @@ CONCLUIU_POSITIVO = frozenset(
 )
 
 
+VERDADEIRO_VALORES = frozenset({"sim", "s", "true", "verdadeiro", "1", "yes"})
+
+
+def marcacao_verdadeira(values: pd.Series) -> pd.Series:
+    """True para marcações afirmativas (Sim/Verdadeiro/True/1) de qualquer coluna."""
+    return clean_text(values).str.casefold().isin(VERDADEIRO_VALORES)
+
+
 def concluiu_atividade(values: pd.Series) -> pd.Series:
     """Marcações explícitas de conclusão na coluna ``Concluiu Atividade``."""
     return clean_text(values).str.casefold().isin(CONCLUIU_POSITIVO)

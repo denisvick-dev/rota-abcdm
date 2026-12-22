@@ -43,6 +43,7 @@ from services.atividades import (
     format_integer,
     format_percent,
     is_present,
+    marcacao_verdadeira,
 )
 
 # Metas de quebra usadas pela página de referência (Painel TOTALE).
@@ -201,13 +202,24 @@ def preparar_base(activities: pd.DataFrame) -> pd.DataFrame:
     if data.empty:
         return pd.DataFrame()
 
-    # Segmento: a coluna "Segmento" da planilha completa é a fonte primária;
-    # sem ela (ou vazia na linha), vale o "Tipo O.S 1" classificado pela
-    # habilidade ("Tipo de O.S" original vem vazio na base).
+    # Segmento (ordem de prioridade):
+    # 1. Os_Migração = Verdadeiro -> Migração;
+    # 2. Tipo de Atividade = "Novos Domicílios": PME = Sim -> PME, senão
+    #    Novos Domicílios;
+    # 3. coluna "Segmento" preenchida;
+    # 4. "Tipo O.S 1" classificado pela habilidade ("Tipo de O.S" vem vazio).
     tipo_coluna = _coluna_com_valor(data, (TIPO_OS_OFICIAL,))
     segmento_coluna = SEGMENTO_COLUNA if SEGMENTO_COLUNA in data.columns else None
     habilidade_coluna = _coluna_com_valor(
         data, ("Habilidade de Trabalho", "Habilidade")
+    )
+    tipo_atividade_coluna = next(
+        (
+            c
+            for c in ("Tipo de Atividade.1", "Tipo de Atividade", "Tipo Atividade")
+            if c in data.columns
+        ),
+        None,
     )
     if "Login do Técnico" in data.columns:
         data["_QuebraLogin"] = clean_text(data["Login do Técnico"])
@@ -222,17 +234,35 @@ def preparar_base(activities: pd.DataFrame) -> pd.DataFrame:
         else pd.Series("", index=data.index, dtype="string")
     )
     tem_segmento = is_present(valores_segmento)
-    data["_Segmento"] = [
-        classificar_segmento(
-            valores_segmento.at[index]
-            if tem_segmento.at[index]
-            else (data.at[index, tipo_coluna] if tipo_coluna else ""),
-            ""
-            if tem_segmento.at[index]
-            else (data.at[index, habilidade_coluna] if habilidade_coluna else ""),
+    eh_migracao = (
+        marcacao_verdadeira(data["Os_Migração"])
+        if "Os_Migração" in data.columns
+        else pd.Series(False, index=data.index)
+    )
+    eh_pme_sim = (
+        marcacao_verdadeira(data["PME"])
+        if "PME" in data.columns
+        else pd.Series(False, index=data.index)
+    )
+    tipo_atividade_chave = (
+        clean_text(data[tipo_atividade_coluna]).map(normalizar_chave)
+        if tipo_atividade_coluna
+        else pd.Series("", index=data.index, dtype="string")
+    )
+
+    def _segmento_da_linha(index) -> str:
+        if bool(eh_migracao.at[index]):
+            return "Migração"
+        if tipo_atividade_chave.at[index] == "novos domicilios":
+            return "PME" if bool(eh_pme_sim.at[index]) else "Novos Domicílios"
+        if tem_segmento.at[index]:
+            return classificar_segmento(valores_segmento.at[index], "")
+        return classificar_segmento(
+            data.at[index, tipo_coluna] if tipo_coluna else "",
+            data.at[index, habilidade_coluna] if habilidade_coluna else "",
         )
-        for index in data.index
-    ]
+
+    data["_Segmento"] = [_segmento_da_linha(index) for index in data.index]
 
     if "_EquipeMonitor" in data.columns:
         monitor = clean_text(data["_EquipeMonitor"])
@@ -1236,8 +1266,9 @@ def render_quebra_geral(
         contexto.append(", ".join(segmentos_presentes))
     st.caption(" · ".join(contexto))
     st.caption(
-        f"{NOMENCLATURA_TELA} · segmento: {SEGMENTO_COLUNA} "
-        f"(fallback {TIPO_OS_OFICIAL}) · unidade: Total (O.S.) · {FORMULA_QUEBRA}."
+        f"{NOMENCLATURA_TELA} · segmento: Os_Migração/Tipo de Atividade+PME "
+        f"(fallback {SEGMENTO_COLUNA}/{TIPO_OS_OFICIAL}) · "
+        f"unidade: Total (O.S.) · {FORMULA_QUEBRA}."
     )
 
     grade_kpis(
