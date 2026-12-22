@@ -53,6 +53,7 @@ def test_conta_responsavel_vem_dos_secrets(monkeypatch):
 
 
 def test_baixa_via_microsoft_graph(monkeypatch):
+    monkeypatch.setattr(sincronizacao, "google_drive_file_id", lambda: "")
     # Sem conta OneDrive configurada, o caminho pula a pasta e usa o /shares.
     monkeypatch.setattr(sincronizacao, "conta_planilha_master", lambda: "")
     monkeypatch.setattr(
@@ -86,9 +87,9 @@ def test_baixa_via_microsoft_graph(monkeypatch):
     monkeypatch.setattr(sincronizacao.requests, "post", post_falso)
     monkeypatch.setattr(sincronizacao.requests, "get", get_falso)
 
-    conteudo, via_graph, erro = sincronizacao._baixar_planilha_master(URL)
+    conteudo, fonte, erro = sincronizacao._baixar_planilha_master(URL)
 
-    assert via_graph is True
+    assert fonte == "microsoft_graph"
     assert erro == ""
     assert conteudo.startswith(b"PK")
     assert chamadas[0][0] == "post"
@@ -97,6 +98,7 @@ def test_baixa_via_microsoft_graph(monkeypatch):
 
 
 def test_sem_graph_usa_url_direta(monkeypatch):
+    monkeypatch.setattr(sincronizacao, "google_drive_file_id", lambda: "")
     monkeypatch.setattr(
         sincronizacao,
         "_configuracao_microsoft_graph",
@@ -109,9 +111,9 @@ def test_sem_graph_usa_url_direta(monkeypatch):
 
     monkeypatch.setattr(sincronizacao.requests, "get", get_falso)
 
-    conteudo, via_graph, erro = sincronizacao._baixar_planilha_master(URL)
+    conteudo, fonte, erro = sincronizacao._baixar_planilha_master(URL)
 
-    assert via_graph is False
+    assert fonte == "url_direta"
     assert erro == ""
     assert conteudo == b"conteudo,cru"
 
@@ -207,7 +209,7 @@ def test_sincronizar_registra_o_erro_da_tentativa(monkeypatch, tmp_path):
     monkeypatch.setattr(
         sincronizacao,
         "_baixar_planilha_master",
-        lambda url: (None, False, "URL direta respondeu HTTP 401 (link exige login)."),
+        lambda url: (None, "", "URL direta respondeu HTTP 401 (link exige login)."),
     )
     monkeypatch.setattr(sincronizacao, "CACHE_FILE", tmp_path / "cache.csv")
 
@@ -243,6 +245,7 @@ def _preparar_caminho_onedrive(monkeypatch, itens):
 
 
 def test_baixa_pela_pasta_onedrive_antes_do_shares(monkeypatch):
+    monkeypatch.setattr(sincronizacao, "google_drive_file_id", lambda: "")
     _preparar_caminho_onedrive(
         monkeypatch,
         [
@@ -267,9 +270,9 @@ def test_baixa_pela_pasta_onedrive_antes_do_shares(monkeypatch):
         ),
     )
 
-    conteudo, via_graph, erro = sincronizacao._baixar_planilha_master(URL)
+    conteudo, fonte, erro = sincronizacao._baixar_planilha_master(URL)
 
-    assert via_graph is True
+    assert fonte == "microsoft_graph"
     assert erro == ""
     assert conteudo.startswith(b"PK")
 
@@ -335,3 +338,62 @@ def test_detalhe_erro_graph_inclui_request_id():
 
     assert "AccessDenied" in detalhe
     assert "req-graph-999" in detalhe
+
+
+# --- fonte Google Drive ---
+
+
+def test_baixa_via_google_drive_tem_prioridade(monkeypatch):
+    monkeypatch.setattr(
+        sincronizacao,
+        "google_drive_file_id",
+        lambda: "10u0rj07ZTrTR0h-WxAm2wLHZZiZhE8TB",
+    )
+    chamadas = []
+
+    def get_falso(url, headers=None, params=None, timeout=None):
+        chamadas.append((url, params))
+        assert url == "https://drive.google.com/uc"
+        assert params["export"] == "download"
+        assert params["id"] == "10u0rj07ZTrTR0h-WxAm2wLHZZiZhE8TB"
+        return RespostaFalsa(content=b"PK\x03\x04drive")
+
+    monkeypatch.setattr(sincronizacao.requests, "get", get_falso)
+
+    conteudo, fonte, erro = sincronizacao._baixar_planilha_master(URL)
+
+    assert fonte == "google_drive"
+    assert erro == ""
+    assert conteudo.startswith(b"PK")
+    assert len(chamadas) == 1
+
+
+def test_google_drive_html_retorna_erro_claro(monkeypatch):
+    monkeypatch.setattr(
+        sincronizacao.requests,
+        "get",
+        lambda url, headers=None, params=None, timeout=None: RespostaFalsa(
+            content=b"<!DOCTYPE html><html>login</html>"
+        ),
+    )
+
+    conteudo, erro = sincronizacao._baixar_via_google_drive("qualquer-id")
+
+    assert conteudo is None
+    assert "Google Drive respondeu HTML" in erro
+
+
+def test_file_id_extraido_da_url_do_drive(monkeypatch):
+    monkeypatch.setattr(sincronizacao, "_secrets_valor", lambda *a, secao=None: "")
+    monkeypatch.setattr(
+        sincronizacao,
+        "url_planilha_master",
+        lambda: (
+            "https://drive.google.com/file/d/10u0rj07ZTrTR0h-WxAm2wLHZZiZhE8TB"
+            "/view?usp=drive_link"
+        ),
+    )
+
+    assert (
+        sincronizacao.google_drive_file_id() == "10u0rj07ZTrTR0h-WxAm2wLHZZiZhE8TB"
+    )

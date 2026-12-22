@@ -33,6 +33,10 @@ planilha master — arquivo **Rota ABCDM**, cuja aba **Base** é a lida
 por padrão (`planilha_master.aba` nos secrets; fallback: aba ROTA) —
 (`services/sincronizacao.py`): configure
 `planilha_master.url` nos secrets e o painel baixa/atualiza a base sozinho
+Se o arquivo estiver no **Google Drive**, basta cadastrar
+`planilha_master.google_drive_file_id` (o ID do link de compartilhamento):
+a sincronização baixa via `uc?export=download` como fonte prioritária —
+o arquivo precisa estar compartilhado como “qualquer pessoa com o link”.
 Com o app cadastrado, a sincronização localiza o arquivo
 `arquivo_onedrive` (padrão: **Rota ABCDM**) na pasta `pasta_onedrive`
 (padrão: **Área de Trabalho/Totale** — a pasta local

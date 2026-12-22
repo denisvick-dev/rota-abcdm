@@ -17,6 +17,10 @@ Todas as mudanças relevantes do portal são registradas aqui. O formato segue
 - **Sincronização lê a aba `Base`** do arquivo Rota ABCDM
   (`planilha_master.aba = "Base"` nos secrets, prioridade sobre a aba ROTA;
   a Home mostra a aba efetivamente lida).
+- **Sincronização via Google Drive:** com
+  `planilha_master.google_drive_file_id` cadastrado, a planilha é baixada
+  do Drive (`uc?export=download`, fonte prioritária sobre Graph/URL direta;
+  a Home indica “Google Drive” na fonte).
 - **Código e ID de correlação dos erros Microsoft no diagnóstico:**
   recusas do Entra ID/Graph (HTTP não-200) passam a mostrar código
   (ex.: AADSTS), mensagem e o ID de correlação (`x-ms-request-id`) na Home.

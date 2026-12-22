@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import base64
 import os
+import re
 import time
 from io import BytesIO
 from pathlib import Path
@@ -80,6 +81,41 @@ def url_planilha_master() -> str:
         return str(valor or "").strip()
     except Exception:
         return ""
+
+
+def google_drive_file_id() -> str:
+    """ID do arquivo no Google Drive (secrets ou link configurado), se houver."""
+    if os.environ.get("ABCDM_SEM_SINCRONIZACAO"):
+        return ""
+    explicito = _secrets_valor(
+        "google_drive_file_id", secao="planilha_master"
+    ) or _secrets_valor("file_id", secao="google_drive")
+    if explicito:
+        return explicito
+    url = url_planilha_master()
+    if "drive.google.com" not in url:
+        return ""
+    match = re.search(r"/file/d/([^/]+)", url) or re.search(r"[?&]id=([^&]+)", url)
+    return match.group(1) if match else ""
+
+
+def sincronizacao_configurada() -> bool:
+    """Há alguma fonte de sincronização configurada (Drive ou URL)?"""
+    return bool(url_planilha_master() or google_drive_file_id())
+
+
+def _parece_html(conteudo: bytes) -> bool:
+    """True se o conteúdo é uma página HTML (login/visualizador/confirmação).
+
+    Tolera BOM e comentários iniciais (páginas de login da Microsoft começam
+    com ``<!-- Copyright (C) Microsoft Corporation ... -->``).
+    """
+    prefixo = conteudo.lstrip(b"\xef\xbb\xbf \t\r\n").lower()[:4096]
+    if prefixo.startswith((b"<!doctype", b"<html")):
+        return True
+    return prefixo.startswith(b"<!--") and any(
+        marcador in prefixo for marcador in (b"<html", b"<!doctype", b"<head")
+    )
 
 
 def _secrets_valor(*chaves: str, secao: str | None = None) -> str:
@@ -287,6 +323,40 @@ def _baixar_via_caminho_onedrive(token: str) -> tuple[bytes | None, str]:
     )
 
 
+def _baixar_via_google_drive(file_id: str) -> tuple[bytes | None, str]:
+    """Baixa o arquivo do Google Drive via ``uc?export=download``.
+
+    Funciona com links públicos (“qualquer pessoa com o link”). Para arquivos
+    grandes, tenta também ``confirm=t`` (intersticial antivírus); respostas
+    HTML (login/permissão) são tratadas como erro claro.
+    """
+    erros: list[str] = []
+    for params in (
+        {"export": "download", "id": file_id},
+        {"export": "download", "confirm": "t", "id": file_id},
+    ):
+        try:
+            resposta = requests.get(
+                "https://drive.google.com/uc",
+                params=params,
+                headers={"User-Agent": "Mozilla/5.0"},
+                timeout=60,
+            )
+        except Exception as error:
+            erros.append(f"Google Drive: {type(error).__name__}: {error}")
+            continue
+        if resposta.status_code == 200 and resposta.content:
+            if _parece_html(resposta.content):
+                erros.append(
+                    "Google Drive respondeu HTML (link sem permissão pública "
+                    "— compartilhe como “qualquer pessoa com o link”)."
+                )
+                continue
+            return resposta.content, ""
+        erros.append(f"Google Drive respondeu HTTP {resposta.status_code}.")
+    return None, " ".join(erros)
+
+
 def _baixar_via_microsoft_graph(url: str, token: str) -> tuple[bytes | None, str]:
     """Baixa o arquivo do link compartilhado via Graph ``/shares``."""
     codificado = base64.urlsafe_b64encode(url.encode("utf-8")).decode().rstrip("=")
@@ -317,15 +387,22 @@ def _baixar_via_microsoft_graph(url: str, token: str) -> tuple[bytes | None, str
     )
 
 
-def _baixar_planilha_master(url: str) -> tuple[bytes | None, bool, str]:
-    """Baixa a planilha: via Microsoft Graph (se configurado) ou URL direta.
+def _baixar_planilha_master(url: str) -> tuple[bytes | None, str, str]:
+    """Baixa a planilha: Google Drive, Microsoft Graph ou URL direta.
 
-    Retorna ``(conteúdo, via_graph, erro)``; ``via_graph`` indica a fonte
-    p/ status e ``erro`` descreve a falha quando o conteúdo é ``None``.
+    Retorna ``(conteúdo, fonte, erro)``; ``fonte`` é ``"google_drive"``,
+    ``"microsoft_graph"`` ou ``"url_direta"`` (p/ status) e ``erro``
+    descreve a falha quando o conteúdo é ``None``.
     """
     from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
     erros: list[str] = []
+    drive_id = google_drive_file_id()
+    if drive_id:
+        conteudo_drive, erro_drive = _baixar_via_google_drive(drive_id)
+        if conteudo_drive:
+            return conteudo_drive, "google_drive", ""
+        erros.append(erro_drive)
     config = _configuracao_microsoft_graph()
     if all(config.values()):
         try:
@@ -335,11 +412,11 @@ def _baixar_planilha_master(url: str) -> tuple[bytes | None, bool, str]:
             if token:
                 conteudo, erro_caminho = _baixar_via_caminho_onedrive(token)
                 if conteudo:
-                    return conteudo, True, ""
+                    return conteudo, "microsoft_graph", ""
                 erros.append(erro_caminho)
                 conteudo, erro_graph = _baixar_via_microsoft_graph(url, token)
                 if conteudo:
-                    return conteudo, True, ""
+                    return conteudo, "microsoft_graph", ""
                 erros.append(erro_graph)
         except Exception as error:  # rede/DNS etc. no caminho Graph
             erros.append(f"Microsoft Graph: {type(error).__name__}: {error}")
@@ -365,14 +442,14 @@ def _baixar_planilha_master(url: str) -> tuple[bytes | None, bool, str]:
                 candidata, headers={"User-Agent": "Mozilla/5.0"}, timeout=60
             )
             if resposta.status_code == 200 and resposta.content:
-                return resposta.content, False, ""
+                return resposta.content, "url_direta", ""
             erros.append(
                 f"URL direta respondeu HTTP {resposta.status_code} "
                 "(link pode exigir login TOTALE)."
             )
         except Exception as error:
             erros.append(f"URL direta: {type(error).__name__}: {error}")
-    return None, False, " ".join(erro for erro in erros if erro)
+    return None, "", " ".join(erro for erro in erros if erro)
 
 
 def aba_planilha_master() -> str:
@@ -399,16 +476,12 @@ def _ler_conteudo_sync_com_aba(conteudo: bytes) -> tuple[pd.DataFrame, str | Non
     base diária; sem nenhuma válida, devolve a primeira candidata lida (a
     validação seguinte barra o cache, como antes).
     """
-    prefixo = conteudo.lstrip(b"\xef\xbb\xbf \t\r\n").lower()[:4096]
-    resposta_html = prefixo.startswith((b"<!doctype", b"<html")) or (
-        prefixo.startswith(b"<!--")
-        and any(marcador in prefixo for marcador in (b"<html", b"<!doctype", b"<head"))
-    )
-    if resposta_html:
+    if _parece_html(conteudo):
         raise ValueError(
-            "A resposta foi uma página HTML (login/visualizador do SharePoint), "
-            "não a planilha — o link exige autenticação TOTALE "
-            "(preencha microsoft_graph.* ou use um link público)."
+            "A resposta foi uma página HTML (login/visualizador), "
+            "não a planilha — o link exige autenticação/confirmação "
+            "(preencha microsoft_graph.*, use um link público do "
+            "Google Drive ou faça upload manual)."
         )
     if conteudo[:2] != b"PK":
         return load_activities(conteudo, "planilha_master.csv"), None
@@ -465,10 +538,13 @@ def sincronizar_base_master(force: bool = False) -> pd.DataFrame | None:
     em_cache = st.session_state.get(SESSION_KEY)
     ultimo = float(st.session_state.get(SESSION_TS_KEY, 0.0) or 0.0)
     url = url_planilha_master()
-    if url and (force or em_cache is None or agora - ultimo > AUTO_REFRESH_SECONDS):
+    configurada = bool(url or google_drive_file_id())
+    if configurada and (
+        force or em_cache is None or agora - ultimo > AUTO_REFRESH_SECONDS
+    ):
         st.session_state[SESSION_ERRO_KEY] = ""
         try:
-            conteudo, via_graph, erro_download = _baixar_planilha_master(url)
+            conteudo, fonte_tipo, erro_download = _baixar_planilha_master(url)
             if not conteudo:
                 st.session_state[SESSION_ERRO_KEY] = erro_download
             else:
@@ -492,9 +568,13 @@ def sincronizar_base_master(force: bool = False) -> pd.DataFrame | None:
                     st.session_state[SESSION_KEY] = df
                     st.session_state[SESSION_TS_KEY] = agora
                     rotulo_aba = f"aba {folha}" if folha else "nuvem"
+                    rotulo_fonte = {
+                        "google_drive": "Google Drive",
+                        "microsoft_graph": "Microsoft Graph",
+                    }.get(fonte_tipo, "")
                     st.session_state[SESSION_FONTE_KEY] = (
-                        f"Planilha master ({rotulo_aba} · Microsoft Graph)"
-                        if via_graph
+                        f"Planilha master ({rotulo_aba} · {rotulo_fonte})"
+                        if rotulo_fonte
                         else f"Planilha master ({rotulo_aba})"
                     )
                     try:
