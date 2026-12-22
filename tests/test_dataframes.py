@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from atividades import (  # noqa: E402
+from services.atividades import (  # noqa: E402
     attach_assets,
     clean_text,
     distinct_values,
@@ -20,15 +20,15 @@ from atividades import (  # noqa: E402
     most_frequent_type,
     summarize_by,
 )
-from main import (  # noqa: E402
+from services.atividades import prepare_dashboard_orders  # noqa: E402
+from services.base_diaria import (  # noqa: E402
     count_orders,
     entity_set,
     filter_activities,
     load_activities,
     prepare_activities,
-    prepare_dashboard_orders,
-    volume_counts,
 )
+from services.volumetria import volume_counts  # noqa: E402
 
 
 def test_clean_text_and_missing_helpers():
@@ -213,7 +213,7 @@ def test_attach_assets_prefers_login_when_available():
 
 
 def test_baixa_label_and_status_handle_sentinels():
-    from main import baixa_label, baixa_status
+    from services.atividades import baixa_label, baixa_status
 
     mapping = {"101": ("Endereco Nao Localizado", "Não Executada")}
     assert baixa_label("", mapping) == "Não informado"

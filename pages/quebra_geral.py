@@ -36,7 +36,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from atividades import clean_text, format_integer, format_percent, is_present
+from services.atividades import clean_text, format_integer, format_percent, is_present
 
 # Metas de quebra usadas pela página de referência (Painel TOTALE).
 SLA_QUEBRA_MAXIMA = 0.20

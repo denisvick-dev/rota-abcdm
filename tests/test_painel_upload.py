@@ -29,7 +29,7 @@ def test_robo_foi_removido_do_projeto():
 
 
 def test_painel_nao_importa_nem_menciona_o_robo():
-    fonte = ler("main.py")
+    fonte = ler("streamlit_app.py")
     assert "import robo" not in fonte
     assert "robo." not in fonte
     assert "robot_" not in fonte
@@ -53,19 +53,21 @@ def test_readme_nao_documenta_mais_o_robo():
 
 
 def test_sidebar_usa_upload_de_arquivo():
-    fonte = ler("main.py")
-    assert "def render_upload_sidebar()" in fonte
-    assert "uploaded_file = render_upload_sidebar()" in fonte
-    assert 'st.file_uploader(\n            "Arquivo CSV ou XLSX"' in fonte
-    assert 'st.info("Carregue um arquivo CSV ou XLSX pela sidebar para visualizar os dados.")' in fonte
+    fonte_app = ler("streamlit_app.py")
+    fonte_sidebar = ler("components/sidebar.py")
+    assert "def render_upload_sidebar()" in fonte_sidebar
+    assert "uploaded_file = render_upload_sidebar()" in fonte_app
+    assert 'st.file_uploader(\n            "Arquivo CSV ou XLSX"' in fonte_sidebar
+    assert 'st.info("Carregue um arquivo CSV ou XLSX pela sidebar para visualizar os dados.")' in fonte_app
 
 
 def test_diario_de_bordo_integra_navegacao_principal():
-    fonte = ler("main.py")
-    diario = ler("diario_bordo.py")
+    fonte = ler("config/navegacao.py")
+    diario = ler("pages/diario_bordo.py")
 
     assert '"Diário de Bordo"' in fonte
-    assert 'run_path(str(Path(__file__).with_name("diario_bordo.py"))' in fonte
+    assert '"pages.diario_bordo"' in fonte
+    assert '"render_diario_bordo_page"' in fonte
     assert "def carregar_planilha(nome_aba: str)" in diario
     assert "1cczU9zFmfylM7NnG-RR07wJXMIReUdxZU-GXqS4CMw8" in diario
 
@@ -73,7 +75,7 @@ def test_diario_de_bordo_integra_navegacao_principal():
 def test_painel_abre_sem_arquivo_e_pede_o_upload():
     from streamlit.testing.v1 import AppTest
 
-    at = AppTest.from_file(str(PROJETO / "main.py"), default_timeout=180)
+    at = AppTest.from_file(str(PROJETO / "streamlit_app.py"), default_timeout=180)
     at.run()
 
     assert [e.value for e in at.exception] == []
@@ -86,7 +88,7 @@ def test_painel_abre_sem_arquivo_e_pede_o_upload():
 def test_producao_do_dia_abre_sem_base_diaria():
     from streamlit.testing.v1 import AppTest
 
-    at = AppTest.from_file(str(PROJETO / "main.py"), default_timeout=180)
+    at = AppTest.from_file(str(PROJETO / "streamlit_app.py"), default_timeout=180)
     at.run()
     at.sidebar.radio[0].set_value("Produção do dia")
     at.run()
@@ -99,7 +101,9 @@ def test_producao_do_dia_abre_sem_base_diaria():
 def test_contagem_global_de_tarefas_e_os_usa_wo_distinta():
     import pandas as pd
 
-    import main
+    from services import atividades as _atividades
+    from services import base_diaria as _base
+    from services import volumetria as main
 
     activities = pd.DataFrame(
         {
@@ -112,8 +116,8 @@ def test_contagem_global_de_tarefas_e_os_usa_wo_distinta():
 
     counts = main.volume_counts(activities, "Contrato")
 
-    assert main.count_orders(activities) == 2
-    assert main.count_orders(activities, activities["Recurso"].eq("Ana")) == 1
+    assert _base.count_orders(activities) == 2
+    assert _base.count_orders(activities, activities["Recurso"].eq("Ana")) == 1
     assert counts["Técnicos"] == 2
     assert counts["Total de tarefas"] == 2
     assert counts["Projeção total de tarefas"] == 14
@@ -123,7 +127,7 @@ def test_contagem_global_de_tarefas_e_os_usa_wo_distinta():
 def test_resumo_por_tecnico_deduplica_os_e_prefere_status_concluido():
     import pandas as pd
 
-    from atividades import summarize_by
+    from services.atividades import summarize_by
 
     activities = pd.DataFrame(
         {
@@ -144,7 +148,9 @@ def test_resumo_por_tecnico_deduplica_os_e_prefere_status_concluido():
 def test_demanda_conta_uma_os_em_uma_unica_faixa_horaria():
     import pandas as pd
 
-    import main
+    from services import atividades as _atividades
+    from services import base_diaria as _base
+    from services import volumetria as main
 
     activities = pd.DataFrame(
         {
@@ -154,7 +160,7 @@ def test_demanda_conta_uma_os_em_uma_unica_faixa_horaria():
         }
     )
 
-    matrix, _, _ = main.demand_heatmap(activities)
+    matrix, _, _ = _atividades.demand_heatmap(activities)
 
     assert int(matrix.to_numpy().sum()) == 2
 
@@ -185,14 +191,19 @@ def test_upload_do_csv_alimenta_o_painel(tmp_path):
 
     projeto = tmp_path / "projeto"
     projeto.mkdir()
-    for nome in ("main.py", "atividades.py"):
-        shutil.copy(PROJETO / nome, projeto / nome)
+    shutil.copy(PROJETO / "streamlit_app.py", projeto / "streamlit_app.py")
+    for pacote in ("config", "components", "pages", "services"):
+        shutil.copytree(
+            PROJETO / pacote,
+            projeto / pacote,
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
     (projeto / "data").mkdir()
     for nome in ("baixas.tsv", "ativos.csv"):
         shutil.copy(PROJETO / "data" / nome, projeto / "data" / nome)
     (projeto / ".streamlit").mkdir()
 
-    at = AppTest.from_file(str(projeto / "main.py"), default_timeout=180)
+    at = AppTest.from_file(str(projeto / "streamlit_app.py"), default_timeout=180)
     at.run()
     assert "Carregue um arquivo CSV ou XLSX" in " ".join(i.value for i in at.info)
 
@@ -232,7 +243,9 @@ def _base_volumetria() -> "pd.DataFrame":
 
 
 def test_vol_base_label_encurta_a_regiao():
-    import main
+    from services import atividades as _atividades
+    from services import base_diaria as _base
+    from services import volumetria as main
 
     assert main._vol_base_label("NET-ABCDM") == "ABCDM"
     assert main._vol_base_label("NET-LESTE VT") == "LESTE VT"
@@ -241,7 +254,9 @@ def test_vol_base_label_encurta_a_regiao():
 
 
 def test_volume_status_frame_classifica_os_tres_resultados():
-    import main
+    from services import atividades as _atividades
+    from services import base_diaria as _base
+    from services import volumetria as main
 
     classified = main.volume_status_frame(_base_volumetria())
     assert classified["_ResultadoVol"].tolist() == [
@@ -253,7 +268,9 @@ def test_volume_status_frame_classifica_os_tres_resultados():
 
 
 def test_volume_metrics_for_projeta_pela_taxa_atual():
-    import main
+    from services import atividades as _atividades
+    from services import base_diaria as _base
+    from services import volumetria as main
 
     classified = main.volume_status_frame(_base_volumetria())
     orders = main.volume_day_orders(classified)
@@ -273,7 +290,9 @@ def test_volume_metrics_for_projeta_pela_taxa_atual():
 
 
 def test_volumetry_equipes_table_tem_total_geral_consistente():
-    import main
+    from services import atividades as _atividades
+    from services import base_diaria as _base
+    from services import volumetria as main
 
     classified = main.volume_status_frame(_base_volumetria())
     orders = main.volume_day_orders(classified)
@@ -291,7 +310,9 @@ def test_volumetry_equipes_table_tem_total_geral_consistente():
 
 
 def test_volumetry_technicians_table_mapeia_monitor_e_meta():
-    import main
+    from services import atividades as _atividades
+    from services import base_diaria as _base
+    from services import volumetria as main
 
     classified = main.volume_status_frame(_base_volumetria())
     orders = main.volume_day_orders(classified)
@@ -303,11 +324,13 @@ def test_volumetry_technicians_table_mapeia_monitor_e_meta():
     assert tec1["Monitor"] == "M1"
     assert tec1["Total Alocado"] == 2
     assert tec1["Exec/Técnico"] == "1,0"
-    assert tec1["% da Meta"] == f"{main.format_percent(1 / main.PROJECTED_ORDERS_PER_TECHNICIAN)}"
+    assert tec1["% da Meta"] == f"{_atividades.format_percent(1 / main.PROJECTED_ORDERS_PER_TECHNICIAN)}"
 
 
 def test_volumetry_base_table_renomeia_e_mapeia_regiao():
-    import main
+    from services import atividades as _atividades
+    from services import base_diaria as _base
+    from services import volumetria as main
 
     classified = main.volume_status_frame(_base_volumetria())
     table = main.volumetry_base_table(classified, None)
