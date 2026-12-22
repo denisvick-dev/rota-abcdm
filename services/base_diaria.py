@@ -354,7 +354,21 @@ def prepare_activities(activities: pd.DataFrame) -> PreparedActivities:
             cleaned[column] = pd.Series("", index=cleaned.index, dtype="string")
 
     # Contratos sem identificação não representam uma ordem válida para este painel.
-    contract_column = find_column(list(cleaned.columns), "contrato")
+    contract_column = None
+    if "Contrato*" in cleaned.columns:
+        valores = clean_text(cleaned["Contrato*"])
+        if is_present(valores).any():
+            contract_column = "Contrato*"
+        elif "Número da WO" in cleaned.columns:
+            valores_wo = clean_text(cleaned["Número da WO"])
+            if is_present(valores_wo).any():
+                contract_column = "Número da WO"
+    elif "Contrato" in cleaned.columns:
+        contract_column = "Contrato"
+    elif "Número da WO" in cleaned.columns:
+        contract_column = "Número da WO"
+    if contract_column is None:
+        contract_column = find_column(list(cleaned.columns), "contrato")
     removed_empty_contracts = 0
     if contract_column:
         contract_values = clean_text(cleaned[contract_column])

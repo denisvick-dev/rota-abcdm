@@ -47,12 +47,11 @@ from services.base_diaria import (
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 CACHE_FILE = DATA_DIR / "base_sincronizada.csv"
-AUTO_REFRESH_SECONDS = 60
+AUTO_REFRESH_SECONDS = 120
 SESSION_KEY = "base_diaria_df"
 SESSION_TS_KEY = "base_diaria_sync_ts"
 SESSION_FONTE_KEY = "base_diaria_fonte"
 SESSION_ERRO_KEY = "base_diaria_sync_erro"
-_REFRESH_KEY = "last_refresh"
 _GRAPH_TOKEN_KEY = "ms_graph_token"
 _GRAPH_TOKEN_EXP_KEY = "ms_graph_token_exp"
 
@@ -618,14 +617,12 @@ def sincronizar_base_master(force: bool = False) -> pd.DataFrame | None:
 
 
 def verificar_auto_refresh() -> None:
-    """Auto-refresh estilo TV do Monitoria: rerun a cada 60 segundos."""
-    agora = time.time()
-    ultimo = float(st.session_state.get(_REFRESH_KEY, 0.0) or 0.0)
-    if ultimo == 0.0:
-        st.session_state[_REFRESH_KEY] = agora
-    elif agora - ultimo > AUTO_REFRESH_SECONDS:
-        st.session_state[_REFRESH_KEY] = agora
-        st.rerun()
+    """Atualiza a base a cada 120 segundos sem reexecutar toda a página."""
+    @st.fragment(run_every=AUTO_REFRESH_SECONDS)
+    def atualizar_base():
+        sincronizar_base_master(force=True)
+
+    atualizar_base()
 
 
 def _preparar(

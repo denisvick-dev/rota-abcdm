@@ -287,6 +287,30 @@ def test_nomenclatura_contratos_os_quebra():
     assert "{NOMENCLATURA_TELA}" in fonte
 
 
+def test_contrato_vazio_faz_fallback_para_numero_da_wo():
+    from app_pages.quebra_geral import _coluna_contratos
+
+    base = pd.DataFrame(
+        {
+            "Contrato*": ["", " "],
+            "Número da WO": ["WO1", "WO2"],
+        }
+    )
+    assert _coluna_contratos(base) == "Número da WO"
+
+
+def test_total_tem_prioridade_sobre_total_de_tarefas():
+    from app_pages.quebra_geral import _peso_tarefas
+
+    base = pd.DataFrame(
+        {
+            "Total": [4, 2],
+            "Total de tarefas": [40, 20],
+        }
+    )
+    assert _peso_tarefas(base).tolist() == [4, 2]
+
+
 def test_quebra_ponderada_improdutivo_sobre_total():
     base = preparar_base(
         pd.DataFrame(

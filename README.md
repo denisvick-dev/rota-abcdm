@@ -48,8 +48,8 @@ aplicação **Files.Read.All** e preencha `microsoft_graph.tenant_id`,
 Microsoft Graph (`/shares`, fallback para a URL direta). O e-mail é só o
 responsável identificado — nunca coloque a senha da conta Microsoft nos
 secrets.
-(cache em `data/base_sincronizada.csv`, auto-refresh de 60s nas páginas de
-dados). Dados ficam em `services/`, componentes visuais em
+(cache em `data/base_sincronizada.csv`, atualização automática da base a cada
+120 segundos, sem reexecução automática da página). Dados ficam em `services/`, componentes visuais em
 `components/` e o CSS compartilhado em `style.css`.
 
 Para usar as páginas de dados (**Volumetria** e **Quebra Geral**),

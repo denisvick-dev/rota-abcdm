@@ -1,6 +1,7 @@
 """Testes da sincronização com a Microsoft (Graph app-only + fallback direto)."""
 
 import base64
+from pathlib import Path
 
 import pytest
 import streamlit as st
@@ -15,6 +16,12 @@ CHAVES_SESSAO = (
 )
 
 
+def test_auto_refresh_intervalo_e_sem_reexecucao_da_pagina():
+    assert sincronizacao.AUTO_REFRESH_SECONDS == 120
+    arquivo = Path(sincronizacao.__file__).resolve()
+    fonte = arquivo.read_text(encoding="utf-8")
+    assert "st.rerun()" not in fonte
+    assert "@st.fragment(run_every=AUTO_REFRESH_SECONDS)" in fonte
 class RespostaFalsa:
     def __init__(self, status_code=200, content=b"", payload=None, headers=None):
         self.status_code = status_code

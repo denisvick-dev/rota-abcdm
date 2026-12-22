@@ -160,11 +160,11 @@ def classificar_segmento(tipo_os: Any, habilidade: Any) -> str:
 def _peso_tarefas(data: pd.DataFrame) -> pd.Series:
     """Tarefas (O.S. da planilha) do contrato; usa 1 se a coluna não existir/vier vazia.
 
-    Fonte do peso: ``Total de tarefas`` (base canônica) ou ``Total`` (aba
-    Base do Rota ABCDM) — O.S. = Σ Total.
+    Fonte prioritária: ``Total`` (aba Base do Rota ABCDM). Mantém
+    ``Total de tarefas`` como fallback nas bases canônicas — O.S. = Σ Total.
     """
     coluna_peso = next(
-        (c for c in (PESO_TAREFAS, "Total") if c in data.columns), None
+        (c for c in ("Total", PESO_TAREFAS) if c in data.columns), None
     )
     if coluna_peso:
         peso = pd.to_numeric(
@@ -319,6 +319,14 @@ def contar(frame: pd.DataFrame, mask: pd.Series | None = None) -> int:
 
 def _coluna_contratos(frame: pd.DataFrame) -> str:
     """Coluna de identidade do contrato: Contrato* (aba Base) ou Número da WO."""
+    if "Contrato*" in frame.columns:
+        contrato = clean_text(frame["Contrato*"])
+        if is_present(contrato).any():
+            return "Contrato*"
+    if "Número da WO" in frame.columns:
+        wo = clean_text(frame["Número da WO"])
+        if is_present(wo).any():
+            return "Número da WO"
     return "Contrato*" if "Contrato*" in frame.columns else "Número da WO"
 
 
