@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable, NamedTuple, cast
+from typing import Any
+
 import pandas as pd
 import streamlit as st
+
 from components.componentes import (
     CHART_ROW_LIMIT,
     TOTALE_BLUE,
@@ -901,9 +903,7 @@ def render_torre_controle_dia(activities: pd.DataFrame) -> None:
 
     orders = prepare_dashboard_orders(activities)
     work_order_count = count_orders(activities)
-    total_rows = len(activities)
     technicians = len(entity_set(activities, "Recurso")) if "Recurso" in activities.columns else 0
-    cities = len(entity_set(activities, "Cidade")) if "Cidade" in activities.columns else 0
 
     executed = int(orders["_ResultadoOSError"].eq("Executada").sum()) if not orders.empty else 0
     unproductive = int(orders["_ResultadoOSError"].eq("Improdutiva").sum()) if not orders.empty else 0

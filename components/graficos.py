@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from html import escape
 from math import cos, log2, radians, sqrt
-import re
-from typing import Any, Callable, NamedTuple, cast
+from typing import Any, cast
+
 import pandas as pd
 import pydeck as pdk
+
 from components.componentes import TOTALE_PALETTE
 from services.atividades import (
     COMPLETION_COLORS,
@@ -25,7 +27,6 @@ from services.base_diaria import (
     find_column,
     normalize_header,
 )
-
 
 PIE_LABEL_MIN_SHARE = 0.04
 

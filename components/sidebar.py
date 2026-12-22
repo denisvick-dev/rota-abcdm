@@ -4,13 +4,9 @@ from __future__ import annotations
 
 import pandas as pd
 import streamlit as st
-from services.atividades import EMPTY_VALUES
-from services.atividades import TEAM_FILTERS
-
-
-
 
 from components.componentes import PORTAL_FONT_THEMES
+from services.atividades import EMPTY_VALUES, TEAM_FILTERS
 
 
 def render_team_filters(

@@ -1,0 +1,49 @@
+name: Quality
+
+on:
+  push:
+    branches:
+      - main
+      - "arena/**"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+            requirements-test.txt
+
+      - name: Install test dependencies
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Check dependency consistency
+        run: python -m pip check
+
+      - name: Smoke test runtime imports
+        run: >-
+          python -c "import streamlit_app, config.navegacao, pages.atividades,
+          pages.producao_dia, pages.quebra_geral, services.atividades,
+          services.base_diaria, services.volumetria, components.sidebar,
+          components.componentes, components.graficos"
+
+      - name: Lint
+        run: ruff check .
+
+      - name: Tests
+        run: pytest -q

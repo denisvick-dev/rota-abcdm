@@ -4,15 +4,60 @@ import calendar
 from datetime import date
 
 import gspread
+import pandas as pd
+import streamlit as st
 from gspread.exceptions import WorksheetNotFound
 from gspread_dataframe import set_with_dataframe
 from gspread_formatting.dataframe import format_with_dataframe
-import pandas as pd
-
-import streamlit as st
 
 FIXED_COLUMNS = ["RE", "Técnico", "Monitor"]
 IDENTITY_COLUMNS = ["Login", *FIXED_COLUMNS]
+
+
+SPREADSHEET_URL = (
+    "https://docs.google.com/spreadsheets/d/"
+    "1cczU9zFmfylM7NnG-RR07wJXMIReUdxZU-GXqS4CMw8/edit"
+)
+
+ABAS_MESES = [
+    "Janeiro",
+    "Fevereiro",
+    "Março",
+    "Abril",
+    "Maio",
+    "Junho",
+    "Julho",
+    "Agosto",
+    "Setembro",
+    "Outubro",
+    "Novembro",
+    "Dezembro",
+]
+
+STATUS_OPCOES = [
+    "",
+    "ATIVO",
+    "FALTA",
+    "ATESTADO",
+    "FOLGA",
+    "TREINAMENTO",
+    "INOP.",
+]
+
+STATUS_SIGLAS = {
+    "ATIVO": "T",
+    "FALTA": "F",
+    "ATESTADO": "AT",
+    "FOLGA": "FO",
+    "TREINAMENTO": "TR",
+    "INOP.": "INOP.",
+    "SUSPENSÃO": "SU",
+    "SUSPENSAO": "SU",
+    "LICENÇA": "LC",
+    "LICENCA": "LC",
+    "FÉRIAS": "FE",
+    "FERIAS": "FE",
+}
 
 
 @st.cache_resource
@@ -223,25 +268,7 @@ def render_diario_bordo_page() -> None:
         unsafe_allow_html=True,
     )
 
-    SPREADSHEET_URL = (
-        "https://docs.google.com/spreadsheets/d/"
-        "1cczU9zFmfylM7NnG-RR07wJXMIReUdxZU-GXqS4CMw8/edit"
-    )
 
-    ABAS_MESES = [
-        "Janeiro",
-        "Fevereiro",
-        "Março",
-        "Abril",
-        "Maio",
-        "Junho",
-        "Julho",
-        "Agosto",
-        "Setembro",
-        "Outubro",
-        "Novembro",
-        "Dezembro",
-    ]
 
     ANO_INICIAL = 2026
     ANO_FINAL = 2027
@@ -253,30 +280,7 @@ def render_diario_bordo_page() -> None:
         for ano, mes in PERIODO_MENSAL
     ]
 
-    STATUS_OPCOES = [
-        "",
-        "ATIVO",
-        "FALTA",
-        "ATESTADO",
-        "FOLGA",
-        "TREINAMENTO",
-        "INOP.",
-    ]
 
-    STATUS_SIGLAS = {
-        "ATIVO": "T",
-        "FALTA": "F",
-        "ATESTADO": "AT",
-        "FOLGA": "FO",
-        "TREINAMENTO": "TR",
-        "INOP.": "INOP.",
-        "SUSPENSÃO": "SU",
-        "SUSPENSAO": "SU",
-        "LICENÇA": "LC",
-        "LICENCA": "LC",
-        "FÉRIAS": "FE",
-        "FERIAS": "FE",
-    }
 
     st.title("📋 Diário de Bordo — Clique na Célula para Lançar")
 

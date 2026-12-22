@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pandas as pd
+
 from services.atividades import (
     clean_text,
     format_decimal,
@@ -15,7 +16,6 @@ from services.base_diaria import (
     find_column,
     normalize_header,
 )
-
 
 PROJECTED_ORDERS_PER_TECHNICIAN = 7
 

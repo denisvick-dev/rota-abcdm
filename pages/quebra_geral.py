@@ -4,8 +4,8 @@ Baseada na página Quebra Geral do Painel TOTALE
 (``pages/quebra_geral.py`` do projeto ``painel-totale``), mas adaptada à base
 diária de atividades deste painel: em vez de carregar uma segunda base de O.S.
 com colunas próprias (``TOTAL DE TAREFAS``, ``Status Contrato``, ``MONITOR``),
-aproveita a base já tratada em ``main.py`` (:func:`prepare_activities`,
-:func:`prepare_dashboard_orders`) e a lista de ativos ``data/ativos.csv``.
+aproveita a base já tratada em ``services/base_diaria.py`` (:func:`prepare_activities`,
+:func:`prepare_dashboard_orders`) e a lista de ativos ``data/base/ativos.csv``.
 
 Nomenclatura da operação (diferente da usada pela torre):
 
@@ -16,7 +16,7 @@ Nomenclatura da operação (diferente da usada pela torre):
 
 O cálculo da quebra é por **tarefas** (O.S. da planilha) e a classificação de
 cada contrato (executada, não executada ou pendente) segue os códigos de baixa
-de ``data/baixas.tsv``.
+de ``data/base/baixas.tsv``.
 
 Estrutura herdada da página de referência:
 
@@ -1045,7 +1045,7 @@ def render_auditoria(df: pd.DataFrame, source_name: str) -> None:
     )
     st.caption(
         "A coluna de status da O.S. da planilha (quando presente) é usada apenas como "
-        "conferência: a classificação oficial segue os códigos de baixa de data/baixas.tsv."
+        "conferência: a classificação oficial segue os códigos de baixa de data/base/baixas.tsv."
     )
     st.caption(
         "Contratos vazios e atividades suspensas/canceladas já são removidos em main.prepare_activities "

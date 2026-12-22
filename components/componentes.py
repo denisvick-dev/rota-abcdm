@@ -3,23 +3,23 @@
 from __future__ import annotations
 
 from html import escape
-from typing import Any, Callable, NamedTuple, cast
+from typing import Any, Callable
+
 import pandas as pd
 import streamlit as st
+
 from services.atividades import (
     ASSET_FLAG_COLUMN,
     STATUS_COLORS,
-    break_rate,
     format_decimal,
     format_integer,
     format_percent,
 )
 from services.volumetria import (
-    VOL_EXECUTION_TARGET,
     _VOL_EXEC_GOOD_PCT,
+    VOL_EXECUTION_TARGET,
     _vol_parse_number,
 )
-
 
 PORTAL_FONT_THEMES = {
     "Moderna e Executiva": {

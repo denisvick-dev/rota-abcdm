@@ -25,8 +25,8 @@ from components.sidebar import (
 )
 from config.navegacao import PAGINAS, resolver_render_pagina
 from services.base_diaria import (
-    BaseDiariaPreparada,
     REQUIRED_COLUMNS,
+    BaseDiariaPreparada,
     add_team_metadata,
     filter_activities,
     load_activities,

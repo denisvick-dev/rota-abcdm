@@ -28,8 +28,7 @@ Espelha a arquitetura do [Painel TOTALE](https://github.com/denisvick-dev/painel
 (fonte única da navegação); `components/` reúne a sidebar corporativa e
 os componentes visuais/gráficos; cada página fica em `pages/`; e o acesso
 aos dados da base diária fica em `services/` (`base_diaria`, `atividades`
-e `volumetria`). O antigo `main.py` permanece apenas como shim de
-compatibilidade.
+e `volumetria`).
 
 Para usar as páginas **Atividades** e **Produção do dia**, carregue
 a base diária em CSV ou XLSX pela sidebar. A página **Lista de ativos** já inclui
@@ -49,14 +48,14 @@ retornos, cancelados, suspensos e não concluídos ficam fora dos indicadores.
 O painel oferece filtros por status, tipo de atividade, cidade, código e situação
 da baixa, busca por técnico/endereço/contrato/ordem de serviço, indicadores,
 gráficos, total de O.S. distintas e exportação dos resultados filtrados. A
-referência de códigos e situações de baixa está em `data/baixas.tsv`; linhas
+referência de códigos e situações de baixa está em `data/base/baixas.tsv`; linhas
 sem contrato preenchido são removidas antes da análise sempre que o CSV inclui
 uma coluna cujo nome contém “contrato”.
 
 As abas **Produtividade por técnico** e **Desempenho por cidade** mostram
 indicadores, gráficos, mapa por cidade e um resumo exportável em CSV.
 
-No resumo por técnico, cada técnico das OS é cruzado com `data/ativos.csv` pelo
+No resumo por técnico, cada técnico das OS é cruzado com `data/base/ativos.csv` pelo
 nome, pelo login ou pelo RE, ignorando acento, caixa e pontuação. A tabela e o
 CSV passam a mostrar RE, login, monitor, base e situação, e quem não aparece na
 lista é sinalizado como **Fora da lista** (com um aviso e o indicador “Fora da
