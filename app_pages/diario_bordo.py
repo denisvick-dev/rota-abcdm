@@ -10,6 +10,8 @@ from gspread.exceptions import WorksheetNotFound
 from gspread_dataframe import set_with_dataframe
 from gspread_formatting.dataframe import format_with_dataframe
 
+from components.componentes import render_cabecalho_pagina
+
 FIXED_COLUMNS = ["RE", "Técnico", "Monitor"]
 IDENTITY_COLUMNS = ["Login", *FIXED_COLUMNS]
 
@@ -282,12 +284,15 @@ def render_diario_bordo_page() -> None:
 
 
 
-    st.title("📋 Diário de Bordo — Clique na Célula para Lançar")
+    render_cabecalho_pagina(
+        "Diário de Bordo",
+        "Lançamento de status da equipe — clique na célula para editar.",
+    )
 
 
     # --- BARRA LATERAL ---
     with st.sidebar:
-        st.header("1. Período e Equipe")
+        st.subheader("Período e equipe")
         hoje = date.today()
         indice_atual = 0
         if ANO_INICIAL <= hoje.year <= ANO_FINAL:
@@ -330,7 +335,7 @@ def render_diario_bordo_page() -> None:
         busca_tec = st.text_input("Buscar Técnico ou RE", placeholder="Ex.: João ou 123456")
 
         st.divider()
-        st.header("2. Lançamento Rápido")
+        st.subheader("Lançamento rápido")
         idx_hoje = 0
         if colunas_dias:
             meses_abrev = [

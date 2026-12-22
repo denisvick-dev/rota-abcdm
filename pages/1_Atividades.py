@@ -7,7 +7,11 @@ planilha master (``services.sincronizacao``).
 import streamlit as st
 
 from app_pages.atividades import render_atividades_page
-from components.componentes import aplicar_estilo_totale, injetar_style_css
+from components.componentes import (
+    aplicar_estilo_totale,
+    injetar_style_css,
+    render_cabecalho_pagina,
+)
 from components.sidebar import render_upload_sidebar, tema_tipografia_atual
 from services.sincronizacao import obter_contexto_base, verificar_auto_refresh
 
@@ -19,8 +23,10 @@ st.set_page_config(
 injetar_style_css()
 aplicar_estilo_totale(tema_tipografia_atual())
 
-st.title("Painel de atividades ABCDM", icon=":material/assignment:")
-st.caption("Acompanhamento das ordens de serviço da base TOTALE.")
+render_cabecalho_pagina(
+    "Painel de atividades ABCDM",
+    "Acompanhamento das ordens de serviço da base TOTALE.",
+)
 verificar_auto_refresh()
 
 contexto = obter_contexto_base(render_upload_sidebar())

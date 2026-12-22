@@ -21,6 +21,10 @@ Todas as mudanças relevantes do portal são registradas aqui. O formato segue
   `planilha_master.google_drive_file_id` cadastrado, a planilha é baixada
   do Drive (`uc?export=download`, fonte prioritária sobre Graph/URL direta;
   a Home indica “Google Drive” na fonte).
+- **Reorganização corporativa das telas (TOTALE navy):** cabeçalho padrão
+  (`render_cabecalho_pagina`) na Home e nas 3 páginas, títulos de seção
+  padronizados, KPIs/métricas e abas em tons corporativos no `style.css`;
+  Home com cartões de acesso e sem emojis. Sem mudanças de regras/abas.
 - **Leitura tolerante a extensão:** `load_activities` detecta XLSX/XLSM/CSV
   pelo conteúdo (assinatura ZIP/texto) quando o arquivo vem sem extensão
   ou com extensão divergente (ex.: download do Google Drive); `.xlsm`

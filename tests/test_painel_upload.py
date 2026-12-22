@@ -87,7 +87,7 @@ def test_painel_abre_sem_arquivo_e_pede_o_upload():
 
     assert [e.value for e in at.exception] == []
     assert "Carregue um arquivo CSV, XLSX ou XLSM" in " ".join(i.value for i in at.info)
-    assert [t.value for t in at.title] == ["Painel de atividades ABCDM"]
+    assert "Painel de atividades ABCDM" in " ".join(m.value for m in at.markdown)
     # O painel parou antes de montar os indicadores.
     assert at.session_state.get("robot_sent_file") is None
 
@@ -99,7 +99,7 @@ def test_producao_do_dia_abre_sem_base_diaria():
     at.run()
 
     assert [e.value for e in at.exception] == []
-    assert [t.value for t in at.title] == ["Produção do dia"]
+    assert "Produção do dia" in " ".join(m.value for m in at.markdown)
     assert any("Carregue" in info.value for info in at.info)
 
 
