@@ -12,12 +12,22 @@ import streamlit as st
 
 from components.componentes import aplicar_estilo_totale, injetar_style_css
 from components.sidebar import render_sidebar_theme_selector
+from services import sincronizacao
 from services.sincronizacao import (
     fonte_base_sincronizada,
-    sincronizacao_configurada,
     sincronizar_base_master,
     ultimo_erro_sincronizacao,
     verificar_auto_refresh,
+)
+
+# Tolerante a checkout parcialmente atualizado (services/sincronizacao.py
+# anterior a esta função, ex.: cópia local desatualizada): sem o helper,
+# considera configurada apenas a URL direta — atualize o clone para liberar
+# também a fonte Google Drive.
+sincronizacao_configurada = getattr(
+    sincronizacao,
+    "sincronizacao_configurada",
+    lambda: bool(sincronizacao.url_planilha_master()),
 )
 
 st.set_page_config(
