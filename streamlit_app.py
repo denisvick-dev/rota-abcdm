@@ -1,80 +1,54 @@
-"""Home do Painel ABCDM (multipage nativa, base operacional do Monitoria).
+"""Home do Painel ABCDM (multipage nativa).
 
-O entrypoint mostra o status da sincronização automática da planilha master
-(``services.sincronizacao``) e atalhos para as páginas em ``pages/``
-(navegação automática do Streamlit). As páginas de dados obtêm a base do
-upload manual da sidebar ou da sincronização/cache.
+Shell em components.layout. Mostra o status da sincronização automática da
+planilha master (services.sincronizacao) e atalhos para as páginas em
+pages/ (navegação automática do Streamlit). As páginas de dados obtêm a
+base do upload manual da sidebar ou da sincronização/cache.
 """
 
 from __future__ import annotations
 
 import streamlit as st
 
-from components.componentes import (
-    aplicar_estilo_totale,
-    injetar_style_css,
-    render_cabecalho_pagina,
-)
-from components.sidebar import render_sidebar_theme_selector
-from services import sincronizacao
+from components.layout import Pagina, cartao_pagina, iniciar_pagina
+from services.atividades import format_integer
 from services.sincronizacao import (
     fonte_base_sincronizada,
+    sincronizacao_configurada,
     sincronizar_base_master,
     ultimo_erro_sincronizacao,
-    verificar_auto_refresh,
 )
 
-# Tolerante a checkout parcialmente atualizado (services/sincronizacao.py
-# anterior a esta função, ex.: cópia local desatualizada): sem o helper,
-# considera configurada apenas a URL direta — atualize o clone para liberar
-# também a fonte Google Drive.
-sincronizacao_configurada = getattr(
-    sincronizacao,
-    "sincronizacao_configurada",
-    lambda: bool(sincronizacao.url_planilha_master()),
-)
-
-st.set_page_config(
-    page_title="Painel ABCDM",
-    page_icon=":material/assignment:",
-    layout="wide",
-    initial_sidebar_state="collapsed",
-)
-injetar_style_css()
-aplicar_estilo_totale(render_sidebar_theme_selector())
-verificar_auto_refresh()
-
-render_cabecalho_pagina(
-    "Painel ABCDM",
-    "Controle integrado da operação ABCDM — atividades, produção do dia "
-    "e diário de bordo.",
+iniciar_pagina(
+    Pagina(
+        "Painel ABCDM",
+        ":material/assignment:",
+        "Controle integrado da operação ABCDM — atividades, produção do dia "
+        "e diário de bordo.",
+        titulo_config="Painel ABCDM",
+        sidebar_recolhida=True,
+    )
 )
 
 df_base = sincronizar_base_master()
 if df_base is not None and not df_base.empty:
     with st.container(border=True):
-        st.markdown(
-            f"""
-            <div style="padding: 8px 6px;">
-                <div style="font-size: 11px; letter-spacing: 0.18em;
-                    text-transform: uppercase; color: #64748B; font-weight: 700;">
-                    Sincronização de base
-                </div>
-                <div style="font-size: 24px; font-weight: 800; color: #012869;
-                    margin-top: 4px;">
-                    Base sincronizada
-                </div>
-                <p style="color: #475569; font-size: 14px; margin: 6px 0 0;">
-                    {len(df_base)} registros carregados ·
-                    fonte: {fonte_base_sincronizada()}
-                </p>
-                <p style="color: #64748B; font-size: 13px; margin: 12px 0 0;">
-                    Painéis prontos — use os cartões abaixo ou o menu lateral.
-                </p>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
+        coluna_status, coluna_acao = st.columns([4, 1], vertical_alignment="center")
+        with coluna_status:
+            st.markdown("**Base sincronizada**")
+            st.caption(
+                f"{format_integer(len(df_base))} registros carregados · "
+                f"fonte: {fonte_base_sincronizada()}"
+            )
+            st.caption("Painéis prontos — use os cartões abaixo ou o menu lateral.")
+        with coluna_acao:
+            if st.button(
+                "Sincronizar agora",
+                icon=":material/sync:",
+                width="stretch",
+            ):
+                sincronizar_base_master(force=True)
+                st.rerun()
 elif sincronizacao_configurada():
     _erro_sync = ultimo_erro_sincronizacao()
     st.warning(
@@ -95,35 +69,25 @@ else:
         "ou faça upload do arquivo nas páginas de dados."
     )
 
-if st.button("Sincronizar agora"):
-    sincronizar_base_master(force=True)
-    st.rerun()
-
 coluna1, coluna2, coluna3 = st.columns(3)
 with coluna1:
-    with st.container(border=True):
-        st.markdown("**Atividades**")
-        st.caption("Ordens de serviço e quebra geral.")
-        st.page_link(
-            "pages/1_Atividades.py",
-            label="Acessar",
-            icon=":material/assignment:",
-        )
+    cartao_pagina(
+        "Atividades",
+        "Ordens de serviço, torre de controle e quebra geral.",
+        "pages/1_Atividades.py",
+        ":material/assignment:",
+    )
 with coluna2:
-    with st.container(border=True):
-        st.markdown("**Produção do dia**")
-        st.caption("Rota, projeção e volumetria.")
-        st.page_link(
-            "pages/2_Produção_do_dia.py",
-            label="Acessar",
-            icon=":material/monitoring:",
-        )
+    cartao_pagina(
+        "Produção do dia",
+        "Rota, projeção e volumetria.",
+        "pages/2_Produção_do_dia.py",
+        ":material/monitoring:",
+    )
 with coluna3:
-    with st.container(border=True):
-        st.markdown("**Diário de Bordo**")
-        st.caption("Status da equipe em campo.")
-        st.page_link(
-            "pages/3_Diário_de_Bordo.py",
-            label="Acessar",
-            icon=":material/event_note:",
-        )
+    cartao_pagina(
+        "Diário de Bordo",
+        "Status da equipe em campo.",
+        "pages/3_Diário_de_Bordo.py",
+        ":material/event_note:",
+    )

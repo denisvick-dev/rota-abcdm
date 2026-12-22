@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 from html import escape
 from pathlib import Path
 from typing import Any, Callable
@@ -22,26 +23,14 @@ from services.volumetria import (
     _vol_parse_number,
 )
 
-PORTAL_FONT_THEMES = {
-    "Moderna e Executiva": {
-        "heading": "Manrope",
-        "body": "Inter",
-        "mono": "JetBrains Mono",
-        "google_fonts": "Manrope:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700",
-    },
-    "Clássica e Limpa": {
-        "heading": "Plus Jakarta Sans",
-        "body": "DM Sans",
-        "mono": "Fira Code",
-        "google_fonts": "Plus+Jakarta+Sans:wght@400;500;600;700;800&family=DM+Sans:wght@400;500;600;700&family=Fira+Code:wght@400;500;600;700",
-    },
-    "Sóbria e Institucional": {
-        "heading": "Montserrat",
-        "body": "Open Sans",
-        "mono": "Roboto Mono",
-        "google_fonts": "Montserrat:wght@400;500;600;700;800&family=Open+Sans:wght@400;500;600;700&family=Roboto+Mono:wght@400;500;600;700",
-    },
-}
+# Tipografia unica corporativa (Manrope / Inter / JetBrains Mono); as
+# variaveis --portal-*-font ficam em style.css.
+GOOGLE_FONTS_URL = (
+    "https://fonts.googleapis.com/css2?"
+    "family=Manrope:wght@400;500;600;700;800"
+    "&family=Inter:wght@400;500;600;700"
+    "&family=JetBrains+Mono:wght@400;500;600;700&display=swap"
+)
 
 
 CHART_ROW_LIMIT = 15
@@ -157,29 +146,27 @@ def _column_style(column: str, value: object, stripe: bool) -> str:
         except (TypeError, ValueError):
             numeric_value = None
 
-    if column in {"OS", "O.S. total", "Total", "Técnicos", "Cidades", "Dias analisados"}:
+    # Colunas numeradas com tom proprio (valor > 0 ganha destaque; 0 esmaece,
+    # exceto improdutivas/avaliadas, tratadas logo abaixo).
+    _TONS_NUMERICOS = {
+        "OS": ("#EEF4FF", "#0B3B8F"), "O.S. total": ("#EEF4FF", "#0B3B8F"),
+        "Total": ("#EEF4FF", "#0B3B8F"), "Técnicos": ("#EEF4FF", "#0B3B8F"),
+        "Cidades": ("#EEF4FF", "#0B3B8F"), "Dias analisados": ("#EEF4FF", "#0B3B8F"),
+        "Concluída": ("#EDF7F2", "#166534"), "O.S. executadas": ("#EDF7F2", "#166534"),
+        "Executadas": ("#EDF7F2", "#166534"), "Executadas/dia": ("#EDF7F2", "#166534"),
+        "Pendente": ("#FFF7ED", "#C2410C"), "O.S. pendentes": ("#FFF7ED", "#C2410C"),
+        "Em rota": ("#EFF6FF", "#1D4ED8"),
+        "Outros": ("#F8FAFC", "#475569"),
+        "Dias de carga alta": ("#FFF1E8", "#C2410C"),
+        "Dias de carga baixa": ("#EEF4FF", "#1D4ED8"),
+        "Tempo médio (min)": ("#FFF7ED", "#9A3412"), "Tempo mediano (min)": ("#FFF7ED", "#9A3412"),
+        "Horas em atendimento": ("#FFF7ED", "#9A3412"), "Tempo médio": ("#FFF7ED", "#9A3412"),
+        "Horas": ("#FFF7ED", "#9A3412"),
+    }
+    if column in _TONS_NUMERICOS:
         if numeric_value is not None and numeric_value > 0:
-            return style("#EEF4FF", "#0B3B8F", 700)
-        return style(base_bg, "#64748B", 500)
-
-    if column in {"Concluída", "O.S. executadas", "Executadas", "Executadas/dia"}:
-        if numeric_value is not None and numeric_value > 0:
-            return style("#EDF7F2", "#166534", 700)
-        return style(base_bg, "#64748B", 500)
-
-    if column in {"Pendente", "O.S. pendentes"}:
-        if numeric_value is not None and numeric_value > 0:
-            return style("#FFF7ED", "#C2410C", 700)
-        return style(base_bg, "#64748B", 500)
-
-    if column in {"Em rota"}:
-        if numeric_value is not None and numeric_value > 0:
-            return style("#EFF6FF", "#1D4ED8", 700)
-        return style(base_bg, "#64748B", 500)
-
-    if column in {"Outros"}:
-        if numeric_value is not None and numeric_value > 0:
-            return style("#F8FAFC", "#475569", 700)
+            bg, fg = _TONS_NUMERICOS[column]
+            return style(bg, fg, 700)
         return style(base_bg, "#64748B", 500)
 
     if column in {"O.S. improdutivas"}:
@@ -212,21 +199,6 @@ def _column_style(column: str, value: object, stripe: bool) -> str:
         if numeric_value < 0.7:
             return style("#EEF4FF", "#1D4ED8", 700)
         return style("#ECFDF5", "#047857", 700)
-
-    if column in {"Dias de carga alta"}:
-        if numeric_value is not None and numeric_value > 0:
-            return style("#FFF1E8", "#C2410C", 700)
-        return style(base_bg, "#64748B", 500)
-
-    if column in {"Dias de carga baixa"}:
-        if numeric_value is not None and numeric_value > 0:
-            return style("#EEF4FF", "#1D4ED8", 700)
-        return style(base_bg, "#64748B", 500)
-
-    if column in {"Tempo médio (min)", "Tempo mediano (min)", "Horas em atendimento", "Tempo médio", "Horas"}:
-        if numeric_value is not None and numeric_value > 0:
-            return style("#FFF7ED", "#9A3412", 600)
-        return style(base_bg, "#64748B", 500)
 
     # Progresso (ProgressColumn) — não pintar o fundo para não brigar com a barra.
     if column == "Conclusão":
@@ -778,551 +750,6 @@ def render_totale_break_card(
     )
 
 
-def aplicar_estilo_totale(font_theme_name: str) -> None:
-    """Aplica identidade TOTALE e a combinação tipográfica escolhida."""
-    font_theme = PORTAL_FONT_THEMES.get(
-        font_theme_name, PORTAL_FONT_THEMES["Moderna e Executiva"]
-    )
-    st.markdown(
-        f"""
-        <style>
-        @import url("https://fonts.googleapis.com/css2?family={font_theme['google_fonts']}&display=swap");
-        :root {{
-            --portal-heading-font: "{font_theme['heading']}";
-            --portal-body-font: "{font_theme['body']}";
-            --portal-mono-font: "{font_theme['mono']}";
-        }}
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
-    st.markdown(
-        """
-        <style>
-        :root {
-            --totale-navy: #012869;
-            --totale-orange: #F37C04;
-            --totale-green: #047857;
-            --totale-red: #B91C1C;
-            --totale-ink: #122033;
-            --totale-muted: #64748B;
-            --totale-border: #E6EDF5;
-            --totale-surface: #FFFFFF;
-            --totale-page: #F3F6FB;
-        }
-        [data-testid="stAppViewContainer"] {
-            background: radial-gradient(circle at 96% 4%, rgba(10,72,170,.09), transparent 27%), var(--totale-page);
-            font-family: var(--portal-body-font), sans-serif;
-            font-size: 17px;
-        }
-        [data-testid="stSidebar"], [data-testid="stWidgetLabel"], button, input, textarea, select {
-            font-family: var(--portal-body-font), sans-serif;
-        }
-        h1, h2, h3, h4, h5, h6 { font-family: var(--portal-heading-font), sans-serif; }
-        [data-testid="stMetricValue"], .totale-kpi-value, .vol-kpi-value, .vol-tile-value,
-        code, pre, kbd { font-family: var(--portal-mono-font), monospace; font-variant-numeric: tabular-nums; }
-        [data-testid="stDataFrame"], [data-testid="stTable"] { font-family: var(--portal-body-font), sans-serif; }
-        [data-testid="stMarkdownContainer"] p, [data-testid="stCaptionContainer"] { font-size: 1.02rem; }
-        [data-testid="stMainBlockContainer"] {
-            padding-top: 1.35rem;
-            padding-bottom: 2rem;
-            max-width: 1560px;
-        }
-        h1, h2, h3 { color: var(--totale-navy); }
-        h1 {
-            position: relative;
-            padding-bottom: .48rem;
-            margin-bottom: .7rem;
-        }
-        h1::after {
-            content: "";
-            position: absolute;
-            left: 0;
-            bottom: 0;
-            width: 72px;
-            height: 4px;
-            border-radius: 999px;
-            background: linear-gradient(90deg, var(--totale-orange), #FBBF24);
-        }
-        h2 { margin-top: 1rem; }
-        [data-testid="stMetric"] {
-            background: var(--totale-surface);
-            border: 1px solid var(--totale-border);
-            border-left: 4px solid var(--totale-orange);
-            border-radius: 12px;
-            padding: 13px 16px;
-            box-shadow: 0 2px 8px rgba(1, 40, 105, .045);
-        }
-        [data-testid="stMetricLabel"] { color: var(--totale-muted); }
-        [data-testid="stMetricValue"] {
-            color: var(--totale-ink);
-            font-variant-numeric: tabular-nums;
-        }
-        h1, h2, h3 { letter-spacing: -.025em; }
-        [data-testid="stTabs"] [role="tablist"] { gap: .15rem; overflow-x: auto; }
-        [data-testid="stTabs"] button[role="tab"] { color: var(--totale-muted); font-weight: 650; white-space: nowrap; }
-        [data-testid="stTabs"] button[role="tab"][aria-selected="true"] { color: var(--totale-navy); }
-        [data-testid="stTabs"] button[role="tab"][aria-selected="true"]::after { background: var(--totale-orange); }
-        [data-testid="stDownloadButton"] button, [data-testid="stFormSubmitButton"] button {
-            border-color: var(--totale-orange);
-            color: var(--totale-navy);
-            font-weight: 650;
-        }
-        [data-testid="stDownloadButton"] button:hover { border-color: var(--totale-navy); color: var(--totale-navy); background: #FFF7ED; }
-        [data-testid="stBaseButton-primary"] {
-            border: 1px solid var(--totale-navy);
-            border-radius: 10px;
-            background: linear-gradient(110deg, #0A48AA, #012869);
-            box-shadow: 0 4px 12px rgba(1, 40, 105, .18);
-            font-weight: 700;
-            transition: transform .15s ease, box-shadow .15s ease, background .15s ease;
-        }
-        [data-testid="stBaseButton-primary"]:hover {
-            background: linear-gradient(110deg, #F37C04, #D95F00);
-            border-color: #D95F00;
-            transform: translateY(-1px);
-            box-shadow: 0 6px 16px rgba(217, 95, 0, .2);
-        }
-        [data-testid="stDataFrame"] { box-shadow: 0 6px 18px rgba(1, 40, 105, .06); }
-        [data-testid="stExpander"] { border-radius: 12px; border-color: var(--totale-border); }
-        [data-testid="stSidebar"] {
-            background: var(--totale-navy);
-            border-right: 1px solid rgba(255,255,255,.12);
-        }
-        [data-testid="stSidebar"] > div:first-child {
-            padding-top: 1.15rem;
-        }
-        [data-testid="stSidebar"] [data-testid="stMarkdownContainer"],
-        [data-testid="stSidebar"] [data-testid="stWidgetLabel"] {
-            color: #FFFFFF;
-        }
-        [data-testid="stSidebar"] [data-testid="stRadio"] label {
-            color: #FFFFFF;
-        }
-        [data-testid="stSidebar"] [data-testid="stRadio"] [role="radiogroup"] {
-            gap: 5px;
-        }
-        [data-testid="stSidebar"] [data-testid="stRadio"] [role="radio"] {
-            border-radius: 9px;
-            padding: 7px 9px;
-        }
-        [data-testid="stSidebar"] [data-testid="stRadio"] [role="radio"]:hover {
-            background: rgba(255,255,255,.08);
-        }
-        [data-testid="stSidebar"] [data-testid="stRadio"] [data-checked="true"] {
-            background: rgba(243,124,4,.18);
-        }
-        [data-testid="stSidebar"] [data-testid="stTextInput"] input,
-        [data-testid="stSidebar"] [data-testid="stMultiSelect"] > div,
-        [data-testid="stSidebar"] [data-testid="stSelectbox"] > div,
-        [data-testid="stSidebar"] [data-testid="stNumberInput"] > div {
-            border-radius: 9px;
-        }
-        [data-testid="stSidebar"] [data-testid="stCaptionContainer"] {
-            color: #CBD5E1;
-        }
-        [data-testid="stDataFrame"] {
-            border: 1px solid var(--totale-border);
-            border-radius: 10px;
-            overflow: hidden;
-        }
-        [data-testid="stProgress"] > div > div > div {
-            background-color: var(--totale-green);
-        }
-        .totale-overview-bar {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            flex-wrap: wrap;
-            gap: 12px;
-            margin: 4px 0 16px;
-            padding: 13px 16px;
-            border: 1px solid #0A48AA;
-            border-radius: 12px;
-            background: linear-gradient(105deg, #012869 0%, #0A48AA 100%);
-            color: #FFFFFF;
-        }
-        .totale-area-summary {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 16px;
-            margin: 4px 0 16px;
-            padding: 11px 18px;
-            border: 1px solid var(--totale-border);
-            border-radius: 12px;
-            background: #FFFFFF;
-            color: var(--totale-ink);
-        }
-        .totale-area-label { color: #475569; font-size: 1rem; }
-        .totale-area-summary strong { font-size: 1.8rem; line-height: 1; }
-        .totale-overview-title {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            font-size: 1.04rem;
-            font-weight: 750;
-            letter-spacing: -.01em;
-        }
-        .totale-overview-icon { color: #FDBA74; font-size: 1.2rem; }
-        .totale-overview-chips { display: flex; flex-wrap: wrap; gap: 8px; }
-        .totale-chip {
-            display: inline-flex;
-            align-items: center;
-            border: 1px solid rgba(255,255,255,.72);
-            border-radius: 999px;
-            background: #FFFFFF;
-            color: var(--totale-navy);
-            padding: 4px 10px;
-            font-size: .85rem;
-            font-weight: 700;
-            white-space: nowrap;
-        }
-        .totale-chip-accent { color: #C2410C; }
-        .totale-kpi-card {
-            position: relative;
-            min-height: 118px;
-            height: 100%;
-            padding: 16px 18px 14px;
-            border: 1px solid var(--totale-border);
-            border-radius: 14px;
-            background: linear-gradient(145deg, #FFFFFF 0%, #F8FAFD 100%);
-            box-shadow: 0 8px 22px rgba(1, 40, 105, .07);
-            overflow: hidden;
-        }
-        .totale-kpi-card::before {
-            content: "";
-            position: absolute;
-            inset: 0 auto 0 0;
-            width: 5px;
-            background: var(--totale-accent, var(--totale-navy));
-        }
-        .totale-kpi-card::after {
-            content: "";
-            position: absolute;
-            width: 74px;
-            height: 74px;
-            right: -34px;
-            top: -38px;
-            border-radius: 999px;
-            background: var(--totale-accent-soft, rgba(10,72,170,.10));
-        }
-        .totale-kpi-label {
-            min-height: 38px;
-            color: var(--totale-muted);
-            font-size: .9rem;
-            line-height: 1.25;
-            font-weight: 750;
-            letter-spacing: .045em;
-            text-transform: uppercase;
-        }
-        .totale-kpi-value {
-            color: var(--totale-ink);
-            font-size: clamp(1.65rem, 2.2vw, 2.15rem);
-            line-height: 1;
-            font-weight: 800;
-            font-variant-numeric: tabular-nums;
-        }
-        .totale-kpi-caption {
-            margin-top: 8px;
-            color: var(--totale-muted);
-            font-size: .88rem;
-            line-height: 1.25;
-        }
-        .totale-kpi-card-accent-navy { --totale-accent: #012869; --totale-accent-soft: rgba(1,40,105,.12); }
-        .totale-kpi-card-accent-orange { --totale-accent: #F37C04; --totale-accent-soft: rgba(243,124,4,.16); }
-        .totale-kpi-card-accent-green { --totale-accent: #047857; --totale-accent-soft: rgba(4,120,87,.14); }
-        .totale-kpi-card-accent-blue { --totale-accent: #0A48AA; --totale-accent-soft: rgba(10,72,170,.14); }
-        .totale-kpi-card-accent-red { --totale-accent: #B91C1C; --totale-accent-soft: rgba(185,28,28,.12); }
-        .totale-break-card {
-            position: relative;
-            height: 100%;
-            min-height: 156px;
-            padding: 17px 18px 15px;
-            overflow: hidden;
-            border: 1px solid var(--totale-border);
-            border-radius: 14px;
-            background: linear-gradient(145deg, #FFFFFF 0%, #F8FAFD 100%);
-            box-shadow: 0 7px 20px rgba(1, 40, 105, .065);
-        }
-        .totale-break-card::before {
-            content: "";
-            position: absolute;
-            inset: 0 0 auto;
-            height: 4px;
-            background: var(--break-accent);
-        }
-        .totale-break-card-accent-orange { --break-accent: #F37C04; --break-soft: rgba(243,124,4,.12); }
-        .totale-break-card-accent-navy { --break-accent: #012869; --break-soft: rgba(1,40,105,.09); }
-        .totale-break-card-accent-blue { --break-accent: #0A48AA; --break-soft: rgba(10,72,170,.10); }
-        .totale-break-card-heading {
-            display: flex;
-            align-items: flex-start;
-            justify-content: space-between;
-            gap: 10px;
-        }
-        .totale-break-card-title {
-            color: var(--totale-navy);
-            font-size: .92rem;
-            line-height: 1.3;
-            font-weight: 700;
-        }
-        .totale-break-card-tag {
-            flex: 0 0 auto;
-            padding: 4px 8px;
-            border-radius: 999px;
-            background: var(--break-soft);
-            color: var(--break-accent);
-            font-size: .74rem;
-            line-height: 1.2;
-            font-weight: 800;
-            letter-spacing: .055em;
-        }
-        .totale-break-card-value {
-            margin: 14px 0 11px;
-            color: var(--totale-ink);
-            font-size: clamp(1.8rem, 2.6vw, 2.35rem);
-            line-height: 1;
-            font-weight: 800;
-            font-variant-numeric: tabular-nums;
-        }
-        .totale-break-card-track {
-            height: 5px;
-            overflow: hidden;
-            border-radius: 999px;
-            background: #E8EEF6;
-        }
-        .totale-break-card-track span {
-            display: block;
-            height: 100%;
-            border-radius: inherit;
-            background: var(--break-accent);
-        }
-        .totale-break-card-caption {
-            display: flex;
-            align-items: baseline;
-            flex-wrap: wrap;
-            gap: 4px;
-            margin-top: 12px;
-            color: var(--totale-muted);
-            font-size: .88rem;
-            line-height: 1.35;
-        }
-        .totale-break-card-caption strong {
-            color: var(--totale-navy);
-            font-weight: 750;
-        }
-        .vol-banner {
-            background: linear-gradient(135deg, #0B4DAF 0%, #012869 62%, #001B45 100%);
-            border-radius: 16px;
-            padding: 14px 22px;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            flex-wrap: wrap;
-            gap: 10px;
-            color: #FFFFFF;
-            box-shadow: 0 14px 30px rgba(2, 20, 60, .22);
-        }
-        .vol-banner-label {
-            display: flex;
-            align-items: center;
-            flex-wrap: wrap;
-            gap: 12px;
-            font-size: .9rem;
-            letter-spacing: .12em;
-            font-weight: 800;
-            color: #BFDBFE;
-            text-transform: uppercase;
-        }
-        .vol-banner-badge {
-            background: #FFFFFF;
-            color: #012869;
-            border-radius: 999px;
-            padding: 6px 20px;
-            font-weight: 800;
-            font-size: .88rem;
-            letter-spacing: .1em;
-        }
-        .vol-banner-meta { color: #DBEAFE; font-weight: 600; font-size: .9rem; }
-        .vol-section {
-            display: flex;
-            align-items: center;
-            flex-wrap: wrap;
-            gap: 12px;
-            margin: 20px 0 0;
-        }
-        .vol-section-title {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            color: #0F2747;
-            font-size: 1.28rem;
-            font-weight: 800;
-        }
-        .vol-badge {
-            border-radius: 999px;
-            padding: 4px 14px;
-            font-size: .76rem;
-            font-weight: 800;
-            letter-spacing: .14em;
-        }
-        .vol-badge-blue { background: #DBEAFE; color: #1D4ED8; }
-        .vol-badge-amber { background: #FEF3C7; color: #B45309; }
-        .vol-caption { margin: 4px 0 10px; color: var(--totale-muted); font-size: .92rem; }
-        .vol-kpi {
-            position: relative;
-            overflow: hidden;
-            border-radius: 16px;
-            padding: 15px 18px 13px;
-            color: #FFFFFF;
-            box-shadow: 0 12px 26px rgba(2, 20, 60, .18);
-        }
-        .vol-kpi::before {
-            content: "";
-            position: absolute;
-            top: 0; left: 0; right: 0;
-            height: 3px;
-            background: var(--vol-edge, #FFFFFF);
-            opacity: .9;
-        }
-        .vol-kpi-label {
-            font-size: .84rem;
-            font-weight: 800;
-            letter-spacing: .13em;
-            text-transform: uppercase;
-            color: rgba(255, 255, 255, .8);
-        }
-        .vol-kpi-value {
-            margin-top: 7px;
-            font-size: clamp(1.7rem, 2.4vw, 2.15rem);
-            line-height: 1.05;
-            font-weight: 800;
-            font-variant-numeric: tabular-nums;
-        }
-        .vol-kpi-caption { margin-top: 6px; font-size: .9rem; color: rgba(255, 255, 255, .75); }
-        .vol-kpi-navy { background: linear-gradient(140deg, #0A48AA 0%, #012869 78%); --vol-edge: #60A5FA; }
-        .vol-kpi-green { background: linear-gradient(140deg, #0E9F6E 0%, #046C4E 80%); --vol-edge: #6EE7B7; }
-        .vol-kpi-slate { background: linear-gradient(140deg, #334155 0%, #0F172A 82%); --vol-edge: #94A3B8; }
-        .vol-kpi-orange { background: linear-gradient(140deg, #C2410C 0%, #7C2D12 82%); --vol-edge: #FDBA74; }
-        .vol-kpi-red { background: linear-gradient(140deg, #DC2626 0%, #7F1D1D 82%); --vol-edge: #FCA5A5; }
-        .vol-kpi-blue { background: linear-gradient(140deg, #2563EB 0%, #1E3A8A 82%); --vol-edge: #93C5FD; }
-        .vol-panel {
-            background: #FFFFFF;
-            border: 1px solid var(--totale-border);
-            border-radius: 18px;
-            overflow: hidden;
-            box-shadow: 0 14px 30px rgba(2, 20, 60, .13);
-        }
-        .vol-panel-header {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 12px;
-            padding: 15px 20px;
-            color: #FFFFFF;
-        }
-        .vol-panel-header-green { background: linear-gradient(135deg, #0E9F6E 0%, #046C4E 85%); }
-        .vol-panel-header-orange { background: linear-gradient(135deg, #D97706 0%, #92400E 85%); }
-        .vol-panel-identity { display: flex; align-items: center; gap: 12px; }
-        .vol-panel-dot {
-            width: 36px; height: 36px;
-            border-radius: 12px;
-            background: rgba(255, 255, 255, .18);
-            display: flex; align-items: center; justify-content: center;
-        }
-        .vol-panel-dot span { width: 14px; height: 14px; border-radius: 50%; display: block; }
-        .vol-panel-tag { font-size: .76rem; letter-spacing: .16em; font-weight: 800; opacity: .85; }
-        .vol-panel-title { margin-top: 3px; font-size: 1.12rem; font-weight: 800; }
-        .vol-panel-count { text-align: right; line-height: 1; }
-        .vol-panel-count-value { font-size: 2.5rem; font-weight: 800; font-variant-numeric: tabular-nums; }
-        .vol-panel-count-label { margin-top: 4px; font-size: .74rem; letter-spacing: .14em; font-weight: 700; opacity: .85; }
-        .vol-panel-body {
-            display: grid;
-            grid-template-columns: repeat(3, minmax(0, 1fr));
-            gap: 10px;
-            padding: 13px;
-            background: #F8FAFF;
-        }
-        .vol-tile {
-            background: #FFFFFF;
-            border: 1px solid var(--totale-border);
-            border-radius: 12px;
-            padding: 10px 10px 9px;
-            text-align: center;
-        }
-        .vol-tile-label {
-            font-size: .72rem;
-            font-weight: 800;
-            letter-spacing: .09em;
-            color: var(--totale-muted);
-            text-transform: uppercase;
-        }
-        .vol-tile-value {
-            margin-top: 4px;
-            font-size: 1.22rem;
-            font-weight: 800;
-            color: #0F2747;
-            font-variant-numeric: tabular-nums;
-        }
-        .vol-tile-value-green { color: #047857; }
-        .vol-tile-value-orange { color: #C2410C; }
-        .vol-tile-caption { margin-top: 3px; font-size: .82rem; color: #94A3B8; }
-        .vol-panel-foot {
-            display: flex;
-            align-items: center;
-            gap: 12px;
-            padding: 11px 16px 14px;
-            background: #FFFFFF;
-            border-top: 1px solid #F1F5F9;
-        }
-        .vol-foot-status { display: flex; align-items: center; gap: 6px; font-size: .86rem; font-weight: 800; white-space: nowrap; }
-        .vol-foot-status-amber { color: #B45309; }
-        .vol-foot-status-green { color: #047857; }
-        .vol-foot-track { flex: 1; height: 8px; border-radius: 999px; background: #E2E8F0; overflow: hidden; }
-        .vol-foot-track span { display: block; height: 100%; border-radius: inherit; }
-        .vol-foot-gap { font-size: .9rem; color: var(--totale-muted); white-space: nowrap; }
-        .vol-diff {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            flex-wrap: wrap;
-            gap: 10px 18px;
-            margin-top: 12px;
-            padding: 13px 20px;
-            background: #FFFFFF;
-            border: 1px solid var(--totale-border);
-            border-radius: 14px;
-        }
-        .vol-diff-group { display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px; }
-        .vol-diff-label { font-size: .8rem; font-weight: 800; letter-spacing: .14em; color: var(--totale-muted); }
-        .vol-diff-value { font-size: 1.08rem; font-weight: 800; color: #0F2747; }
-        .vol-diff-note { font-size: .86rem; color: var(--totale-muted); }
-        .vol-table-banner {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            margin-bottom: 10px;
-            padding: 12px 18px;
-            border-radius: 14px;
-            color: #FFFFFF;
-            background: linear-gradient(135deg, #0B4DAF 0%, #012869 66%, #001B45 100%);
-            font-size: .95rem;
-            font-weight: 800;
-            letter-spacing: .07em;
-            box-shadow: 0 10px 24px rgba(2, 20, 60, .18);
-        }
-        @media (max-width: 700px) {
-            .vol-panel-body { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-            [data-testid="stMainBlockContainer"] { padding: .8rem .75rem 1.5rem; }
-            .totale-overview-bar { align-items: flex-start; }
-        }
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
-
-
 def render_totale_overview_bar(
     technicians: int,
     projected_average: float,
@@ -1352,14 +779,24 @@ def render_totale_overview_bar(
     )
 
 
-def injetar_style_css() -> None:
-    """Carrega o ``style.css`` da raiz (base visual do Monitoria) na página."""
+@lru_cache(maxsize=1)
+def _ler_style_css() -> str:
     caminho = Path(__file__).resolve().parent.parent / "style.css"
-    if caminho.is_file():
-        st.markdown(
-            f"<style>{caminho.read_text(encoding='utf-8')}</style>",
-            unsafe_allow_html=True,
-        )
+    return caminho.read_text(encoding="utf-8") if caminho.is_file() else ""
+
+
+def injetar_style_css() -> None:
+    """Carrega fontes corporativas + ``style.css`` (design system unico)."""
+    st.markdown(
+        f'<link rel="preconnect" href="https://fonts.googleapis.com">'
+        f'<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
+        f'<link href="{GOOGLE_FONTS_URL}" rel="stylesheet">',
+        unsafe_allow_html=True,
+    )
+    css = _ler_style_css()
+    if css:
+        st.markdown(f"<style>{css}</style>", unsafe_allow_html=True)
+
 
 def render_cabecalho_pagina(
     titulo: str,

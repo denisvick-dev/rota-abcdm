@@ -10,10 +10,11 @@ from gspread.exceptions import WorksheetNotFound
 from gspread_dataframe import set_with_dataframe
 from gspread_formatting.dataframe import format_with_dataframe
 
-from components.componentes import render_cabecalho_pagina
+from components.layout import download_csv, grade_kpis
 
 FIXED_COLUMNS = ["RE", "Técnico", "Monitor"]
 IDENTITY_COLUMNS = ["Login", *FIXED_COLUMNS]
+
 
 
 SPREADSHEET_URL = (
@@ -35,6 +36,31 @@ ABAS_MESES = [
     "Novembro",
     "Dezembro",
 ]
+
+MESES_ABREVIA = (
+    "jan.", "fev.", "mar.", "abr.", "mai.", "jun.",
+    "jul.", "ago.", "set.", "out.", "nov.", "dez.",
+)
+
+# Esquema de cores por status: (fundo, texto) — grade diaria e resumo.
+STATUS_CORES = {
+    "ATIVO": ("#DCFCE7", "#166534"),
+    "FALTA": ("#FEE2E2", "#B91C1C"),
+    "ATESTADO": ("#FEF3C7", "#B45309"),
+    "FOLGA": ("#DBEAFE", "#1D4ED8"),
+    "TREINAMENTO": ("#EDE9FE", "#6D28D9"),
+    "INOP.": ("#FFE4E6", "#BE123C"),
+    "SUSPENSÃO": ("#F1F5F9", "#475569"),
+    "SUSPENSAO": ("#F1F5F9", "#475569"),
+    "LICENÇA": ("#FFEDD5", "#C2410C"),
+    "LICENCA": ("#FFEDD5", "#C2410C"),
+    "FÉRIAS": ("#CCFBF1", "#0F766E"),
+    "FERIAS": ("#CCFBF1", "#0F766E"),
+}
+
+ANO_INICIAL, ANO_FINAL = 2026, 2027
+PERIODOS = [(ANO_INICIAL, 12)] + [(ANO_FINAL, mes) for mes in range(1, 13)]
+NOMES_PERIODOS = [f"{ABAS_MESES[mes - 1]} {ano}" for ano, mes in PERIODOS]
 
 STATUS_OPCOES = [
     "",
@@ -126,10 +152,7 @@ def salvar_planilha(nome_aba: str, df_atualizado: pd.DataFrame) -> None:
 
 def criar_template_mensal(ano: int, mes: int, equipe: pd.DataFrame) -> pd.DataFrame:
     dias = calendar.monthrange(ano, mes)[1]
-    mes_abrev = (
-        "jan.", "fev.", "mar.", "abr.", "mai.", "jun.",
-        "jul.", "ago.", "set.", "out.", "nov.", "dez.",
-    )[mes - 1]
+    mes_abrev = MESES_ABREVIA[mes - 1]
     colunas_dias = [f"{dia}/{mes_abrev}" for dia in range(1, dias + 1)]
     colunas_equipe = [column for column in IDENTITY_COLUMNS if column in equipe.columns]
     template = equipe[colunas_equipe].copy()
@@ -226,23 +249,11 @@ def abrir_popup_edicao(aba, df_completo, re_tec, nome_tec, monitor_tec, dia_col,
 
 # --- ESTILO VISUAL DAS CÉLULAS ---
 def colorir_status(val):
-    cores = {
-        "ATIVO": "background-color: #DCFCE7; color: #166534; font-weight: 700; text-align: center;",
-        "FALTA": "background-color: #FEE2E2; color: #B91C1C; font-weight: 700; text-align: center;",
-        "ATESTADO": "background-color: #FEF3C7; color: #B45309; font-weight: 700; text-align: center;",
-        "FOLGA": "background-color: #DBEAFE; color: #1D4ED8; font-weight: 700; text-align: center;",
-        "TREINAMENTO": "background-color: #EDE9FE; color: #6D28D9; font-weight: 700; text-align: center;",
-        "INOP.": "background-color: #FFE4E6; color: #BE123C; font-weight: 700; text-align: center;",
-        "SUSPENSÃO": "background-color: #F1F5F9; color: #475569; font-weight: 700; text-align: center;",
-        "SUSPENSAO": "background-color: #F1F5F9; color: #475569; font-weight: 700; text-align: center;",
-        "LICENÇA": "background-color: #FFEDD5; color: #C2410C; font-weight: 700; text-align: center;",
-        "LICENCA": "background-color: #FFEDD5; color: #C2410C; font-weight: 700; text-align: center;",
-        "FÉRIAS": "background-color: #CCFBF1; color: #0F766E; font-weight: 700; text-align: center;",
-        "FERIAS": "background-color: #CCFBF1; color: #0F766E; font-weight: 700; text-align: center;",
-        "": "background-color: #FFFFFF; color: #CBD5E1; text-align: center;",
-    }
     status = str(val).strip().upper()
-    return cores.get(status, "background-color: #F8FAFC; color: #334155; text-align: center;")
+    if status == "":
+        return "background-color: #FFFFFF; color: #CBD5E1; text-align: center;"
+    bg, fg = STATUS_CORES.get(status, ("#F8FAFC", "#334155"))
+    return f"background-color: {bg}; color: {fg}; font-weight: 700; text-align: center;"
 
 
 def abreviar_status(val):
@@ -250,81 +261,73 @@ def abreviar_status(val):
     return STATUS_SIGLAS.get(status.upper(), status)
 
 
-def render_diario_bordo_page() -> None:
-    st.markdown(
-        """
-        <style>
-        [data-testid="stMetric"] {
-            background: #f8fafc;
-            border: 1px solid #d7e1ee;
-            border-radius: 12px;
-            padding: 12px 14px;
-        }
-        [data-testid="stDataFrame"] {
-            border: 1px solid #d7e1ee;
-            border-radius: 12px;
-            overflow: hidden;
-        }
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
+def _indice_periodo_atual(hoje: date) -> int:
+    """Indice da aba do mes corrente em NOMES_PERIODOS (padrao: dezembro/2026)."""
+    if hoje.year == ANO_FINAL and ANO_INICIAL <= hoje.year <= ANO_FINAL:
+        return hoje.month
+    return 0
 
 
-
-    ANO_INICIAL = 2026
-    ANO_FINAL = 2027
-    PERIODO_MENSAL = [(ANO_INICIAL, 12)] + [
-        (ANO_FINAL, mes) for mes in range(1, 13)
-    ]
-    NOME_ABAS_PERIODO = [
-        f"{ABAS_MESES[mes - 1]} {ano}"
-        for ano, mes in PERIODO_MENSAL
-    ]
-
-
-
-    render_cabecalho_pagina(
-        "Diário de Bordo",
-        "Lançamento de status da equipe — clique na célula para editar.",
-    )
+def _carregar_aba(aba_selecionada: str, ano: int, mes: int) -> pd.DataFrame:
+    """Carrega a aba; se nao existir, cria a partir da equipe cadastrada."""
+    try:
+        return carregar_planilha(aba_selecionada)
+    except WorksheetNotFound:
+        pass
+    try:
+        df = criar_aba_mensal(ano, mes)
+        st.success(f"Aba '{aba_selecionada}' criada com a equipe cadastrada.")
+        return df
+    except Exception as create_exc:  # noqa: BLE001 - erro exibido ao usuario
+        st.error(f"Não foi possível criar a aba '{aba_selecionada}': {create_exc}")
+        st.stop()
 
 
-    # --- BARRA LATERAL ---
+def _aplicar_lote(
+    df_original: pd.DataFrame,
+    aba_selecionada: str,
+    filtro_monitor: list[str],
+    dia_lote: str,
+    sobrescrever: bool,
+    status_lote: str,
+) -> None:
+    """Lanca um status para o time filtrado (vazios ou todos, conforme flag)."""
+    try:
+        df_temp = df_original.copy()
+        cond_monitor = df_temp["Monitor"].isin(filtro_monitor)
+        if sobrescrever:
+            mascara = cond_monitor
+        else:
+            cond_vazio = df_temp[dia_lote].astype(str).str.strip() == ""
+            mascara = cond_monitor & cond_vazio
+        total = int(mascara.sum())
+        if total == 0:
+            st.warning("Nenhum técnico atende às condições selecionadas.")
+            return
+        df_temp.loc[mascara, dia_lote] = status_lote
+        salvar_planilha(aba_selecionada, df_temp)
+        st.success(f"Status {status_lote} lançado para {total} técnico(s) em '{dia_lote}'.")
+        st.rerun()
+    except Exception as exc:  # noqa: BLE001 - erro exibido ao usuario
+        st.error(f"Não foi possível aplicar o status em lote: {exc}")
+
+
+def _barra_lateral() -> dict:
+    """Controles da sidebar: periodo, filtros, lote e manutencao das abas."""
+    estado: dict = {}
     with st.sidebar:
         st.subheader("Período e equipe")
-        hoje = date.today()
-        indice_atual = 0
-        if ANO_INICIAL <= hoje.year <= ANO_FINAL:
-            if hoje.year == ANO_INICIAL and hoje.month == 12:
-                indice_atual = 0
-            elif hoje.year == ANO_FINAL:
-                indice_atual = hoje.month
-
         aba_selecionada = st.selectbox(
             "Mês e ano",
-            NOME_ABAS_PERIODO,
-            index=indice_atual,
+            NOMES_PERIODOS,
+            index=_indice_periodo_atual(date.today()),
         )
         ano_selecionado = int(aba_selecionada.rsplit(" ", 1)[1])
         mes_selecionado = ABAS_MESES.index(aba_selecionada.rsplit(" ", 1)[0]) + 1
 
-        try:
-            df_original = carregar_planilha(aba_selecionada)
-        except WorksheetNotFound:
-            try:
-                df_original = criar_aba_mensal(ano_selecionado, mes_selecionado)
-                st.success(f"Aba '{aba_selecionada}' criada com a equipe cadastrada.")
-            except Exception as create_exc:
-                st.error(f"Não foi possível criar a aba '{aba_selecionada}': {create_exc}")
-                st.stop()
-
-        colunas_fixas = [
-            column for column in df_original.columns if column in IDENTITY_COLUMNS
-        ]
-        colunas_dias = [
-            column for column in df_original.columns if column not in IDENTITY_COLUMNS
-        ]
+        df_original = _carregar_aba(aba_selecionada, ano_selecionado, mes_selecionado)
+        colunas_fixas = [c for c in df_original.columns if c in IDENTITY_COLUMNS]
+        colunas_dias = [c for c in df_original.columns if c not in IDENTITY_COLUMNS]
 
         monitores = sorted(
             monitor
@@ -336,283 +339,285 @@ def render_diario_bordo_page() -> None:
 
         st.divider()
         st.subheader("Lançamento rápido")
-        idx_hoje = 0
-        if colunas_dias:
-            meses_abrev = [
-                "jan.", "fev.", "mar.", "abr.", "mai.", "jun.",
-                "jul.", "ago.", "set.", "out.", "nov.", "dez.",
-            ]
-            hoje = date.today()
-            dia_padrao = (
-                hoje.day
-                if (ano_selecionado, mes_selecionado) == (hoje.year, hoje.month)
-                else 1
-            )
-            dia_label = f"{dia_padrao}/{meses_abrev[mes_selecionado - 1]}"
-            idx_hoje = colunas_dias.index(dia_label) if dia_label in colunas_dias else 0
+        hoje = date.today()
+        dia_padrao = (
+            hoje.day
+            if (ano_selecionado, mes_selecionado) == (hoje.year, hoje.month)
+            else 1
+        )
+        dia_label = f"{dia_padrao}/{MESES_ABREVIA[mes_selecionado - 1]}"
+        indice_dia = (
+            colunas_dias.index(dia_label) if dia_label in colunas_dias else 0
+        )
 
-            dia_lote = st.selectbox("Data para Preencher", colunas_dias, index=idx_hoje)
+        if colunas_dias:
+            dia_lote = st.selectbox("Data para Preencher", colunas_dias, index=indice_dia)
             sobrescrever = st.checkbox("Sobrescrever status já preenchidos", value=False)
             status_lote = st.selectbox("Status em lote", STATUS_OPCOES[1:])
-
             if st.button("Aplicar status ao time filtrado", icon=":material/bolt:", width="stretch"):
-                try:
-                    df_temp = df_original.copy()
-                    cond_mon = df_temp["Monitor"].isin(filtro_monitor)
-                    if sobrescrever:
-                        mascara = cond_mon
-                    else:
-                        cond_vazio = df_temp[dia_lote].astype(str).str.strip() == ""
-                        mascara = cond_mon & cond_vazio
-
-                    total = int(mascara.sum())
-                    if total == 0:
-                        st.warning("Nenhum técnico atende às condições selecionadas.")
-                    else:
-                        df_temp.loc[mascara, dia_lote] = status_lote
-                        salvar_planilha(aba_selecionada, df_temp)
-                        st.success(
-                            f"Status {status_lote} lançado para {total} técnico(s) em '{dia_lote}'."
-                        )
-                        st.rerun()
-                except Exception as exc:
-                    st.error(f"Não foi possível aplicar o status em lote: {exc}")
+                _aplicar_lote(
+                    df_original, aba_selecionada, filtro_monitor,
+                    dia_lote, sobrescrever, status_lote,
+                )
 
         st.divider()
         if st.button("Recarregar da planilha", icon=":material/refresh:", width="stretch"):
             st.rerun()
 
         if st.button("Criar abas de dezembro/2026 a dezembro/2027", width="stretch"):
-            criadas = 0
-            existentes = 0
-            try:
-                for ano, mes in PERIODO_MENSAL:
-                    nome_aba = f"{ABAS_MESES[mes - 1]} {ano}"
-                    try:
-                        carregar_planilha(nome_aba)
-                        existentes += 1
-                        continue
-                    except WorksheetNotFound:
-                        criar_aba_mensal(ano, mes)
-                    criadas += 1
-                st.success(
-                    f"{criadas} aba(s) criada(s); {existentes} já existia(m)."
-                )
-                st.rerun()
-            except Exception as create_exc:
-                st.error(f"Não foi possível criar todas as abas: {create_exc}")
+            _criar_todas_as_abas()
 
-    # --- FILTRAGEM ---
-    df_filtrado = df_original[df_original["Monitor"].isin(filtro_monitor)].reset_index(drop=True)
-    if busca_tec:
-        termo = busca_tec.strip().upper()
+    estado.update(
+        aba_selecionada=aba_selecionada,
+        df_original=df_original,
+        colunas_fixas=colunas_fixas,
+        colunas_dias=colunas_dias,
+        filtro_monitor=filtro_monitor,
+        busca_tec=busca_tec,
+        indice_dia=indice_dia if colunas_dias else 0,
+    )
+    return estado
+
+
+def _criar_todas_as_abas() -> None:
+    criadas = 0
+    existentes = 0
+    try:
+        for ano, mes in PERIODOS:
+            nome_aba = f"{ABAS_MESES[mes - 1]} {ano}"
+            try:
+                carregar_planilha(nome_aba)
+                existentes += 1
+                continue
+            except WorksheetNotFound:
+                criar_aba_mensal(ano, mes)
+            criadas += 1
+        st.success(f"{criadas} aba(s) criada(s); {existentes} já existia(m).")
+        st.rerun()
+    except Exception as create_exc:  # noqa: BLE001 - erro exibido ao usuario
+        st.error(f"Não foi possível criar todas as abas: {create_exc}")
+
+
+def _filtrar(df_original: pd.DataFrame, estado: dict) -> pd.DataFrame:
+    df_filtrado = df_original[df_original["Monitor"].isin(estado["filtro_monitor"])].reset_index(drop=True)
+    if estado["busca_tec"]:
+        termo = estado["busca_tec"].strip().upper()
         df_filtrado = df_filtrado[
             df_filtrado["Técnico"].str.upper().str.contains(termo, regex=False, na=False)
             | df_filtrado["RE"].str.upper().str.contains(termo, regex=False, na=False)
         ].reset_index(drop=True)
+    return df_filtrado
+
+
+def _indicadores_dia(df_filtrado: pd.DataFrame, colunas_dias: list[str], indice_dia: int) -> None:
+    if not colunas_dias:
+        return
+    dia_ref = st.selectbox("Dia de Referência para Indicadores", colunas_dias, index=indice_dia)
+    contagem = df_filtrado[dia_ref].astype(str).str.strip().value_counts()
+    preenchidos = int(contagem.sum() - contagem.get("", 0))
+    total_tecnicos = len(df_filtrado)
+    percentual = round((preenchidos / total_tecnicos * 100), 1) if total_tecnicos else 0
+
+    grade_kpis(
+        [
+            (f"Ativos ({dia_ref})", str(int(contagem.get("ATIVO", 0))), "green"),
+            (f"Faltas ({dia_ref})", str(int(contagem.get("FALTA", 0))), "red"),
+            (f"Atestados ({dia_ref})", str(int(contagem.get("ATESTADO", 0))), "orange"),
+            (
+                f"Folga / Trein. ({dia_ref})",
+                str(int(contagem.get("FOLGA", 0) + contagem.get("TREINAMENTO", 0))),
+                "blue",
+            ),
+            (f"Inop. ({dia_ref})", str(int(contagem.get("INOP.", 0))), "navy"),
+            ("Preenchimento", f"{percentual:.1f}%", "navy"),
+        ]
+    )
+    st.progress(percentual / 100 if percentual else 0.0)
+
+
+def _grade_diaria(estado: dict, df_filtrado: pd.DataFrame) -> None:
+    st.info(
+        "Clique diretamente em qualquer célula de data para abrir o pop-up de preenchimento.",
+        icon=":material/touch_app:",
+    )
+    colunas_dias = estado["colunas_dias"]
+    colunas_fixas = estado["colunas_fixas"]
+    df_exibicao = df_filtrado.copy()
+    subset_dias = pd.IndexSlice[:, colunas_dias]
+    subset_fixas = pd.IndexSlice[:, [c for c in colunas_fixas if c in df_exibicao.columns]]
+    estilizador = (
+        df_exibicao.style
+        .map(colorir_status, subset=subset_dias)
+        .format(abreviar_status, subset=subset_dias)
+        .set_table_styles(
+            [
+                {
+                    "selector": "th",
+                    "props": [
+                        ("background-color", "#012869"),
+                        ("color", "#FFFFFF"),
+                        ("font-weight", "700"),
+                        ("border-bottom", "3px solid #F37C04"),
+                        ("padding", "8px 10px"),
+                        ("text-align", "center"),
+                    ],
+                },
+                {
+                    "selector": "td",
+                    "props": [
+                        ("border-bottom", "1px solid #E6EDF5"),
+                        ("padding", "6px 10px"),
+                    ],
+                },
+            ],
+            overwrite=False,
+        )
+    )
+    if colunas_fixas:
+        estilizador = estilizador.set_properties(
+            subset=subset_fixas,
+            **{"background-color": "#F8FAFF", "color": "#0F2747", "font-weight": "600"},
+        )
+
+    evento = st.dataframe(
+        estilizador,
+        hide_index=True,
+        height=560,
+        on_select="rerun",
+        selection_mode="single-cell",
+        key=f"tabela_clique_{estado['aba_selecionada']}",
+        alt=f"Grade diária de lançamentos da equipe em {estado['aba_selecionada']}",
+    )
+
+    celulas_selecionadas = evento.selection.cells
+    if not celulas_selecionadas:
+        return
+    linha_idx, coluna_selecionada = celulas_selecionadas[0]
+    coluna_nome = encontrar_nome_coluna(df_filtrado, colunas_dias, coluna_selecionada)
+    if coluna_nome is None:
+        st.toast("Selecione uma coluna de data (ex: 1/dez., 2/dez.) para editar o status.", icon="ℹ️")
+        return
+    if linha_idx >= len(df_filtrado):
+        st.toast("Seleção fora do intervalo atual.", icon="⚠️")
+        st.stop()
+    registro = df_filtrado.iloc[linha_idx]
+    abrir_popup_edicao(
+        aba=estado["aba_selecionada"],
+        df_completo=estado["df_original"],
+        re_tec=registro["RE"],
+        nome_tec=registro["Técnico"],
+        monitor_tec=registro["Monitor"],
+        dia_col=coluna_nome,
+        status_atual=registro[coluna_nome],
+    )
+
+
+def _resumo_por_tecnico(estado: dict, df_filtrado: pd.DataFrame) -> None:
+    colunas_fixas = estado["colunas_fixas"]
+    colunas_dias = estado["colunas_dias"]
+    aba_selecionada = estado["aba_selecionada"]
+    df_longo = df_filtrado.melt(
+        id_vars=colunas_fixas,
+        value_vars=colunas_dias,
+        var_name="Dia",
+        value_name="Status",
+    )
+    df_longo["Status"] = df_longo["Status"].fillna("").astype(str).str.strip()
+    df_longo = df_longo[df_longo["Status"] != ""]
+    if df_longo.empty:
+        st.info("Nenhum status preenchido nesta aba.")
+        return
+
+    resumo = (
+        df_longo.pivot_table(
+            index=colunas_fixas,
+            columns="Status",
+            values="Dia",
+            aggfunc="count",
+            fill_value=0,
+        )
+        .reset_index()
+    )
+    for status in STATUS_OPCOES[1:]:
+        if status not in resumo.columns:
+            resumo[status] = 0
+    resumo["Total lançado"] = resumo[[s for s in STATUS_OPCOES[1:] if s in resumo]].sum(axis=1)
+
+    styled_resumo = resumo.style.set_table_styles(
+        [
+            {
+                "selector": "th",
+                "props": [
+                    ("background-color", "#012869"),
+                    ("color", "#FFFFFF"),
+                    ("font-weight", "700"),
+                    ("border-bottom", "3px solid #F37C04"),
+                    ("padding", "8px 10px"),
+                ],
+            },
+            {
+                "selector": "td",
+                "props": [("border-bottom", "1px solid #E6EDF5"), ("padding", "7px 10px")],
+            },
+        ],
+        overwrite=False,
+    )
+    for status in STATUS_OPCOES[1:]:
+        if status in resumo.columns:
+            bg, fg = STATUS_CORES[status]
+            styled_resumo = styled_resumo.set_properties(
+                subset=pd.IndexSlice[:, [status]],
+                **{
+                    "background-color": bg,
+                    "color": fg,
+                    "font-weight": "700",
+                    "text-align": "center",
+                },
+            )
+    if "Total lançado" in resumo.columns:
+        styled_resumo = styled_resumo.set_properties(
+            subset=pd.IndexSlice[:, ["Total lançado"]],
+            **{
+                "background-color": "#EEF4FF",
+                "color": "#012869",
+                "font-weight": "800",
+                "text-align": "center",
+            },
+        )
+    fixed_present = [c for c in colunas_fixas if c in resumo.columns]
+    if fixed_present:
+        styled_resumo = styled_resumo.set_properties(
+            subset=pd.IndexSlice[:, fixed_present],
+            **{"background-color": "#F8FAFF", "color": "#0F2747", "font-weight": "600"},
+        )
+    st.dataframe(
+        styled_resumo,
+        hide_index=True,
+        alt=f"Resumo dos status lançados por técnico em {aba_selecionada}",
+    )
+    download_csv(
+        "Baixar resumo em CSV",
+        resumo,
+        f"resumo_diario_bordo_{aba_selecionada.lower()}.csv",
+    )
+
+
+def render_diario_bordo_page() -> None:
+    """Diário de Bordo: indicadores do dia + Resumo/Detalhe (grade clicável)."""
+    estado = _barra_lateral()
+    df_filtrado = _filtrar(estado["df_original"], estado)
 
     st.caption(f"{len(df_filtrado)} técnico(s) exibido(s)")
+    _indicadores_dia(df_filtrado, estado["colunas_dias"], estado["indice_dia"])
 
-    # --- INDICADORES DO DIA ---
-    if colunas_dias:
-        dia_ref = st.selectbox("Dia de Referência para Indicadores", colunas_dias, index=idx_hoje)
-        contagem = df_filtrado[dia_ref].astype(str).str.strip().value_counts()
-        preenchidos = int(contagem.sum() - contagem.get("", 0))
-        total_tecnicos = len(df_filtrado)
-        percentual = round((preenchidos / total_tecnicos * 100), 1) if total_tecnicos else 0
-
-        c1, c2, c3, c4, c5, c6 = st.columns(6)
-        c1.metric(f"Ativos ({dia_ref})", int(contagem.get("ATIVO", 0)))
-        c2.metric(f"Faltas ({dia_ref})", int(contagem.get("FALTA", 0)))
-        c3.metric(f"Atestados ({dia_ref})", int(contagem.get("ATESTADO", 0)))
-        c4.metric(f"Folga / Trein. ({dia_ref})", int(contagem.get("FOLGA", 0) + contagem.get("TREINAMENTO", 0)))
-        c5.metric(f"Inop. ({dia_ref})", int(contagem.get("INOP.", 0)))
-        c6.metric("Preenchimento", f"{percentual:.1f}%")
-        st.progress(percentual / 100 if percentual else 0.0)
-
-    st.divider()
-
-    # --- ABAS PRINCIPAIS (padrão Resumo + Detalhe) ---
-    # Os indicadores do dia acima ficam sempre visíveis; a aba Resumo traz o
-    # resumo por técnico e a aba Detalhe, a grade diária interativa.
     resumo_tab, detalhe_tab = st.tabs(
         [
             ":material/analytics: Resumo",
             ":material/groups: Detalhe",
         ]
     )
-
     with detalhe_tab:
-        st.info(
-            "Clique diretamente em qualquer célula de data para abrir o pop-up de preenchimento.",
-            icon=":material/touch_app:",
-        )
-
-        df_exibicao = df_filtrado.copy()
-        subset_dias = pd.IndexSlice[:, colunas_dias]
-        subset_fixas = pd.IndexSlice[:, [c for c in colunas_fixas if c in df_exibicao.columns]]
-        estilizador = (
-            df_exibicao.style
-            .map(colorir_status, subset=subset_dias)
-            .format(abreviar_status, subset=subset_dias)
-            .set_table_styles(
-                [
-                    {
-                        "selector": "th",
-                        "props": [
-                            ("background-color", "#012869"),
-                            ("color", "#FFFFFF"),
-                            ("font-weight", "700"),
-                            ("border-bottom", "3px solid #F37C04"),
-                            ("padding", "8px 10px"),
-                            ("font-size", "12px"),
-                            ("text-align", "center"),
-                        ],
-                    },
-                    {
-                        "selector": "td",
-                        "props": [
-                            ("border-bottom", "1px solid #E6EDF5"),
-                            ("border-right", "1px solid #F1F5F9"),
-                            ("padding", "6px 10px"),
-                            ("font-size", "12px"),
-                        ],
-                    },
-                ],
-                overwrite=False,
-            )
-        )
-        if colunas_fixas:
-            estilizador = estilizador.set_properties(
-                subset=subset_fixas,
-                **{
-                    "background-color": "#F8FAFF",
-                    "color": "#0F2747",
-                    "font-weight": "600",
-                },
-            )
-
-        evento = st.dataframe(
-            estilizador,
-            hide_index=True,
-            height=560,
-            on_select="rerun",
-            selection_mode="single-cell",
-            key=f"tabela_clique_{aba_selecionada}",
-            alt=f"Grade diária de lançamentos da equipe em {aba_selecionada}",
-        )
-
-        # Verifica se o usuário clicou em alguma célula
-        celulas_selecionadas = evento.selection.cells
-        if celulas_selecionadas:
-            linha_idx, coluna_selecionada = celulas_selecionadas[0]
-            coluna_nome = encontrar_nome_coluna(
-                df_filtrado,
-                colunas_dias,
-                coluna_selecionada,
-            )
-
-            if coluna_nome is not None:
-                if linha_idx >= len(df_filtrado):
-                    st.toast("Seleção fora do intervalo atual.", icon="⚠️")
-                    st.stop()
-                registro = df_filtrado.iloc[linha_idx]
-                abrir_popup_edicao(
-                    aba=aba_selecionada,
-                    df_completo=df_original,
-                    re_tec=registro["RE"],
-                    nome_tec=registro["Técnico"],
-                    monitor_tec=registro["Monitor"],
-                    dia_col=coluna_nome,
-                    status_atual=registro[coluna_nome],
-                )
-            else:
-                st.toast("Selecione uma coluna de data (ex: 1/dez., 2/dez.) para editar o status.", icon="ℹ️")
-
+        _grade_diaria(estado, df_filtrado)
     with resumo_tab:
-        df_longo = df_filtrado.melt(
-            id_vars=colunas_fixas,
-            value_vars=colunas_dias,
-            var_name="Dia",
-            value_name="Status",
-        )
-        df_longo["Status"] = df_longo["Status"].fillna("").astype(str).str.strip()
-        df_longo = df_longo[df_longo["Status"] != ""]
+        _resumo_por_tecnico(estado, df_filtrado)
 
-        if not df_longo.empty:
-            resumo = (
-                df_longo.pivot_table(
-                    index=colunas_fixas,
-                    columns="Status",
-                    values="Dia",
-                    aggfunc="count",
-                    fill_value=0,
-                )
-                .reset_index()
-            )
-            for status in STATUS_OPCOES[1:]:
-                if status not in resumo.columns:
-                    resumo[status] = 0
-            resumo["Total lançado"] = resumo[[s for s in STATUS_OPCOES[1:] if s in resumo]].sum(axis=1)
-            color_map = {
-                "ATIVO": ("#DCFCE7", "#166534"),
-                "FALTA": ("#FEE2E2", "#B91C1C"),
-                "ATESTADO": ("#FEF3C7", "#B45309"),
-                "FOLGA": ("#DBEAFE", "#1D4ED8"),
-                "TREINAMENTO": ("#EDE9FE", "#6D28D9"),
-                "INOP.": ("#FFE4E6", "#BE123C"),
-            }
-            styled_resumo = resumo.style.set_table_styles(
-                [
-                    {
-                        "selector": "th",
-                        "props": [
-                            ("background-color", "#012869"),
-                            ("color", "#FFFFFF"),
-                            ("font-weight", "700"),
-                            ("border-bottom", "3px solid #F37C04"),
-                            ("padding", "8px 10px"),
-                        ],
-                    },
-                    {
-                        "selector": "td",
-                        "props": [
-                            ("border-bottom", "1px solid #E6EDF5"),
-                            ("padding", "7px 10px"),
-                        ],
-                    },
-                ],
-                overwrite=False,
-            )
-            for status, (bg, fg) in color_map.items():
-                if status in resumo.columns:
-                    styled_resumo = styled_resumo.set_properties(
-                        subset=pd.IndexSlice[:, [status]],
-                        **{"background-color": bg, "color": fg, "font-weight": "700", "text-align": "center"},
-                    )
-            if "Total lançado" in resumo.columns:
-                styled_resumo = styled_resumo.set_properties(
-                    subset=pd.IndexSlice[:, ["Total lançado"]],
-                    **{"background-color": "#EEF4FF", "color": "#012869", "font-weight": "800", "text-align": "center"},
-                )
-            fixed_present = [c for c in colunas_fixas if c in resumo.columns]
-            if fixed_present:
-                styled_resumo = styled_resumo.set_properties(
-                    subset=pd.IndexSlice[:, fixed_present],
-                    **{"background-color": "#F8FAFF", "color": "#0F2747", "font-weight": "600"},
-                )
-            st.dataframe(
-                styled_resumo,
-                hide_index=True,
-                alt=f"Resumo dos status lançados por técnico em {aba_selecionada}",
-            )
-            st.download_button(
-                "Baixar resumo em CSV",
-                data=resumo.to_csv(index=False).encode("utf-8-sig"),
-                file_name=f"resumo_diario_bordo_{aba_selecionada.lower()}.csv",
-                mime="text/csv",
-                icon=":material/download:",
-                width="stretch",
-            )
-        else:
-            st.info("Nenhum status preenchido nesta aba.")

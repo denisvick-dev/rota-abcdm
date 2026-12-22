@@ -1,21 +1,18 @@
-"""Página Diário de Bordo (multipage nativa, base operacional do Monitoria).
+"""Página Diário de Bordo (multipage nativa).
 
 Lançamento de status da equipe na planilha mensal (Google Sheets).
-Sem auto-refresh para não interromper a edição célula a célula.
+Sem upload/auto-refresh para não interromper a edição célula a célula.
 """
 
-import streamlit as st
-
 from app_pages.diario_bordo import render_diario_bordo_page
-from components.componentes import aplicar_estilo_totale, injetar_style_css
-from components.sidebar import tema_tipografia_atual
+from components.layout import Pagina, iniciar_pagina
 
-st.set_page_config(
-    page_title="Diário de Bordo — Painel ABCDM",
-    page_icon=":material/event_note:",
-    layout="wide",
+iniciar_pagina(
+    Pagina(
+        "Diário de Bordo",
+        ":material/event_note:",
+        "Lançamento de status da equipe — clique na célula para editar.",
+    ),
+    auto_refresh=False,
 )
-injetar_style_css()
-aplicar_estilo_totale(tema_tipografia_atual())
-
 render_diario_bordo_page()
