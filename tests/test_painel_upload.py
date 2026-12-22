@@ -62,10 +62,13 @@ def test_readme_nao_documenta_mais_o_robo():
 def test_sidebar_usa_upload_de_arquivo():
     fonte_pagina = ler("pages/1_Atividades.py")
     fonte_sidebar = ler("components/sidebar.py")
+    fonte_layout = ler("components/layout.py")
     assert "def render_upload_sidebar()" in fonte_sidebar
-    assert "obter_contexto_base(render_upload_sidebar())" in fonte_pagina
+    # O shell unico (components.layout) liga upload -> contexto nas paginas.
+    assert "obter_contexto_base(render_upload_sidebar())" in fonte_layout
+    assert "contexto_ou_parar()" in fonte_pagina
     assert 'st.file_uploader(\n            "Arquivo CSV, XLSX ou XLSM"' in fonte_sidebar
-    assert 'st.info("Carregue um arquivo CSV, XLSX ou XLSM pela sidebar para visualizar os dados.")' in fonte_pagina
+    assert "MENSAGEM_SEM_BASE" in fonte_layout
 
 
 def test_diario_de_bordo_integra_navegacao_principal():

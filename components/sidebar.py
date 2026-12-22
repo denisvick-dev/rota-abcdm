@@ -5,7 +5,6 @@ from __future__ import annotations
 import pandas as pd
 import streamlit as st
 
-from components.componentes import PORTAL_FONT_THEMES
 from services.atividades import EMPTY_VALUES, TEAM_FILTERS
 
 
@@ -41,7 +40,7 @@ def render_upload_sidebar():
     """Sidebar das páginas compartilhadas: arquivo de atividades enviado manualmente."""
     with st.sidebar:
         st.subheader("Base de dados", icon=":material/upload_file:")
-        st.caption("O mesmo arquivo é usado nas duas abas.")
+        st.caption("O mesmo arquivo é usado em Atividades e Produção do dia.")
         # Sem restrição de tipos: arquivos sem extensão (ex.: download do
         # Google Drive) são aceitos e o formato é detectado pelo conteúdo
         # em load_activities (CSV/XLSX/XLSM).
@@ -51,24 +50,3 @@ def render_upload_sidebar():
             key="shared_activities_csv",
         )
     return uploaded_file
-
-
-
-
-def render_sidebar_theme_selector() -> str:
-    """Seletor de tipografia do portal; devolve o tema escolhido."""
-    font_theme_name = st.sidebar.selectbox(
-        "Tipografia do portal",
-        list(PORTAL_FONT_THEMES),
-        index=0,
-        key="portal_font_theme",
-        help="Aplica a combinação escolhida a títulos, textos, tabelas e indicadores numéricos.",
-    )
-    return font_theme_name
-
-
-def tema_tipografia_atual() -> str:
-    """Tema de tipografia persistido na sessão (definido na Home)."""
-    return str(
-        st.session_state.get("portal_font_theme") or next(iter(PORTAL_FONT_THEMES))
-    )

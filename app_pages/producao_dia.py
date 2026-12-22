@@ -36,6 +36,7 @@ from components.componentes import (
     render_vol_section_header,
     render_vol_table_banner,
 )
+from components.layout import aviso_fonte
 from services.atividades import (
     break_rate,
     clean_text,
@@ -492,8 +493,7 @@ def render_producao_page(contexto) -> None:
     """Produção do dia: projeção da rota + volumetria nas abas Resumo/Detalhe."""
     uploaded_file = contexto.uploaded_file
     activities = contexto.filtrada
-    contract_column = contexto.contract_column
-    baixa_column = contexto.baixa_column
+    aviso_fonte(contexto)
     resumo_tab, detalhe_tab = st.tabs(
         [
             ":material/analytics: Resumo",
@@ -502,16 +502,12 @@ def render_producao_page(contexto) -> None:
     )
     render_projection_page(
         activities,
-        contract_column,
-        baixa_column,
+        contexto.contract_column,
+        contexto.baixa_column,
         uploaded_file.name,
         resumo_tab=resumo_tab,
         detalhe_tab=detalhe_tab,
     )
-    with resumo_tab:
-        st.divider()
-    with detalhe_tab:
-        st.divider()
     render_volumetria_page(
         uploaded_file, resumo_tab=resumo_tab, detalhe_tab=detalhe_tab
     )

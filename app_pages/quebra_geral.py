@@ -7,12 +7,12 @@ com colunas próprias (``TOTAL DE TAREFAS``, ``Status Contrato``, ``MONITOR``),
 aproveita a base já tratada em ``services/base_diaria.py`` (:func:`prepare_activities`,
 :func:`prepare_dashboard_orders`) e a lista de ativos ``data/base/ativos.csv``.
 
-Nomenclatura da operação (diferente da usada pela torre):
+Nomenclatura da operação (aba Base do Rota ABCDM):
 
-* **O.S. = Contratos**: cada contrato é a coluna ``Contrato`` (1:1 com o
-  ``Número da WO`` na base diária);
-* **Tarefas = O.S.**: cada contrato carrega o seu ``Total de tarefas``, que é o
-  número de O.S. da planilha (colunas ``Número da O.S 1..10``).
+* **Contratos** = valores distintos de ``Contrato*``;
+* **O.S.** = soma da coluna ``Total`` (``Total de tarefas`` nas bases
+  canônicas);
+* **Quebra** = Σ ``Improdutivo`` ÷ Σ ``Total``.
 
 O cálculo da quebra é por **tarefas** (O.S. da planilha) e a classificação de
 cada contrato (executada, não executada ou pendente) segue os códigos de baixa
@@ -36,6 +36,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
+from components.layout import grade_kpis, secao
 from services.atividades import clean_text, format_integer, format_percent, is_present
 
 # Metas de quebra usadas pela página de referência (Painel TOTALE).
@@ -1168,14 +1169,13 @@ def render_quebra_geral(
 ) -> None:
     """Página completa: KPIs, navegação por seções e exportação."""
     base = preparar_base(activities)
-    st.title("Quebra Geral", icon=":material/report_problem:")
-    st.caption(
-        "Super relatório de quebra operacional da base ABCDM, no padrão do Painel TOTALE: "
-        f"matriz executiva, cenários de projeção, causa raiz e fila de backoffice — "
-        f"{NOMENCLATURA_TELA}"
+    secao(
+        "Quebra Geral",
+        "Matriz executiva, cenários de projeção, causa raiz e fila de backoffice "
+        f"— {NOMENCLATURA_TELA}",
     )
     if base.empty:
-        st.info("Não há contratos (Número da WO) preenchidos para analisar a quebra.")
+        st.info("Não há contratos (Contrato*) preenchidos para analisar a quebra.")
         return
 
     executadas = contar(base, base["Status Quebra"].eq("Executada"))
@@ -1203,21 +1203,19 @@ def render_quebra_geral(
         f"unidade: {PESO_TAREFAS} · {FORMULA_QUEBRA}."
     )
 
-    colunas = st.columns(5)
-    cartoes = [
-        ("Tarefas (O.S.) avaliadas", format_integer(avaliadas), "blue"),
-        ("Tarefas (O.S.) não executadas", format_integer(nao_executadas), "orange"),
-        ("Taxa de quebra", format_percent(quebra), "red" if quebra > SLA_QUEBRA_MAXIMA else "green"),
-        ("Tarefas (O.S.) pendentes / em rota", format_integer(pendentes), "navy"),
-        (
-            "Meta de quebra",
-            format_percent(SLA_QUEBRA_MAXIMA),
-            "green" if quebra <= SLA_QUEBRA_MAXIMA else "orange",
-        ),
-    ]
-    for coluna, (rotulo, valor, acento) in zip(colunas, cartoes):
-        with coluna:
-            render_cartao(rotulo, valor, acento)
+    grade_kpis(
+        [
+            ("Tarefas (O.S.) avaliadas", format_integer(avaliadas), "blue"),
+            ("Tarefas (O.S.) não executadas", format_integer(nao_executadas), "orange"),
+            ("Taxa de quebra", format_percent(quebra), "red" if quebra > SLA_QUEBRA_MAXIMA else "green"),
+            ("Tarefas (O.S.) pendentes / em rota", format_integer(pendentes), "navy"),
+            (
+                "Meta de quebra",
+                format_percent(SLA_QUEBRA_MAXIMA),
+                "green" if quebra <= SLA_QUEBRA_MAXIMA else "orange",
+            ),
+        ]
+    )
 
     # Padrão Resumo + Detalhe: a aba Resumo concentra a matriz executiva;
     # a aba Detalhe empilha a análise e a auditoria sem seletor.
@@ -1238,11 +1236,10 @@ def render_quebra_geral(
             st.markdown("**Conferência com a coluna de status da planilha**")
             render_tabela(conferencia, "Status da planilha × classificação da página", colunas_percentuais=())
 
-    st.divider()
-    st.subheader("Exportação", icon=":material/download:")
-    st.caption(
-        "Base classificada por contrato (O.S.), com Total de tarefas (O.S. da planilha), "
-        "segmento, monitor e status de quebra."
+    secao(
+        "Exportação",
+        "Base classificada por contrato, com Total de tarefas (O.S. da planilha), "
+        "segmento, monitor e status de quebra.",
     )
     colunas_export = [
         coluna
@@ -1291,24 +1288,3 @@ def render_quebra_geral(
     )
 
 
-def render_cartao(rotulo: str, valor: str, acento: str) -> None:
-    """Cartão de KPI no padrão TOTALE (mesmo layout usado no restante do painel)."""
-    cores = {
-        "navy": "#012869",
-        "orange": "#F37C04",
-        "green": "#047857",
-        "blue": "#0A48AA",
-        "red": "#B91C1C",
-    }
-    cor = cores.get(acento, cores["navy"])
-    st.markdown(
-        f"""
-        <article style="background:#fff;border:1px solid #E6EDF5;border-left:4px solid {cor};
-                        border-radius:12px;padding:.85rem 1rem;min-height:86px">
-          <div style="color:#64748B;font-size:.72rem;font-weight:700;letter-spacing:.06em;
-                      text-transform:uppercase">{rotulo}</div>
-          <div style="color:{cor};font-size:1.6rem;font-weight:750;line-height:1.9rem">{valor}</div>
-        </article>
-        """,
-        unsafe_allow_html=True,
-    )

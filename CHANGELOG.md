@@ -21,6 +21,15 @@ Todas as mudanças relevantes do portal são registradas aqui. O formato segue
   `planilha_master.google_drive_file_id` cadastrado, a planilha é baixada
   do Drive (`uc?export=download`, fonte prioritária sobre Graph/URL direta;
   a Home indica “Google Drive” na fonte).
+- **Reformulação completa das páginas (refatoração sênior):** shell único
+  em `components/layout.py` (boot da página, upload/sync, KPIs, fonte da
+  base e download CSV padronizados); wrappers de `pages/` e Home enxutos;
+  design system consolidado só em `style.css` (sai o CSS inline de
+  `componentes.py`, tipografia corporativa única sem seletor); Diário de
+  Bordo dividido em helpers (barra lateral, lote, indicadores, grade,
+  resumo); removidos código morto (seletor de tema, `render_cartao`,
+  `_status_bucket`, coordenadas por cidade sem uso, classes CSS legadas)
+  e divisores redundantes entre seções. Regras e métricas inalteradas.
 - **Definições da aba Base nos indicadores:** Contratos = distintos de
   `Contrato*`; O.S. = Σ `Total`; quebra = Σ `Improdutivo` ÷ Σ `Total`
   (Quebra Geral e Volumetria ponderadas, com fallback às contagens

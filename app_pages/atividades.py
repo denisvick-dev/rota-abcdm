@@ -7,6 +7,7 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
+from app_pages.quebra_geral import render_quebra_geral
 from components.componentes import (
     CHART_ROW_LIMIT,
     TOTALE_BLUE,
@@ -32,6 +33,7 @@ from components.graficos import (
     status_chart,
     timing_help,
 )
+from components.layout import aviso_fonte, grade_kpis
 from services.atividades import (
     ASSET_FLAG_COLUMN,
     ASSET_JOIN_COLUMNS,
@@ -61,12 +63,12 @@ from services.atividades import (
 from services.base_diaria import (
     ASSETS_FILE,
     ASSETS_SHEET_URL,
+    BaseDiariaPreparada,
     count_orders,
     count_orders_without_value,
     entity_set,
     find_column,
     load_asset_snapshot,
-    normalize_header,
 )
 from services.volumetria import DEFAULT_DAILY_GOAL
 
@@ -840,15 +842,6 @@ def _safe_pct(numerator: float, denominator: float) -> float:
     return float(numerator) / float(denominator) if denominator else 0.0
 
 
-def _status_bucket(series: pd.Series) -> pd.Series:
-    normalized = series.map(normalize_header)
-    bucket = pd.Series("Outros", index=series.index, dtype="object")
-    bucket = bucket.where(~normalized.str.contains("conclu|execut", regex=True), "Concluída")
-    bucket = bucket.where(~normalized.eq("pendente"), "Pendente")
-    bucket = bucket.where(~normalized.eq("em rota"), "Em rota")
-    return bucket
-
-
 def _technician_goal_frame(activities: pd.DataFrame, goal: int = DEFAULT_DAILY_GOAL) -> pd.DataFrame:
     summary = summarize_by(activities, "Recurso", "Técnico")
     if summary.empty:
@@ -1516,9 +1509,6 @@ def render_activity_list(
     )
 
 
-from app_pages.quebra_geral import render_quebra_geral
-from services.base_diaria import BaseDiariaPreparada
-
 
 def render_atividades_page(contexto: BaseDiariaPreparada) -> None:
     """Página Atividades: KPIs do dia e abas Resumo/Detalhe/Quebra geral."""
@@ -1526,88 +1516,62 @@ def render_atividades_page(contexto: BaseDiariaPreparada) -> None:
     uploaded_file = contexto.uploaded_file
     report_filters = dict(contexto.selecoes_equipe)
 
-    date_values = [
-        value for value in contexto.data["Data"].unique() if value and value.strip()
-    ]
-    date_caption = f" · {', '.join(date_values)}" if date_values else ""
-    st.caption(f"Arquivo: {contexto.source_name}{date_caption}")
+    date_values = aviso_fonte(contexto)
     show_date = len(date_values) > 1
-    if contexto.contract_column:
-        st.caption(f"Contratos vazios removidos: {contexto.contratos_vazios_removidos}")
-    else:
-        st.warning(
-            "O CSV não contém coluna de contrato; "
-            "não foi possível remover contratos vazios."
-        )
-    if not contexto.baixa_column:
-        st.info("Nenhuma coluna de código/baixa foi encontrada no CSV.")
 
     status_values = filtered["Status da Atividade"].str.casefold()
     completed_count = int(status_values.str.contains("conclu", regex=False).sum())
     pending_count = int(status_values.eq("pendente").sum())
     in_route_count = int(status_values.eq("em rota").sum())
-    total_count = len(filtered)
-    work_order_count = count_orders(filtered)
 
-    metric_columns = st.columns(5)
-    card_accents = ["blue", "navy", "green", "orange", "red"]
-    for column, label, value, accent in zip(
-        metric_columns,
-        ["Atividades", "Ordens de serviço (O.S.)", "Concluídas", "Pendentes", "Em rota"],
-        [total_count, work_order_count, completed_count, pending_count, in_route_count],
-        card_accents,
-    ):
-        with column:
-            render_totale_metric_card(
-                label,
-                f"{value:,}".replace(",", "."),
-                accent=accent,
-            )
+    grade_kpis(
+        [
+            ("Atividades", format_integer(len(filtered)), "blue"),
+            ("Ordens de serviço (O.S.)", format_integer(count_orders(filtered)), "navy"),
+            ("Concluídas", format_integer(completed_count), "green"),
+            ("Pendentes", format_integer(pending_count), "orange"),
+            ("Em rota", format_integer(in_route_count), "red"),
+        ]
+    )
 
     if filtered.empty:
         st.info("Nenhuma atividade encontrada com os filtros selecionados.")
-    else:
-        # Padrão Resumo + Detalhe: a aba Resumo concentra os indicadores
-        # principais; as abas de detalhe empilham os painéis sem seletor e a
-        # aba Quebra geral traz o super relatório de quebra da base.
-        resumo_tab, equipe_tab, operacao_tab, quebra_tab = st.tabs(
-            [
-                ":material/analytics: Resumo",
-                ":material/groups: Detalhe — Equipe e cidade",
-                ":material/settings: Detalhe — Operação",
-                ":material/report_problem: Quebra geral",
-            ]
+        return
+
+    # Padrão Resumo + Detalhe: o Resumo concentra os indicadores principais;
+    # os Detalhes empilham os painéis sem seletor e a aba Quebra geral traz
+    # o relatório de quebra da base.
+    resumo_tab, equipe_tab, operacao_tab, quebra_tab = st.tabs(
+        [
+            ":material/analytics: Resumo",
+            ":material/groups: Detalhe — Equipe e cidade",
+            ":material/settings: Detalhe — Operação",
+            ":material/report_problem: Quebra geral",
+        ]
+    )
+    with resumo_tab:
+        render_torre_controle_dia(filtered)
+        render_overview(filtered)
+
+    with equipe_tab:
+        render_produtividade_meta(filtered)
+        render_technicians(filtered)
+        render_capacidade_demanda(filtered)
+        render_team_load(filtered)
+        render_cities(filtered)
+        render_management_summary(filtered, uploaded_file.name, report_filters)
+
+    with operacao_tab:
+        render_break_dashboard(filtered)
+        render_reincidencia_quebras(filtered)
+        render_demand_heatmap(filtered)
+        render_activity_list(
+            filtered, show_date, contexto.contract_column, contexto.baixa_column
         )
-        with resumo_tab:
-            render_torre_controle_dia(filtered)
-            st.divider()
-            render_overview(filtered)
 
-        with equipe_tab:
-            render_produtividade_meta(filtered)
-            st.divider()
-            render_technicians(filtered)
-            st.divider()
-            render_capacidade_demanda(filtered)
-            st.divider()
-            render_team_load(filtered)
-            st.divider()
-            render_cities(filtered)
-            st.divider()
-            render_management_summary(filtered, uploaded_file.name, report_filters)
-
-        with operacao_tab:
-            render_break_dashboard(filtered)
-            st.divider()
-            render_reincidencia_quebras(filtered)
-            st.divider()
-            render_demand_heatmap(filtered)
-            st.divider()
-            render_activity_list(filtered, show_date, contexto.contract_column, contexto.baixa_column)
-
-        with quebra_tab:
-            render_quebra_geral(
-                filtered,
-                contexto.source_name,
-                selected_date=", ".join(sorted(date_values)),
-            )
+    with quebra_tab:
+        render_quebra_geral(
+            filtered,
+            contexto.source_name,
+            selected_date=", ".join(sorted(date_values)),
+        )

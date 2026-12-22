@@ -43,17 +43,14 @@ MISSING_ASSET_VALUE = "—"
 
 EMPTY_VALUES = frozenset({"", "nan", "none", "null", "<na>"})
 
-
 def clean_text(series: pd.Series) -> pd.Series:
     """Normaliza valores textuais: string do pandas, sem espaços nas pontas."""
     return series.astype("string").str.strip()
-
 
 def is_missing(series: pd.Series) -> pd.Series:
     """Verdadeiro para valores vazios ou sentinelas (nan/none/null/<na>)."""
     cleaned = clean_text(series)
     return cleaned.isna() | cleaned.str.casefold().isin(EMPTY_VALUES)
-
 
 def is_present(series: pd.Series) -> pd.Series:
     """Verdadeiro quando há conteúdo útil (não vazio e não sentinela)."""
@@ -66,82 +63,6 @@ MAX_OVERNIGHT_MINUTES = 12 * 60
 _TIME_PATTERN = re.compile(
     r"^\s*(?:\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}\s+)?(\d{1,2}):(\d{2})"
 )
-_STATE_SUFFIX = re.compile(r"\s*[-/]\s*SP\s*$", flags=re.IGNORECASE)
-
-# Centro aproximado das cidades onde a base costuma atuar. Para incluir uma
-# nova cidade, basta acrescentar uma linha com a latitude e a longitude.
-_CITY_COORDINATES = {
-    # ABCDM
-    "Santo André": (-23.6639, -46.5383),
-    "São Bernardo do Campo": (-23.6914, -46.5646),
-    "São Caetano do Sul": (-23.6229, -46.5548),
-    "Diadema": (-23.6859, -46.6208),
-    "Mauá": (-23.6678, -46.4614),
-    # Demais cidades da Grande São Paulo
-    "São Paulo": (-23.5505, -46.6333),
-    "Rio Grande da Serra": (-23.7453, -46.3986),
-    "Ribeirão Pires": (-23.7111, -46.4131),
-    "Osasco": (-23.5325, -46.7917),
-    "Guarulhos": (-23.4543, -46.5337),
-    "Barueri": (-23.5114, -46.8761),
-    "Carapicuíba": (-23.5225, -46.8356),
-    "Cotia": (-23.6039, -46.8389),
-    "Itapevi": (-23.5489, -46.9342),
-    "Jandira": (-23.5275, -46.9022),
-    "Taboão da Serra": (-23.6261, -46.7917),
-    "Embu das Artes": (-23.6494, -46.8525),
-    "Itapecerica da Serra": (-23.7167, -46.8572),
-    "Embu-Guaçu": (-23.8317, -46.8136),
-    "São Lourenço da Serra": (-23.8500, -46.9400),
-    "Vargem Grande Paulista": (-23.6031, -47.0261),
-    "Santana de Parnaíba": (-23.4442, -46.9178),
-    "Cajamar": (-23.3056, -46.8778),
-    "Caieiras": (-23.3642, -46.7406),
-    "Franco da Rocha": (-23.3228, -46.7269),
-    "Francisco Morato": (-23.2817, -46.7450),
-    "Mairiporã": (-23.3186, -46.5867),
-    "Ferraz de Vasconcelos": (-23.5403, -46.3686),
-    "Poá": (-23.5281, -46.3447),
-    "Suzano": (-23.5425, -46.3108),
-    "Mogi das Cruzes": (-23.5228, -46.1883),
-    "Itaquaquecetuba": (-23.4864, -46.3486),
-    "Arujá": (-23.3961, -46.3208),
-    "Santa Isabel": (-23.3156, -46.2214),
-    "Guararema": (-23.4153, -46.0350),
-    "Biritiba Mirim": (-23.5722, -46.0386),
-    "Salesópolis": (-23.5322, -45.8458),
-    "Nazaré Paulista": (-23.1811, -46.3950),
-    "Pirapora do Bom Jesus": (-23.3972, -46.9989),
-    "Jarinu": (-23.1011, -46.7283),
-    "Campo Limpo Paulista": (-23.2064, -46.7844),
-    "Várzea Paulista": (-23.2114, -46.8281),
-    "Jundiaí": (-23.1857, -46.8978),
-    # Baixada Santista e interior
-    "Santos": (-23.9608, -46.3336),
-    "São Vicente": (-23.9631, -46.3919),
-    "Praia Grande": (-24.0058, -46.4028),
-    "Cubatão": (-23.8917, -46.4250),
-    "Campinas": (-22.9099, -47.0626),
-}
-
-
-def normalize_city(name: str) -> str:
-    """Reduz o nome da cidade a uma chave sem acento, caixa alta e pontuação."""
-    without_state = _STATE_SUFFIX.sub("", name.strip())
-    ascii_name = unicodedata.normalize("NFKD", without_state)
-    ascii_name = ascii_name.encode("ascii", "ignore").decode()
-    return re.sub(r"[^A-Z0-9]", "", ascii_name.upper())
-
-
-CITY_COORDINATES = {
-    normalize_city(name): coordinates for name, coordinates in _CITY_COORDINATES.items()
-}
-
-
-def city_coordinates(name: str) -> tuple[float, float] | None:
-    """Latitude e longitude do centro da cidade, ou None quando desconhecida."""
-    return CITY_COORDINATES.get(normalize_city(name))
-
 
 def normalize_person(value: str) -> str:
     """Reduz um nome, login ou RE a uma chave de comparação.
@@ -152,7 +73,6 @@ def normalize_person(value: str) -> str:
     ascii_value = unicodedata.normalize("NFKD", str(value).strip())
     ascii_value = ascii_value.encode("ascii", "ignore").decode()
     return re.sub(r"[^A-Z0-9]+", " ", ascii_value.upper()).strip()
-
 
 class AssetIndex(NamedTuple):
     """Cadastros da lista de ativos indexados por nome, login e RE."""
@@ -170,7 +90,6 @@ class AssetIndex(NamedTuple):
             if key in index:
                 return index[key]
         return None
-
 
 def build_asset_index(assets: pd.DataFrame) -> AssetIndex:
     """Indexa a lista de ativos, deixando os cadastros ativos em primeiro lugar."""
@@ -196,7 +115,6 @@ def build_asset_index(assets: pd.DataFrame) -> AssetIndex:
         return index
 
     return AssetIndex(index_by("Técnico"), index_by("Login"), index_by("RE"))
-
 
 def attach_assets(
     summary: pd.DataFrame,
@@ -249,7 +167,6 @@ def attach_assets(
     )
     return enriched
 
-
 def classify_status(status: str) -> str:
     """Agrupa o status da atividade nas categorias usadas pelos painéis."""
     normalized = status.casefold()
@@ -261,7 +178,6 @@ def classify_status(status: str) -> str:
         return "Em rota"
     return "Outros"
 
-
 def parse_time_to_minutes(values: pd.Series) -> pd.Series:
     """Converte horários em minutos desde a meia-noite; horários inválidos viram NaN."""
     parts = values.str.extract(_TIME_PATTERN)
@@ -269,7 +185,6 @@ def parse_time_to_minutes(values: pd.Series) -> pd.Series:
     minutes = pd.to_numeric(parts[1], errors="coerce")
     valid = hours.between(0, 23) & minutes.between(0, 59)
     return (hours * 60 + minutes).where(valid)
-
 
 def normalize_time(values: pd.Series) -> pd.Series:
     """Horário no formato h:mm; o que não puder ser lido fica como veio do CSV."""
@@ -280,7 +195,6 @@ def normalize_time(values: pd.Series) -> pd.Series:
         else pd.NA
     ).astype("string")
     return formatted.where(minutes.notna(), values)
-
 
 def add_derived_columns(activities: pd.DataFrame) -> pd.DataFrame:
     """Acrescenta o grupo de status e a duração em minutos de cada atividade."""
@@ -299,7 +213,6 @@ def add_derived_columns(activities: pd.DataFrame) -> pd.DataFrame:
     invalid = crosses_midnight & (corrected > MAX_OVERNIGHT_MINUTES)
     enriched["Duração (min)"] = duration.where(~invalid)
     return enriched
-
 
 def summarize_by(
     activities: pd.DataFrame, group_column: str, group_label: str
@@ -362,7 +275,6 @@ def summarize_by(
     )
     return summary[[group_label, *SUMMARY_COLUMNS]]
 
-
 def most_frequent_type(activities: pd.DataFrame, group_column: str) -> pd.Series:
     """Tipo de atividade mais frequente por técnico ou cidade."""
     groups = clean_text(activities[group_column])
@@ -375,7 +287,6 @@ def most_frequent_type(activities: pd.DataFrame, group_column: str) -> pd.Series
     result.index.name = group_column
     result.name = "Tipo de Atividade.1"
     return result
-
 
 def distinct_values(
     activities: pd.DataFrame, group_column: str, value_column: str
@@ -392,11 +303,9 @@ def distinct_values(
     result.name = value_column
     return result
 
-
 def status_groups(summary: pd.DataFrame) -> list[str]:
     """Grupos de status que aparecem no resumo, na ordem de exibição."""
     return [group for group in STATUS_GROUPS if summary[group].sum() > 0]
-
 
 def summary_table(
     summary: pd.DataFrame,
@@ -423,7 +332,6 @@ def summary_table(
     for column in extra_columns:
         table[column] = summary[column]
     return table
-
 
 def summary_csv(
     summary: pd.DataFrame,
@@ -459,7 +367,6 @@ def summary_csv(
         exported.insert(position, column, summary[column].to_numpy())
     return exported.to_csv(index=False).encode("utf-8-sig")
 
-
 def completion_color(rate: float) -> list[int]:
     """Cor RGB da taxa de conclusão, do vermelho (0%) ao verde (100%)."""
     rate = min(max(float(rate), 0.0), 1.0)
@@ -474,15 +381,12 @@ def completion_color(rate: float) -> list[int]:
             return [round(a + (b - a) * position) for a, b in zip(start, end)]
     return list(stops[-1][1])
 
-
 def _rgb(color: str) -> tuple[int, int, int]:
     return int(color[1:3], 16), int(color[3:5], 16), int(color[5:7], 16)
-
 
 def format_integer(value: int) -> str:
     """Formata um número inteiro no padrão brasileiro (1.234)."""
     return f"{int(value):,}".replace(",", ".")
-
 
 def format_decimal(value: float, decimals: int = 1, empty: str = "") -> str:
     """Formata um número decimal no padrão brasileiro (1.234,5)."""
@@ -492,11 +396,9 @@ def format_decimal(value: float, decimals: int = 1, empty: str = "") -> str:
     integer_part = integer_part.replace(",", ".")
     return f"{integer_part},{decimal_part}" if decimal_part else integer_part
 
-
 def format_percent(value: float) -> str:
     """Formata uma proporção como porcentagem (85,7%)."""
     return f"{format_decimal(value * 100)}%"
-
 
 def format_duration(minutes: float) -> str:
     """Formata uma duração em minutos como texto (1h 25min)."""
@@ -506,7 +408,6 @@ def format_duration(minutes: float) -> str:
     if hours == 0:
         return f"{remaining} min"
     return f"{hours}h {remaining:02d}min"
-
 
 def format_hours_minutes(minutes: float) -> str:
     """Formata uma duração como horas e minutos (01:25).
@@ -518,13 +419,11 @@ def format_hours_minutes(minutes: float) -> str:
     hours, remaining = divmod(int(round(minutes)), 60)
     return f"{hours:02d}:{remaining:02d}"
 
-
 HEATMAP_PERIODS = (
     ("Manhã · 08–12", 8 * 60, 12 * 60),
     ("Tarde I · 12–15", 12 * 60, 15 * 60),
     ("Tarde II · 15–18", 15 * 60, 18 * 60),
 )
-
 
 def break_rate(frame: pd.DataFrame, contract_column: str | None) -> tuple[float, int, int]:
     executed_orders = count_orders(frame, frame["_Executada"])
@@ -546,7 +445,6 @@ def break_rate(frame: pd.DataFrame, contract_column: str | None) -> tuple[float,
         executed_count,
         unproductive_count,
     )
-
 
 def prepare_dashboard_orders(
     activities: pd.DataFrame, *, by_date: bool = False
@@ -622,7 +520,6 @@ def prepare_dashboard_orders(
     )
     return data
 
-
 def break_summary(orders: pd.DataFrame, dimension: str) -> pd.DataFrame:
     """Volume e taxa de quebra por motivo, técnico ou cidade."""
     columns = [
@@ -674,7 +571,6 @@ def break_summary(orders: pd.DataFrame, dimension: str) -> pd.DataFrame:
         .reset_index(drop=True)[columns]
     )
 
-
 def demand_heatmap(activities: pd.DataFrame) -> tuple[pd.DataFrame, int, int]:
     """Matriz O.S. únicas por data e faixa de início; retorna ausências de horário."""
     data = activities.copy()
@@ -714,7 +610,6 @@ def demand_heatmap(activities: pd.DataFrame) -> tuple[pd.DataFrame, int, int]:
     missing_time = int((~valid_time).sum())
     missing_date = int((valid_time & ~valid_date).sum())
     return matrix, missing_time, missing_date
-
 
 def workload_summary(activities: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Carga diária por técnico; limites relativos sinalizam picos e baixa carga."""
@@ -768,7 +663,6 @@ def workload_summary(activities: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFra
     summary.loc[summary["Índice de carga"].lt(0.7), "Carga relativa"] = "Baixa"
     summary.loc[summary["Índice de carga"].gt(1.3), "Carga relativa"] = "Alta"
     return summary.sort_values("O.S./dia ativo", ascending=False).reset_index(drop=True), daily
-
 
 def management_group_table(
     orders: pd.DataFrame,
@@ -851,7 +745,6 @@ def management_group_table(
         ).drop(columns="_DataOrdenacao")
     return summary.reset_index(drop=True)
 
-
 def management_report_tables(
     activities: pd.DataFrame,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
@@ -905,7 +798,6 @@ def management_report_tables(
         count_technicians=True,
     )
     return daily, team, cities
-
 
 def management_workbook(
     daily: pd.DataFrame,
@@ -980,7 +872,6 @@ def management_workbook(
                         cell.number_format = "#,##0"
     return output.getvalue()
 
-
 TEAM_FILTERS = {
     "Monitor": "_EquipeMonitor",
     "Base": "_EquipeBase",
@@ -988,11 +879,9 @@ TEAM_FILTERS = {
     "Login do técnico": "_EquipeLogin",
 }
 
-
 def normalize_header(value: str) -> str:
     normalized = unicodedata.normalize("NFKD", value.casefold())
     return "".join(char for char in normalized if not unicodedata.combining(char))
-
 
 def find_column(columns: list[str], keyword: str) -> str | None:
     normalized_keyword = normalize_header(keyword)
@@ -1000,7 +889,6 @@ def find_column(columns: list[str], keyword: str) -> str | None:
         (column for column in columns if normalized_keyword in normalize_header(column)),
         None,
     )
-
 
 def baixa_label(value: str, mapping: dict[str, tuple[str, str]]) -> str:
     value = str(value).strip()
@@ -1011,7 +899,6 @@ def baixa_label(value: str, mapping: dict[str, tuple[str, str]]) -> str:
         description = mapping[match.group(1)][0]
         return f"{match.group(1)} - {description}"
     return value
-
 
 def baixa_status(value: str, mapping: dict[str, tuple[str, str]]) -> str:
     value = str(value).strip()
@@ -1029,7 +916,6 @@ def baixa_status(value: str, mapping: dict[str, tuple[str, str]]) -> str:
         return "Não Executada"
     return "Não mapeado"
 
-
 def count_orders(
     frame: pd.DataFrame,
     mask: pd.Series | None = None,
@@ -1045,12 +931,10 @@ def count_orders(
     order_ids = clean_text(selected["Número da WO"])
     return int(order_ids[is_present(order_ids)].nunique())
 
-
 def entity_set(frame: pd.DataFrame, column: str) -> set[str]:
     """Valores distintos preenchidos de uma coluna (sem sentinelas vazias)."""
     values = clean_text(frame[column])
     return set(values[is_present(values)].tolist())
-
 
 def count_orders_without_value(frame: pd.DataFrame, column: str) -> int:
     """Conta O.S. sem valor válido em uma dimensão, sem repetir números da WO."""
