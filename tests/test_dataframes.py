@@ -9,6 +9,8 @@ from pathlib import Path
 import pandas as pd
 from openpyxl import Workbook
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -272,3 +274,42 @@ def test_baixa_label_and_status_handle_sentinels():
     assert baixa_status("", mapping) == "Não mapeado"
     assert baixa_status("nan", mapping) == "Não mapeado"
     assert baixa_status("101", mapping) == "Não Executada"
+
+
+def _xlsx_bytes() -> bytes:
+    from io import BytesIO
+
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Recurso", "Data", "Status da Atividade"])
+    ws.append(["Ana", "09/12/2026", "Concluida"])
+    buf = BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def test_load_activities_detecta_xlsx_sem_extensao():
+    loaded = load_activities(_xlsx_bytes(), "Rota ABCDM")
+    assert loaded.loc[0, "Recurso"] == "Ana"
+
+
+def test_load_activities_detecta_xlsx_com_extensao_errada():
+    loaded = load_activities(_xlsx_bytes(), "base.csv")
+    assert loaded.loc[0, "Recurso"] == "Ana"
+
+
+def test_load_activities_aceita_xlsm():
+    loaded = load_activities(_xlsx_bytes(), "base.xlsm")
+    assert loaded.loc[0, "Recurso"] == "Ana"
+
+
+def test_load_activities_detecta_csv_sem_extensao():
+    loaded = load_activities(b"Recurso;Data\nAna;09/12/2026\n", "Base")
+    assert loaded.loc[0, "Recurso"] == "Ana"
+
+
+def test_load_activities_rejeita_binario_sem_extensao():
+    with pytest.raises(ValueError, match="Formato de arquivo não suportado"):
+        load_activities(b"\x00\x01\x02\x03", "arquivo")
