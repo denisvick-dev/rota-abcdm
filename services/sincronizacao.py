@@ -5,10 +5,18 @@ Espelha o fluxo do Monitoria: baixa a planilha master da nuvem (URL em
 guarda em ``st.session_state`` e em cache CSV local
 (``data/base_sincronizada.csv``) para fallback offline. Sem URL configurada,
 nada é baixado e as páginas usam o upload manual da sidebar.
+
+Se o tenant tiver um app registrado no Microsoft Entra (secrets
+``microsoft_graph.tenant_id``/``client_id``/``client_secret``, permissão de
+aplicação ``Files.Read.All``), a planilha é baixada via Microsoft Graph com
+token de aplicação — a “ligação” com a conta/tenant TOTALE. O e-mail em
+``planilha_master.conta_email`` identifica o responsável; ele **não** é a
+credencial (nunca use a senha da conta Microsoft aqui).
 """
 
 from __future__ import annotations
 
+import base64
 import os
 import time
 from io import BytesIO
@@ -38,6 +46,8 @@ SESSION_KEY = "base_diaria_df"
 SESSION_TS_KEY = "base_diaria_sync_ts"
 SESSION_FONTE_KEY = "base_diaria_fonte"
 _REFRESH_KEY = "last_refresh"
+_GRAPH_TOKEN_KEY = "ms_graph_token"
+_GRAPH_TOKEN_EXP_KEY = "ms_graph_token_exp"
 
 
 class ArquivoSincronizado:
@@ -64,6 +74,119 @@ def url_planilha_master() -> str:
         return str(valor or "").strip()
     except Exception:
         return ""
+
+
+def _secrets_valor(*chaves: str, secao: str | None = None) -> str:
+    """Lê um valor de ``st.secrets`` (seção ou chave plana), sem quebrar fora do app."""
+    try:
+        secrets = st.secrets
+        if secao:
+            try:
+                return str(secrets[secao].get(chaves[0], "") or "").strip()
+            except Exception:
+                return ""
+        return str(secrets.get(chaves[0], "") or "").strip()
+    except Exception:
+        return ""
+
+
+def conta_planilha_master() -> str:
+    """Conta Microsoft responsável pela planilha (identificação, não credencial)."""
+    return _secrets_valor("conta_email", secao="planilha_master") or _secrets_valor(
+        "conta_email", secao="microsoft_graph"
+    )
+
+
+def _configuracao_microsoft_graph() -> dict[str, str]:
+    """Credenciais do app Entra (Graph app-only) em secrets, se cadastradas."""
+    config = {
+        nome: _secrets_valor(nome, secao="microsoft_graph")
+        or _secrets_valor(f"MICROSOFT_{nome.upper()}")
+        for nome in ("tenant_id", "client_id", "client_secret")
+    }
+    return config
+
+
+def _token_microsoft_graph(config: dict[str, str]) -> str | None:
+    """Token de aplicação (client_credentials) do Microsoft Graph, com cache."""
+    agora = time.time()
+    em_cache = st.session_state.get(_GRAPH_TOKEN_KEY)
+    expira_em = float(st.session_state.get(_GRAPH_TOKEN_EXP_KEY, 0.0) or 0.0)
+    if em_cache and expira_em > agora + 60:
+        return str(em_cache)
+    resposta = requests.post(
+        f"https://login.microsoftonline.com/{config['tenant_id']}/oauth2/v2.0/token",
+        data={
+            "client_id": config["client_id"],
+            "client_secret": config["client_secret"],
+            "scope": "https://graph.microsoft.com/.default",
+            "grant_type": "client_credentials",
+        },
+        timeout=30,
+    )
+    if resposta.status_code != 200:
+        return None
+    payload = resposta.json()
+    token = str(payload.get("access_token") or "")
+    if not token:
+        return None
+    try:
+        validade = int(payload.get("expires_in", 3600))
+    except (TypeError, ValueError):
+        validade = 3600
+    st.session_state[_GRAPH_TOKEN_KEY] = token
+    st.session_state[_GRAPH_TOKEN_EXP_KEY] = agora + validade
+    return token
+
+
+def _baixar_via_microsoft_graph(url: str, token: str) -> bytes | None:
+    """Baixa o arquivo do link compartilhado via Graph ``/shares``."""
+    codificado = base64.urlsafe_b64encode(url.encode("utf-8")).decode().rstrip("=")
+    resposta = requests.get(
+        f"https://graph.microsoft.com/v1.0/shares/{codificado}/driveItem",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/json",
+            "User-Agent": "Mozilla/5.0",
+        },
+        params={"$select": "@microsoft.graph.downloadUrl,name,size"},
+        timeout=30,
+    )
+    if resposta.status_code != 200:
+        return None
+    download_url = str(resposta.json().get("@microsoft.graph.downloadUrl") or "")
+    if not download_url:
+        return None
+    download = requests.get(download_url, timeout=60)
+    if download.status_code == 200 and download.content:
+        return download.content
+    return None
+
+
+def _baixar_planilha_master(url: str) -> tuple[bytes | None, bool]:
+    """Baixa a planilha: via Microsoft Graph (se configurado) ou URL direta.
+
+    Retorna ``(conteúdo, via_graph)``; ``via_graph`` indica a fonte p/ status.
+    """
+    config = _configuracao_microsoft_graph()
+    if all(config.values()):
+        try:
+            token = _token_microsoft_graph(config)
+            if token:
+                conteudo = _baixar_via_microsoft_graph(url, token)
+                if conteudo:
+                    return conteudo, True
+        except Exception:
+            pass
+    try:
+        resposta = requests.get(
+            url, headers={"User-Agent": "Mozilla/5.0"}, timeout=60
+        )
+        if resposta.status_code == 200 and resposta.content:
+            return resposta.content, False
+    except Exception:
+        pass
+    return None, False
 
 
 def fonte_base_sincronizada() -> str:
@@ -100,16 +223,16 @@ def sincronizar_base_master(force: bool = False) -> pd.DataFrame | None:
     url = url_planilha_master()
     if url and (force or em_cache is None or agora - ultimo > AUTO_REFRESH_SECONDS):
         try:
-            resposta = requests.get(
-                url, headers={"User-Agent": "Mozilla/5.0"}, timeout=30
-            )
-            if resposta.status_code == 200 and resposta.content:
-                df = _ler_conteudo_sync(resposta.content)
+            conteudo, via_graph = _baixar_planilha_master(url)
+            if conteudo:
+                df = _ler_conteudo_sync(conteudo)
                 if not set(REQUIRED_COLUMNS).issubset(df.columns):
                     raise ValueError("Planilha master sem as colunas da base diária.")
                 st.session_state[SESSION_KEY] = df
                 st.session_state[SESSION_TS_KEY] = agora
-                st.session_state[SESSION_FONTE_KEY] = "Planilha master (nuvem)"
+                st.session_state[SESSION_FONTE_KEY] = (
+                    "Planilha master (Microsoft Graph)" if via_graph else "Planilha master (nuvem)"
+                )
                 try:
                     CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
                     df.to_csv(CACHE_FILE, index=False)
