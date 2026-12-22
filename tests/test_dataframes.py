@@ -144,6 +144,30 @@ def test_load_activities_strips_columns_and_autodetects_semicolon_csv():
     assert loaded.loc[0, "Número da WO"] == "WO1"
 
 
+def test_load_activities_autodetects_comma_csv_when_sniffer_fails():
+    csv_bytes = b"Recurso,Data,Status da Atividade\nAna,09/12/2026,Concluida\n"
+    loaded = load_activities(csv_bytes, "base.csv")
+    assert list(loaded.columns) == ["Recurso", "Data", "Status da Atividade"]
+    assert loaded.loc[0, "Recurso"] == "Ana"
+
+
+def test_load_activities_accepts_utf16_csv():
+    csv_bytes = (
+        "Recurso;Data;Status da Atividade\nAna;09/12/2026;Concluida\n"
+    ).encode("utf-16")
+    loaded = load_activities(csv_bytes, "base.csv")
+    assert loaded.loc[0, "Recurso"] == "Ana"
+
+
+def test_load_activities_recovers_csv_with_malformed_quotes():
+    csv_bytes = (
+        'Recurso;Data;Status da Atividade\nAna;09/12/2026;"Concluída"x\n'
+    ).encode("utf-8")
+    loaded = load_activities(csv_bytes, "base.csv")
+    assert list(loaded.columns) == ["Recurso", "Data", "Status da Atividade"]
+    assert loaded.loc[0, "Recurso"] == "Ana"
+
+
 def test_filter_activities_ignores_missing_search_columns():
     df = pd.DataFrame({"Recurso": ["Ana", "Bia"], "Cidade": ["Mauá", "Santos"]})
     filtered = filter_activities(df, {}, "santos", ["Recurso", "Cidade", "Endereço"])

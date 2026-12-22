@@ -186,6 +186,11 @@ def test_resposta_html_de_login_e_detectada():
 
     with _pytest.raises(ValueError, match="página HTML"):
         sincronizacao._ler_conteudo_sync(b"<!DOCTYPE html><html>login</html>")
+    with _pytest.raises(ValueError, match="página HTML"):
+        sincronizacao._ler_conteudo_sync(
+            b"\xef\xbb\xbf<!-- Copyright (C) Microsoft Corporation. "
+            b"All rights reserved. --><!DOCTYPE html><html>login</html>"
+        )
 
 
 def test_sincronizar_registra_o_erro_da_tentativa(monkeypatch, tmp_path):

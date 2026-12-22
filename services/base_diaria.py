@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import csv
 import re
-from io import BytesIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -116,14 +117,78 @@ def load_activities(
             **({"sheet_name": sheet_name} if sheet_name is not None else {}),
         )
     elif file_extension == ".csv":
-        data = pd.read_csv(
-            BytesIO(contents),
-            encoding="utf-8-sig",
-            dtype=str,
-            keep_default_na=False,
-            sep=None,
-            engine="python",
+        encodings = ("utf-8-sig", "utf-16", "cp1252", "latin1")
+        text = ""
+        for encoding in encodings:
+            try:
+                text = contents.decode(encoding)
+                break
+            except (UnicodeDecodeError, UnicodeError):
+                continue
+
+        if not text.strip():
+            raise pd.errors.EmptyDataError("O arquivo CSV está vazio.")
+
+        delimitadores: list[str] = []
+        try:
+            delimitador = csv.Sniffer().sniff(
+                text[:8192],
+                delimiters=";,|\t",
+            ).delimiter
+            delimitadores.append(delimitador)
+        except csv.Error:
+            pass
+        delimitadores.extend(
+            separator
+            for separator in (";", ",", "\t", "|")
+            if separator not in delimitadores
         )
+
+        melhor: pd.DataFrame | None = None
+        melhor_quantidade_colunas = -1
+        erros: list[Exception] = []
+        for separator in delimitadores:
+            try:
+                candidato = pd.read_csv(
+                    StringIO(text),
+                    dtype=str,
+                    keep_default_na=False,
+                    sep=separator,
+                    engine="python",
+                )
+            except Exception as error:
+                erros.append(error)
+                continue
+            quantidade = len(candidato.columns)
+            if quantidade > melhor_quantidade_colunas:
+                melhor = candidato
+                melhor_quantidade_colunas = quantidade
+
+        if melhor is None or (melhor_quantidade_colunas == 1 and erros):
+            for separator in delimitadores:
+                try:
+                    candidato = pd.read_csv(
+                        StringIO(text),
+                        dtype=str,
+                        keep_default_na=False,
+                        sep=separator,
+                        engine="python",
+                        quoting=csv.QUOTE_NONE,
+                    )
+                except Exception as error:
+                    erros.append(error)
+                    continue
+                quantidade = len(candidato.columns)
+                if quantidade > melhor_quantidade_colunas:
+                    melhor = candidato
+                    melhor_quantidade_colunas = quantidade
+
+        if melhor is None:
+            detalhe = str(erros[-1]) if erros else "sem padrão reconhecível"
+            raise pd.errors.ParserError(
+                f"Não foi possível identificar o separador CSV ({detalhe})."
+            )
+        data = melhor
     else:
         raise ValueError("Formato de arquivo não suportado.")
 

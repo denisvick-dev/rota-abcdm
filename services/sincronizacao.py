@@ -399,7 +399,12 @@ def _ler_conteudo_sync_com_aba(conteudo: bytes) -> tuple[pd.DataFrame, str | Non
     base diária; sem nenhuma válida, devolve a primeira candidata lida (a
     validação seguinte barra o cache, como antes).
     """
-    if conteudo.lstrip()[:15].lower().startswith((b"<!doctype", b"<html")):
+    prefixo = conteudo.lstrip(b"\xef\xbb\xbf \t\r\n").lower()[:4096]
+    resposta_html = prefixo.startswith((b"<!doctype", b"<html")) or (
+        prefixo.startswith(b"<!--")
+        and any(marcador in prefixo for marcador in (b"<html", b"<!doctype", b"<head"))
+    )
+    if resposta_html:
         raise ValueError(
             "A resposta foi uma página HTML (login/visualizador do SharePoint), "
             "não a planilha — o link exige autenticação TOTALE "
