@@ -42,10 +42,12 @@ def render_upload_sidebar():
     with st.sidebar:
         st.subheader("Base de dados", icon=":material/upload_file:")
         st.caption("O mesmo arquivo é usado nas duas abas.")
+        # Sem restrição de tipos: arquivos sem extensão (ex.: download do
+        # Google Drive) são aceitos e o formato é detectado pelo conteúdo
+        # em load_activities (CSV/XLSX/XLSM).
         uploaded_file = st.file_uploader(
             "Arquivo CSV, XLSX ou XLSM",
-            type=["csv", "xlsx", "xlsm"],
-            help="Selecione o arquivo de atividades para usar em Atividades e em Acompanhamento e projeção.",
+            help="Base diária em CSV, XLSX ou XLSM (sem extensão também vale).",
             key="shared_activities_csv",
         )
     return uploaded_file
