@@ -1360,3 +1360,39 @@ def injetar_style_css() -> None:
             f"<style>{caminho.read_text(encoding='utf-8')}</style>",
             unsafe_allow_html=True,
         )
+
+def render_cabecalho_pagina(
+    titulo: str,
+    subtitulo: str | None = None,
+    eyebrow: str = "TOTALE · Painel ABCDM",
+) -> None:
+    """Cabeçalho corporativo padrão das páginas (olho, título, subtítulo, divisor)."""
+    subtitulo_html = (
+        f'<p class="totale-page-subtitle">{escape(subtitulo)}</p>' if subtitulo else ""
+    )
+    st.markdown(
+        f"""
+        <header class="totale-page-header">
+          <div class="totale-page-eyebrow">{escape(eyebrow)}</div>
+          <h1 class="totale-page-title">{escape(titulo)}</h1>
+          {subtitulo_html}
+        </header>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_titulo_secao(titulo: str, descricao: str | None = None) -> None:
+    """Título de seção corporativo (substitui headers soltos/numerados)."""
+    descricao_html = (
+        f'<p class="totale-section-desc">{escape(descricao)}</p>' if descricao else ""
+    )
+    st.markdown(
+        f"""
+        <div class="totale-section-header">
+          <h2>{escape(titulo)}</h2>
+          {descricao_html}
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )

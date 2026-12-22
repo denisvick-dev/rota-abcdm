@@ -1,4 +1,5 @@
-/* style.css — base visual do Monitoria adaptada à identidade TOTALE. */
+/* style.css — identidade corporativa TOTALE (azul-marinho) para todas as telas.
+   Carregado em todas as páginas por componentes.componentes.injetar_style_css(). */
 
 /* Modo TV: remove botão de deploy, rodapé e menu principal do Streamlit */
 .stDeployButton {
@@ -11,70 +12,187 @@ footer {
     visibility: hidden !important;
 }
 
-/* Espaçamentos enxutos do corpo */
+/* Área útil: respiro corporativo e largura consistente */
 .block-container {
-    padding-top: 0.5rem !important;
-    padding-bottom: 0rem !important;
-    padding-left: 1.5rem !important;
-    padding-right: 1.5rem !important;
+    padding-top: 1.8rem !important;
+    padding-bottom: 3rem !important;
+    padding-left: 2rem !important;
+    padding-right: 2rem !important;
 }
 
-/* Título principal das páginas */
-.main-dashboard-title {
-    font-size: 32px;
-    font-weight: 900;
+/* ---------- Cabeçalho padrão das páginas (render_cabecalho_pagina) ---------- */
+.totale-page-header {
+    border-bottom: 3px solid #012869;
+    padding-bottom: 14px;
+    margin-bottom: 22px;
+}
+.totale-page-eyebrow {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: #64748b;
+    margin-bottom: 4px;
+}
+.totale-page-title {
+    font-size: 30px;
+    font-weight: 800;
+    line-height: 1.15;
     color: #012869;
-    margin-bottom: 15px;
-    margin-top: 0px;
-    letter-spacing: -0.5px;
+    margin: 0;
 }
-.title-abc-sp {
-    font-size: 26px;
-    font-weight: bold;
-    color: #111111;
-    margin-bottom: 5px;
-    border-bottom: 2px solid #eae5da;
+.totale-page-subtitle {
+    font-size: 14px;
+    color: #64748b;
+    margin: 6px 0 0;
 }
 
-/* Caixas de métrica no padrão Monitoria */
+/* ---------- Títulos de seção (render_titulo_secao) ---------- */
+.totale-section-header {
+    border-bottom: 1px solid #e2e8f0;
+    margin: 26px 0 14px;
+    padding-bottom: 8px;
+}
+.totale-section-header h2 {
+    font-size: 20px;
+    font-weight: 700;
+    color: #012869;
+    margin: 0;
+}
+.totale-section-desc {
+    font-size: 13px;
+    color: #64748b;
+    margin: 2px 0 0;
+}
+
+/* ---------- Títulos nativos do Streamlit (st.title/header/subheader) ---------- */
+div[data-testid="stMainBlockContainer"] h1 {
+    font-size: 28px;
+    font-weight: 800;
+    color: #012869;
+    margin-bottom: 10px;
+}
+div[data-testid="stMainBlockContainer"] h2 {
+    font-size: 20px;
+    font-weight: 700;
+    color: #012869;
+    border-bottom: 1px solid #e2e8f0;
+    padding-bottom: 8px;
+    margin-top: 24px;
+    margin-bottom: 14px;
+}
+div[data-testid="stMainBlockContainer"] h3 {
+    font-size: 16px;
+    font-weight: 700;
+    color: #1e293b;
+    margin-top: 22px;
+    margin-bottom: 10px;
+}
+
+/* ---------- Métricas (st.metric) em cartões corporativos ---------- */
 div[data-testid="stMetric"] {
-    background-color: #f7f5f0 !important;
-    border: 1px solid #eae5da !important;
-    border-radius: 6px;
-    padding: 5px !important;
-    text-align: center;
+    background-color: #ffffff !important;
+    border: 1px solid #e2e8f0 !important;
+    border-top: 3px solid #012869 !important;
+    border-radius: 10px;
+    padding: 12px 14px !important;
 }
 div[data-testid="stMetricLabel"] p {
-    font-size: 10px !important;
-    font-weight: bold !important;
+    font-size: 11px !important;
+    font-weight: 700 !important;
+    letter-spacing: 0.06em;
     text-transform: uppercase;
-    color: #555 !important;
+    color: #64748b !important;
 }
 div[data-testid="stMetricValue"] div {
-    font-size: 24px !important;
-    font-weight: 900 !important;
-    color: #333333 !important;
+    font-size: 26px !important;
+    font-weight: 800 !important;
+    color: #012869 !important;
+}
+div[data-testid="stMetricDelta"] svg {
+    color: #64748b !important;
 }
 
-/* Card de pendentes (vermelho) */
+/* ---------- Abas (st.tabs) ---------- */
+div[data-testid="stTabs"] [data-baseweb="tab-list"] {
+    border-bottom: 2px solid #e2e8f0;
+    gap: 4px;
+}
+div[data-testid="stTabs"] button[data-baseweb="tab"][aria-selected="true"] {
+    color: #012869 !important;
+    font-weight: 700;
+    border-bottom: 3px solid #012869 !important;
+}
+
+/* ---------- Botões ---------- */
+div[data-testid="stButton"] > button {
+    border-radius: 8px;
+    font-weight: 600;
+}
+div[data-testid="stButton"] > button[kind="primary"] {
+    background-color: #012869 !important;
+    border-color: #012869 !important;
+    color: #ffffff !important;
+}
+
+/* ---------- Divisor ---------- */
+div[data-testid="stDivider"] hr {
+    border-color: #e2e8f0 !important;
+}
+
+/* ---------- Sidebar ---------- */
+div[data-testid="stSidebar"] h2 {
+    font-size: 17px !important;
+    font-weight: 700;
+    color: #012869 !important;
+    border-bottom: 1px solid #e2e8f0;
+    padding-bottom: 6px;
+}
+div[data-testid="stSidebar"] h3 {
+    font-size: 14px !important;
+    font-weight: 700;
+    color: #1e293b !important;
+    margin-top: 16px;
+}
+
+/* ---------- Caixa de pendentes (alerta discreto) ---------- */
 .custom-pendente-box {
-    background-color: #ffcccc !important;
-    border: 2px solid #ff9999 !important;
-    border-radius: 6px;
-    padding: 5px !important;
+    background-color: #fef2f2 !important;
+    border: 1px solid #fecaca !important;
+    border-top: 3px solid #dc2626 !important;
+    border-radius: 10px;
+    padding: 12px !important;
     text-align: center;
     height: 100%;
 }
 .custom-pendente-label {
-    font-size: 10px !important;
-    font-weight: 800 !important;
+    font-size: 11px !important;
+    font-weight: 700 !important;
+    letter-spacing: 0.06em;
     text-transform: uppercase;
-    color: #800000 !important;
+    color: #991b1b !important;
     margin-bottom: 2px;
 }
 .custom-pendente-value {
-    font-size: 34px !important;
-    color: #b30000 !important;
-    font-weight: 900 !important;
+    font-size: 30px !important;
+    color: #b91c1c !important;
+    font-weight: 800 !important;
     line-height: 1.1;
+}
+
+/* ---------- Legado (classes antigas ainda referenciadas) ---------- */
+.main-dashboard-title {
+    font-size: 30px;
+    font-weight: 800;
+    color: #012869;
+    margin-bottom: 15px;
+    margin-top: 0;
+    letter-spacing: -0.3px;
+}
+.title-abc-sp {
+    font-size: 22px;
+    font-weight: 700;
+    color: #012869;
+    margin-bottom: 5px;
+    border-bottom: 2px solid #e2e8f0;
 }

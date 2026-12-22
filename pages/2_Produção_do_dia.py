@@ -8,7 +8,11 @@ automática da planilha master (``services.sincronizacao``).
 import streamlit as st
 
 from app_pages.producao_dia import render_producao_page
-from components.componentes import aplicar_estilo_totale, injetar_style_css
+from components.componentes import (
+    aplicar_estilo_totale,
+    injetar_style_css,
+    render_cabecalho_pagina,
+)
 from components.sidebar import render_upload_sidebar, tema_tipografia_atual
 from services.sincronizacao import obter_contexto_base, verificar_auto_refresh
 
@@ -20,8 +24,10 @@ st.set_page_config(
 injetar_style_css()
 aplicar_estilo_totale(tema_tipografia_atual())
 
-st.title("Produção do dia", icon=":material/monitoring:")
-st.caption("Rota, projeção de O.S. e volumetria da base diária carregada.")
+render_cabecalho_pagina(
+    "Produção do dia",
+    "Rota, projeção de O.S. e volumetria da base diária carregada.",
+)
 verificar_auto_refresh()
 
 contexto = obter_contexto_base(render_upload_sidebar())

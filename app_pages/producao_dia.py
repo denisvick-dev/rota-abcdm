@@ -24,6 +24,7 @@ from components.componentes import (
     _vol_panel_foot,
     _vol_table_style,
     _vol_target_text,
+    render_cabecalho_pagina,
     render_professional_dataframe,
     render_totale_break_card,
     render_totale_metric_card,
@@ -114,7 +115,10 @@ def render_volumetria_page(uploaded_file, resumo_tab=None, detalhe_tab=None) -> 
     """Exibe o painel de volumetria do dia: indicadores, comparativo e análises."""
     abas_externas = resumo_tab is not None and detalhe_tab is not None
     if not abas_externas:
-        st.title("Volumetria", icon=":material/monitoring:")
+        render_cabecalho_pagina(
+            "Volumetria",
+            "Volumes, status e comparativo das O.S. do dia.",
+        )
     if uploaded_file is None:
         st.info("Carregue um arquivo CSV, XLSX ou XLSM na sidebar para calcular a volumetria.")
         return
