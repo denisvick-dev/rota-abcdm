@@ -407,10 +407,14 @@ def render_activity_list(
         "Fim",
         "Endereço",
     ]
+    if "Login do Técnico" in activities.columns:
+        table_columns.insert(1, "Login do Técnico")
     if contract_column:
         table_columns.append(contract_column)
     if baixa_column:
         table_columns.extend(["_Baixa", "_StatusBaixa"])
+    if "Motivo de Fechamento Externo" in activities.columns:
+        table_columns.append("Motivo de Fechamento Externo")
     table_labels = {
         "Recurso": "Técnico",
         "Status da Atividade": "Status",
@@ -421,6 +425,8 @@ def render_activity_list(
     }
     if contract_column:
         table_labels[contract_column] = "Contrato"
+    table_labels["Login do Técnico"] = "Login"
+    table_labels["Motivo de Fechamento Externo"] = "Motivo de fechamento"
     activity_table = activities[table_columns].rename(columns=table_labels)
     display_table = activity_table.assign(
         Início=normalize_time(activities["Início"]),

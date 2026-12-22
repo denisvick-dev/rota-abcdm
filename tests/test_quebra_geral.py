@@ -225,9 +225,9 @@ def test_quebra_geral_tem_pagina_propria():
     assert SLA_QUEBRA_MAXIMA == 0.20
 
 
-def test_fonte_unica_do_segmento_e_tipo_os_1():
+def test_segmento_prefere_coluna_segmento_e_cai_para_tipo_os_1():
     assert TIPO_OS_OFICIAL == "Tipo O.S 1"
-    # A coluna "Tipo de O.S" original vem vazia: o segmento sai do Tipo O.S 1.
+    # Sem a coluna Segmento, vale o Tipo O.S 1 (o "Tipo de O.S" vem vazio).
     base = base_exemplo()
     base["Tipo de O.S"] = ""
     preparada = preparar_base(base)
@@ -235,6 +235,10 @@ def test_fonte_unica_do_segmento_e_tipo_os_1():
     # Sem o Tipo O.S 1 não há segmentação confiável: tudo cai em Outros.
     sem_tipo = preparar_base(base.drop(columns="Tipo O.S 1"))
     assert set(sem_tipo["_Segmento"]) == {"Outros"}
+    # Com a coluna Segmento preenchida, ela é a fonte primária do segmento.
+    com_segmento = base.copy()
+    com_segmento["Segmento"] = "Migração"
+    assert set(preparar_base(com_segmento)["_Segmento"]) == {"Migração"}
 
 
 def test_formula_quebra_e_improdutivo_sobre_total():
@@ -336,3 +340,39 @@ def test_quebra_ponderada_improdutivo_sobre_total():
         )
         == 0.5
     )
+
+
+def test_peso_prefere_total_quando_ambas_existem_e_motivo_externo_prevalece():
+    base = preparar_base(
+        pd.DataFrame(
+            {
+                "Número da WO": ["WO1", "WO2"],
+                "Contrato*": ["C1", "C2"],
+                "Status da Atividade": ["concluido", "pendente"],
+                "_StatusBaixa": ["Executada", "Não Executada"],
+                "_Baixa": ["409 - SERVICO CONCLUIDO", "106 - CLIENTE AUSENTE"],
+                "Total": [4, 2],
+                "Total de tarefas": [10, 10],
+                "Motivo de Fechamento Externo": ["", "Cliente ausente - portão trancado"],
+            }
+        )
+    )
+    # O.S. = coluna Total (não o Total de tarefas) quando as duas existem.
+    assert int(base["_Tarefas"].sum()) == 6
+    nao_exec = base.loc[base["Status Quebra"].eq("Não Executada")]
+    assert nao_exec["Motivo da quebra"].iloc[0] == "Cliente ausente - portão trancado"
+
+
+def test_concluiu_atividade_marca_executada_na_quebra():
+    base = preparar_base(
+        pd.DataFrame(
+            {
+                "Número da WO": ["WO1"],
+                "Contrato*": ["C1"],
+                "Status da Atividade": ["em rota"],
+                "Concluiu Atividade": ["Sim"],
+                "Total": [3],
+            }
+        )
+    )
+    assert base["Status Quebra"].iloc[0] == "Executada"

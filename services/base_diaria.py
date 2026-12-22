@@ -303,8 +303,12 @@ def load_activities(
         data["Início"] = data["Período"].map(_inicio_por_periodo)
     if "Fim" not in data.columns and "Fim Janela" in data.columns:
         data["Fim"] = data["Fim Janela"]
-    if "Cidade" not in data.columns and "CEP" in data.columns:
-        data["Cidade"] = data["CEP"].map(_cidade_por_cep)
+    if "Cidade" not in data.columns:
+        coluna_cep = next(
+            (c for c in ("CEP", "CEP/Código Postal") if c in data.columns), None
+        )
+        if coluna_cep:
+            data["Cidade"] = data[coluna_cep].map(_cidade_por_cep)
     return data
 
 
@@ -385,10 +389,13 @@ def prepare_activities(activities: pd.DataFrame) -> PreparedActivities:
         )
     ].copy()
 
-    # Cód.Baixa (código de 3 dígitos) tem prioridade sobre Tipo de Baixa e
-    # Status da Baixa: é ele que mapeia descrição/status em baixas.tsv.
-    baixa_column = find_column(list(cleaned.columns), "cod.baixa") or find_column(
-        list(cleaned.columns), "baixa"
+    # Cód.Baixa (código de 3 dígitos) tem prioridade; sem ele, o
+    # "Cód de Baixa 1" da planilha completa; depois qualquer coluna de baixa.
+    baixa_column = (
+        find_column(list(cleaned.columns), "cod.baixa")
+        or ("Cód de Baixa 1" if "Cód de Baixa 1" in cleaned.columns else None)
+        or find_column(list(cleaned.columns), "cod de baixa")
+        or find_column(list(cleaned.columns), "baixa")
     )
     if baixa_column:
         baixa_descriptions = load_baixas()
