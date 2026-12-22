@@ -40,7 +40,7 @@ def render_upload_sidebar():
     """Sidebar das páginas compartilhadas: arquivo de atividades enviado manualmente."""
     with st.sidebar:
         st.subheader("Base de dados", icon=":material/upload_file:")
-        st.caption("O mesmo arquivo é usado em Atividades e Produção do dia.")
+        st.caption("O mesmo arquivo é usado nas páginas de dados.")
         # Sem restrição de tipos: arquivos sem extensão (ex.: download do
         # Google Drive) são aceitos e o formato é detectado pelo conteúdo
         # em load_activities (CSV/XLSX/XLSM).

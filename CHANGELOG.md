@@ -5,6 +5,25 @@ Todas as mudanças relevantes do portal são registradas aqui. O formato segue
 
 ## [Não publicado]
 
+### Alterado
+- **Redução para 4 telas (Main, Volumetria, Quebra Geral, Diário de
+  Bordo):** páginas de Atividades e Produção do dia extintas
+  (`app_pages/atividades.py`/`producao_dia.py` removidos com elas).
+  Absorvido onde fez sentido: KPIs do dia, torre de controle e overview
+  foram para a Main (`app_pages/visao_dia.py`) e a lista de atividades
+  filtradas para a Volumetria; projeção da rota e painéis de detalhe
+  (produtividade/carga/cidade/reincidência/heatmap/resumo gerencial)
+  removidos. Diário de Bordo renumerado para a página 4; fontes do
+  relatório-imagem (assets/fonts) removidas com o módulo órfão.
+
+### Alterado
+- **Volumetria e Quebra Geral ganharam páginas próprias**
+  (`pages/3_Volumetria.py`, `pages/4_Quebra.py`; Diário de Bordo vira a
+  página 5): `render_volumetria_page` migrado de `app_pages/producao_dia.py`
+  para `app_pages/volumetria.py`, aba Quebra removida de Atividades e
+  título da Quebra movido para o shell (`components.layout`). Home com os
+  cinco destinos em duas linhas.
+
 ### Adicionado
 - **CI (`.github/workflows/quality.yml`)** espelhando o Quality do Painel
   TOTALE: `pip check`, smoke de imports, `ruff check .` e `pytest -q`.

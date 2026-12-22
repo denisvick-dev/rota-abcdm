@@ -60,7 +60,7 @@ def test_readme_nao_documenta_mais_o_robo():
 
 
 def test_sidebar_usa_upload_de_arquivo():
-    fonte_pagina = ler("pages/1_Atividades.py")
+    fonte_pagina = ler("pages/2_Volumetria.py")
     fonte_sidebar = ler("components/sidebar.py")
     fonte_layout = ler("components/layout.py")
     assert "def render_upload_sidebar()" in fonte_sidebar
@@ -72,7 +72,7 @@ def test_sidebar_usa_upload_de_arquivo():
 
 
 def test_diario_de_bordo_integra_navegacao_principal():
-    fonte = ler("pages/3_Diário_de_Bordo.py")
+    fonte = ler("pages/4_Diário_de_Bordo.py")
     diario = ler("app_pages/diario_bordo.py")
 
     assert "Diário de Bordo" in fonte
@@ -85,24 +85,24 @@ def test_diario_de_bordo_integra_navegacao_principal():
 def test_painel_abre_sem_arquivo_e_pede_o_upload():
     from streamlit.testing.v1 import AppTest
 
-    at = AppTest.from_file(str(PROJETO / "pages" / "1_Atividades.py"), default_timeout=180)
+    at = AppTest.from_file(str(PROJETO / "pages" / "2_Volumetria.py"), default_timeout=180)
     at.run()
 
     assert [e.value for e in at.exception] == []
     assert "Carregue um arquivo CSV, XLSX ou XLSM" in " ".join(i.value for i in at.info)
-    assert "Painel de atividades ABCDM" in " ".join(m.value for m in at.markdown)
+    assert "Volumetria" in " ".join(m.value for m in at.markdown)
     # O painel parou antes de montar os indicadores.
     assert at.session_state.get("robot_sent_file") is None
 
 
-def test_producao_do_dia_abre_sem_base_diaria():
+def test_quebra_abre_sem_base_diaria():
     from streamlit.testing.v1 import AppTest
 
-    at = AppTest.from_file(str(PROJETO / "pages" / "2_Produção_do_dia.py"), default_timeout=180)
+    at = AppTest.from_file(str(PROJETO / "pages" / "3_Quebra.py"), default_timeout=180)
     at.run()
 
     assert [e.value for e in at.exception] == []
-    assert "Produção do dia" in " ".join(m.value for m in at.markdown)
+    assert "Quebra Geral" in " ".join(m.value for m in at.markdown)
     assert any("Carregue" in info.value for info in at.info)
 
 
@@ -205,7 +205,7 @@ def test_upload_do_csv_alimenta_o_painel(tmp_path):
         shutil.copy(PROJETO / "data" / "base" / nome, projeto / "data" / "base" / nome)
     (projeto / ".streamlit").mkdir()
 
-    at = AppTest.from_file(str(projeto / "pages" / "1_Atividades.py"), default_timeout=180)
+    at = AppTest.from_file(str(projeto / "pages" / "3_Quebra.py"), default_timeout=180)
     at.run()
     assert "Carregue um arquivo CSV, XLSX ou XLSM" in " ".join(i.value for i in at.info)
 
@@ -224,7 +224,7 @@ def test_upload_do_csv_alimenta_o_painel(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Produção do dia (volumetria): classificação, métricas e tabelas do painel renovado
+# Volumetria: classificação, métricas e tabelas do painel renovado
 # ---------------------------------------------------------------------------
 
 
@@ -346,3 +346,20 @@ def test_sidebar_upload_aceita_arquivo_sem_extensao():
     # Sem type=[...] no file_uploader: o Streamlit rejeitaria arquivo sem
     # extensão antes mesmo do loader detectar o formato pelo conteúdo.
     assert 'type=["csv", "xlsx"]' not in fonte
+
+
+def test_volumetria_e_quebra_tem_paginas_proprias():
+    pagina_volumetria = ler("pages/2_Volumetria.py")
+    pagina_quebra = ler("pages/3_Quebra.py")
+    home = ler("streamlit_app.py")
+
+    assert "render_volumetria_page(contexto.uploaded_file)" in pagina_volumetria
+    assert "render_quebra_geral(" in pagina_quebra
+    assert "contexto_ou_parar()" in pagina_volumetria
+    assert "contexto_ou_parar()" in pagina_quebra
+    assert '"pages/2_Volumetria.py"' in home
+    assert '"pages/3_Quebra.py"' in home
+    assert '"pages/4_Diário_de_Bordo.py"' in home
+    # As paginas antigas de Atividades e Producao do dia foram extintas.
+    assert not (PROJETO / "pages" / "1_Atividades.py").exists()
+    assert not (PROJETO / "pages" / "2_Produção_do_dia.py").exists()
