@@ -252,8 +252,13 @@ def load_activities(
         data = data.rename(columns={"Monitor": "Recurso"})
     if "Endereço" not in data.columns and "Endereço Completo" in data.columns:
         data = data.rename(columns={"Endereço Completo": "Endereço"})
-    if "Número da WO" not in data.columns and "Contrato*" in data.columns:
-        data["Número da WO"] = data["Contrato*"]
+    if "Número da WO" not in data.columns:
+        # Concat.Os (O.S. concatenadas da aba Base) é a identidade da ordem;
+        # Contrato* é o fallback.
+        for origem_wo in ("Concat.Os", "Contrato*"):
+            if origem_wo in data.columns:
+                data["Número da WO"] = data[origem_wo]
+                break
     return data
 
 
@@ -320,7 +325,11 @@ def prepare_activities(activities: pd.DataFrame) -> PreparedActivities:
         )
     ].copy()
 
-    baixa_column = find_column(list(cleaned.columns), "baixa")
+    # Cód.Baixa (código de 3 dígitos) tem prioridade sobre Tipo de Baixa e
+    # Status da Baixa: é ele que mapeia descrição/status em baixas.tsv.
+    baixa_column = find_column(list(cleaned.columns), "cod.baixa") or find_column(
+        list(cleaned.columns), "baixa"
+    )
     if baixa_column:
         baixa_descriptions = load_baixas()
         baixa_source = clean_text(cleaned[baixa_column])

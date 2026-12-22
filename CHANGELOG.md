@@ -21,6 +21,9 @@ Todas as mudanças relevantes do portal são registradas aqui. O formato segue
   `planilha_master.google_drive_file_id` cadastrado, a planilha é baixada
   do Drive (`uc?export=download`, fonte prioritária sobre Graph/URL direta;
   a Home indica “Google Drive” na fonte).
+- **Cód.Baixa e Concat.Os da aba Base:** o preparo usa `Cód.Baixa`
+  (código de 3 dígitos) como fonte das descrições/status de baixa e o
+  `Concat.Os` como número da WO preferencial (fallback: `Contrato*`).
 - **Colunas da aba Base (Rota ABCDM) mapeadas:** o loader traduz o schema
   alternativo (`Status.2`→Status da Atividade, `Status`→Status da Baixa,
   `Monitor`→Recurso, `Endereço Completo`→Endereço, `Contrato*`→Número da WO)
