@@ -167,6 +167,16 @@ def attach_assets(
     )
     return enriched
 
+CONCLUIU_POSITIVO = frozenset(
+    {"sim", "s", "true", "1", "yes", "concluida", "concluido", "concluída", "concluído"}
+)
+
+
+def concluiu_atividade(values: pd.Series) -> pd.Series:
+    """Marcações explícitas de conclusão na coluna ``Concluiu Atividade``."""
+    return clean_text(values).str.casefold().isin(CONCLUIU_POSITIVO)
+
+
 def classify_status(status: str) -> str:
     """Agrupa o status da atividade nas categorias usadas pelos painéis."""
     normalized = status.casefold()
@@ -200,6 +210,12 @@ def add_derived_columns(activities: pd.DataFrame) -> pd.DataFrame:
     """Acrescenta o grupo de status e a duração em minutos de cada atividade."""
     enriched = activities.copy()
     enriched["Grupo de status"] = enriched["Status da Atividade"].map(classify_status)
+    if "Concluiu Atividade" in enriched.columns:
+        # A marcação explícita de conclusão prevalece sobre o texto do status.
+        concluiu = concluiu_atividade(enriched["Concluiu Atividade"])
+        enriched["Grupo de status"] = enriched["Grupo de status"].where(
+            ~concluiu, "Concluída"
+        )
 
     duration = parse_time_to_minutes(enriched["Fim"]) - parse_time_to_minutes(
         enriched["Início"]

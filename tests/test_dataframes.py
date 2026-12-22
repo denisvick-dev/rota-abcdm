@@ -408,3 +408,75 @@ def test_volume_ponderado_por_total_e_improdutivo():
     )
     assert contagens["Contratos"] == 1
     assert contagens["Total de tarefas"] == 6
+
+
+def test_prepare_prefere_contrato_estrela_quando_ambos_existem():
+    tabela = pd.DataFrame(
+        {
+            "Recurso": ["ANA", "BIA"],
+            "Data": ["09/12/2026", "09/12/2026"],
+            "Status da Atividade": ["pendente", "pendente"],
+            "Endereço": ["Rua A", "Rua B"],
+            "Cidade": ["Santo André", "Santo André"],
+            "Início": ["08:00", "08:00"],
+            "Fim": ["09:00", "09:00"],
+            "Tipo de Atividade.1": ["Instalação", "Instalação"],
+            "Número da WO": ["WO1", "WO2"],
+            "Contrato": ["", ""],
+            "Contrato*": ["C1", "C2"],
+        }
+    )
+    prepared = prepare_activities(tabela)
+    assert prepared.contract_column == "Contrato*"
+    assert prepared.removed_empty_contracts == 0
+    assert len(prepared.data) == 2
+
+
+def test_load_activities_usa_cep_codigo_postal_para_cidade():
+    conteudo = (
+        "Recurso;Status da Atividade;Tipo de Atividade;CEP/Código Postal\n"
+        "ANA;pendente;Instalação;09710-000\n"
+    ).encode("utf-8")
+    dados = load_activities(conteudo, "base.csv")
+    assert list(dados["Cidade"]) == ["São Bernardo do Campo"]
+
+
+def test_prepare_usa_cod_de_baixa_1_quando_falta_cod_baixa():
+    tabela = pd.DataFrame(
+        {
+            "Recurso": ["ANA"],
+            "Data": ["09/12/2026"],
+            "Status da Atividade": ["concluído"],
+            "Endereço": ["Rua A"],
+            "Cidade": ["Santo André"],
+            "Início": ["08:00"],
+            "Fim": ["09:00"],
+            "Tipo de Atividade.1": ["Instalação"],
+            "Número da WO": ["WO1"],
+            "Contrato": ["C1"],
+            "Cód de Baixa 1": ["101"],
+        }
+    )
+    prepared = prepare_activities(tabela)
+    assert prepared.baixa_column == "Cód de Baixa 1"
+    assert prepared.data["_StatusBaixa"].iloc[0] == "Não Executada"
+
+
+def test_concluiu_atividade_sobrepoe_grupo_de_status():
+    tabela = pd.DataFrame(
+        {
+            "Recurso": ["ANA"],
+            "Data": ["09/12/2026"],
+            "Status da Atividade": ["em rota"],
+            "Concluiu Atividade": ["Sim"],
+            "Endereço": ["Rua A"],
+            "Cidade": ["Santo André"],
+            "Início": ["08:00"],
+            "Fim": ["09:00"],
+            "Tipo de Atividade.1": ["Instalação"],
+            "Número da WO": ["WO1"],
+            "Contrato": ["C1"],
+        }
+    )
+    prepared = prepare_activities(tabela)
+    assert prepared.data["Grupo de status"].iloc[0] == "Concluída"

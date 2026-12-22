@@ -37,7 +37,13 @@ import pandas as pd
 import streamlit as st
 
 from components.layout import grade_kpis, secao
-from services.atividades import clean_text, format_integer, format_percent, is_present
+from services.atividades import (
+    clean_text,
+    concluiu_atividade,
+    format_integer,
+    format_percent,
+    is_present,
+)
 
 # Metas de quebra usadas pela página de referência (Painel TOTALE).
 SLA_QUEBRA_MAXIMA = 0.20
@@ -61,6 +67,7 @@ DIMENSOES = {
 }
 #: Coluna usada como fonte única do segmento (ND, PME, Migração, Outros).
 TIPO_OS_OFICIAL = "Tipo O.S 1"
+SEGMENTO_COLUNA = "Segmento"
 #: Coluna que define o peso de cada contrato no cálculo (unidade = tarefa/O.S.).
 PESO_TAREFAS = "Total de tarefas"
 #: Nomenclatura exibida na tela: O.S. = Contratos e Tarefas = O.S.
@@ -194,9 +201,11 @@ def preparar_base(activities: pd.DataFrame) -> pd.DataFrame:
     if data.empty:
         return pd.DataFrame()
 
-    # Fonte única do segmento: a coluna "Tipo O.S 1" da base diária (o campo
-    # "Tipo de O.S" original vem vazio e "Tipo de Atividade" é a janela de agenda).
+    # Segmento: a coluna "Segmento" da planilha completa é a fonte primária;
+    # sem ela (ou vazia na linha), vale o "Tipo O.S 1" classificado pela
+    # habilidade ("Tipo de O.S" original vem vazio na base).
     tipo_coluna = _coluna_com_valor(data, (TIPO_OS_OFICIAL,))
+    segmento_coluna = SEGMENTO_COLUNA if SEGMENTO_COLUNA in data.columns else None
     habilidade_coluna = _coluna_com_valor(
         data, ("Habilidade de Trabalho", "Habilidade")
     )
@@ -207,10 +216,20 @@ def preparar_base(activities: pd.DataFrame) -> pd.DataFrame:
     else:
         data["_QuebraLogin"] = pd.Series("", index=data.index, dtype="string")
 
+    valores_segmento = (
+        clean_text(data[segmento_coluna])
+        if segmento_coluna
+        else pd.Series("", index=data.index, dtype="string")
+    )
+    tem_segmento = is_present(valores_segmento)
     data["_Segmento"] = [
         classificar_segmento(
-            data.at[index, tipo_coluna] if tipo_coluna else "",
-            data.at[index, habilidade_coluna] if habilidade_coluna else "",
+            valores_segmento.at[index]
+            if tem_segmento.at[index]
+            else (data.at[index, tipo_coluna] if tipo_coluna else ""),
+            ""
+            if tem_segmento.at[index]
+            else (data.at[index, habilidade_coluna] if habilidade_coluna else ""),
         )
         for index in data.index
     ]
@@ -242,8 +261,14 @@ def preparar_base(activities: pd.DataFrame) -> pd.DataFrame:
         | os_type_key.str.contains("improdutiv", regex=False)
         | status_key.str.contains("nao execut|improdutiv", regex=True)
     )
+    concluiu_flag = (
+        concluiu_atividade(data["Concluiu Atividade"])
+        if "Concluiu Atividade" in data.columns
+        else pd.Series(False, index=data.index)
+    )
     executada = (
-        baixa_key.eq("executada")
+        concluiu_flag
+        | baixa_key.eq("executada")
         | os_type_key.eq("produtiva")
         | status_key.str.contains("conclu|execut", regex=True)
     ) & ~nao_executada
@@ -293,13 +318,20 @@ def preparar_base(activities: pd.DataFrame) -> pd.DataFrame:
             data["_Tarefas"] - data["Tarefas não executadas"] - data["Tarefas executadas"]
         ).astype(int)
 
+    # Motivo explícito de fechamento externo prevalece sobre o código de
+    # baixa quando preenchido (é a justificativa operacional da quebra).
     motivo_coluna = "Motivo de Fechamento Externo"
-    if "_Baixa" in data.columns:
-        motivo = clean_text(data["_Baixa"])
-    elif motivo_coluna in data.columns:
-        motivo = clean_text(data[motivo_coluna])
-    else:
-        motivo = pd.Series("", index=data.index, dtype="string")
+    motivo_externo = (
+        clean_text(data[motivo_coluna])
+        if motivo_coluna in data.columns
+        else pd.Series("", index=data.index, dtype="string")
+    )
+    motivo_baixa = (
+        clean_text(data["_Baixa"])
+        if "_Baixa" in data.columns
+        else pd.Series("", index=data.index, dtype="string")
+    )
+    motivo = motivo_externo.where(is_present(motivo_externo), motivo_baixa)
     data["Motivo da quebra"] = motivo.where(is_present(motivo), "Sem código / motivo informado")
     return data
 
@@ -1204,8 +1236,8 @@ def render_quebra_geral(
         contexto.append(", ".join(segmentos_presentes))
     st.caption(" · ".join(contexto))
     st.caption(
-        f"{NOMENCLATURA_TELA} · segmento pela coluna {TIPO_OS_OFICIAL} · "
-        f"unidade: {PESO_TAREFAS} · {FORMULA_QUEBRA}."
+        f"{NOMENCLATURA_TELA} · segmento: {SEGMENTO_COLUNA} "
+        f"(fallback {TIPO_OS_OFICIAL}) · unidade: Total (O.S.) · {FORMULA_QUEBRA}."
     )
 
     grade_kpis(

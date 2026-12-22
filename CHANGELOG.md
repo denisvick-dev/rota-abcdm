@@ -6,6 +6,17 @@ Todas as mudanças relevantes do portal são registradas aqui. O formato segue
 ## [Não publicado]
 
 ### Alterado
+- **Planilha completa (canônicas + aba Base) no loader e nos painéis:**
+  `Contrato*` é a coluna de contrato preferencial (remoção de vazios e
+  contagens) mesmo com `Contrato` presente; O.S. = Σ `Total` com
+  prioridade sobre `Total de tarefas`; segmento prefere a coluna
+  `Segmento` (fallback `Tipo O.S 1`); motivo de fechamento externo
+  prevalece como motivo da quebra; baixa aceita `Cód de Baixa 1` quando
+  falta `Cód.Baixa`; cidade derivada também de `CEP/Código Postal`;
+  `Concluiu Atividade` marca conclusão no grupo de status e na quebra;
+  lista de atividades ganha Login do Técnico e Motivo de fechamento.
+
+### Alterado
 - **Redução para 4 telas (Main, Volumetria, Quebra Geral, Diário de
   Bordo):** páginas de Atividades e Produção do dia extintas
   (`app_pages/atividades.py`/`producao_dia.py` removidos com elas).
