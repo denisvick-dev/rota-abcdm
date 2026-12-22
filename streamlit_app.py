@@ -15,6 +15,7 @@ from components.sidebar import render_sidebar_theme_selector
 from services.sincronizacao import (
     fonte_base_sincronizada,
     sincronizar_base_master,
+    ultimo_erro_sincronizacao,
     url_planilha_master,
     verificar_auto_refresh,
 )
@@ -64,7 +65,17 @@ if df_base is not None and not df_base.empty:
             unsafe_allow_html=True,
         )
 elif url_planilha_master():
-    st.warning("⏳ A tentar estabelecer ligação com a planilha master...")
+    _erro_sync = ultimo_erro_sincronizacao()
+    st.warning(
+        "⚠️ Não foi possível baixar a planilha master ainda."
+        + (f" Motivo: {_erro_sync}" if _erro_sync else "")
+    )
+    st.info(
+        "Checklist: ① `planilha_master.url` = link do arquivo Rota ABCDM "
+        "(aba Base); ② se o link pedir login TOTALE, preencha "
+        "`microsoft_graph.tenant_id/client_id/client_secret` com um app do "
+        "Entra ID (Files.Read.All); ③ ou faça upload manual nas páginas de dados."
+    )
 else:
     st.info(
         "💡 Configure a URL da planilha master nos secrets (`planilha_master.url`) "

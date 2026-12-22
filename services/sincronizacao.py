@@ -45,6 +45,7 @@ AUTO_REFRESH_SECONDS = 60
 SESSION_KEY = "base_diaria_df"
 SESSION_TS_KEY = "base_diaria_sync_ts"
 SESSION_FONTE_KEY = "base_diaria_fonte"
+SESSION_ERRO_KEY = "base_diaria_sync_erro"
 _REFRESH_KEY = "last_refresh"
 _GRAPH_TOKEN_KEY = "ms_graph_token"
 _GRAPH_TOKEN_EXP_KEY = "ms_graph_token_exp"
@@ -139,7 +140,7 @@ def _token_microsoft_graph(config: dict[str, str]) -> str | None:
     return token
 
 
-def _baixar_via_microsoft_graph(url: str, token: str) -> bytes | None:
+def _baixar_via_microsoft_graph(url: str, token: str) -> tuple[bytes | None, str]:
     """Baixa o arquivo do link compartilhado via Graph ``/shares``."""
     codificado = base64.urlsafe_b64encode(url.encode("utf-8")).decode().rstrip("=")
     resposta = requests.get(
@@ -153,40 +154,71 @@ def _baixar_via_microsoft_graph(url: str, token: str) -> bytes | None:
         timeout=30,
     )
     if resposta.status_code != 200:
-        return None
+        return None, f"Microsoft Graph /shares respondeu HTTP {resposta.status_code}."
     download_url = str(resposta.json().get("@microsoft.graph.downloadUrl") or "")
     if not download_url:
-        return None
+        return None, "Microsoft Graph não retornou a URL de download do arquivo."
     download = requests.get(download_url, timeout=60)
     if download.status_code == 200 and download.content:
-        return download.content
-    return None
+        return download.content, ""
+    return None, f"Download do Graph respondeu HTTP {download.status_code}."
 
 
-def _baixar_planilha_master(url: str) -> tuple[bytes | None, bool]:
+def _baixar_planilha_master(url: str) -> tuple[bytes | None, bool, str]:
     """Baixa a planilha: via Microsoft Graph (se configurado) ou URL direta.
 
-    Retorna ``(conteúdo, via_graph)``; ``via_graph`` indica a fonte p/ status.
+    Retorna ``(conteúdo, via_graph, erro)``; ``via_graph`` indica a fonte
+    p/ status e ``erro`` descreve a falha quando o conteúdo é ``None``.
     """
+    from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
+
+    erros: list[str] = []
     config = _configuracao_microsoft_graph()
     if all(config.values()):
         try:
             token = _token_microsoft_graph(config)
             if token:
-                conteudo = _baixar_via_microsoft_graph(url, token)
+                conteudo, erro_graph = _baixar_via_microsoft_graph(url, token)
                 if conteudo:
-                    return conteudo, True
-        except Exception:
-            pass
-    try:
-        resposta = requests.get(
-            url, headers={"User-Agent": "Mozilla/5.0"}, timeout=60
+                    return conteudo, True, ""
+                erros.append(erro_graph)
+            else:
+                erros.append(
+                    "Microsoft Graph: token de aplicação não obtido "
+                    "(verifique tenant_id/client_id/client_secret)."
+                )
+        except Exception as error:  # rede/DNS etc. no caminho Graph
+            erros.append(f"Microsoft Graph: {type(error).__name__}: {error}")
+    else:
+        erros.append(
+            "microsoft_graph.* vazio nos secrets — sem token TOTALE, "
+            "links que exigem login não baixam."
         )
-        if resposta.status_code == 200 and resposta.content:
-            return resposta.content, False
-    except Exception:
-        pass
-    return None, False
+
+    candidatas = [url]
+    parsed = urlparse(url)
+    if "sharepoint.com" in (parsed.hostname or "") and "download" not in parse_qs(
+        parsed.query
+    ):
+        query = dict(parse_qs(parsed.query))
+        query["download"] = ["1"]
+        candidatas.append(
+            urlunparse(parsed._replace(query=urlencode(query, doseq=True)))
+        )
+    for candidata in candidatas:
+        try:
+            resposta = requests.get(
+                candidata, headers={"User-Agent": "Mozilla/5.0"}, timeout=60
+            )
+            if resposta.status_code == 200 and resposta.content:
+                return resposta.content, False, ""
+            erros.append(
+                f"URL direta respondeu HTTP {resposta.status_code} "
+                "(link pode exigir login TOTALE)."
+            )
+        except Exception as error:
+            erros.append(f"URL direta: {type(error).__name__}: {error}")
+    return None, False, " ".join(erro for erro in erros if erro)
 
 
 def aba_planilha_master() -> str:
@@ -199,6 +231,11 @@ def fonte_base_sincronizada() -> str:
     return str(st.session_state.get(SESSION_FONTE_KEY, ""))
 
 
+def ultimo_erro_sincronizacao() -> str:
+    """Motivo da última falha de sincronização (diagnóstico p/ a Home)."""
+    return str(st.session_state.get(SESSION_ERRO_KEY, "") or "")
+
+
 def _ler_conteudo_sync_com_aba(conteudo: bytes) -> tuple[pd.DataFrame, str | None]:
     """Lê o conteúdo baixado e devolve ``(df, aba_utilizada)``.
 
@@ -208,6 +245,12 @@ def _ler_conteudo_sync_com_aba(conteudo: bytes) -> tuple[pd.DataFrame, str | Non
     base diária; sem nenhuma válida, devolve a primeira candidata lida (a
     validação seguinte barra o cache, como antes).
     """
+    if conteudo.lstrip()[:15].lower().startswith((b"<!doctype", b"<html")):
+        raise ValueError(
+            "A resposta foi uma página HTML (login/visualizador do SharePoint), "
+            "não a planilha — o link exige autenticação TOTALE "
+            "(preencha microsoft_graph.* ou use um link público)."
+        )
     if conteudo[:2] != b"PK":
         return load_activities(conteudo, "planilha_master.csv"), None
 
@@ -264,28 +307,47 @@ def sincronizar_base_master(force: bool = False) -> pd.DataFrame | None:
     ultimo = float(st.session_state.get(SESSION_TS_KEY, 0.0) or 0.0)
     url = url_planilha_master()
     if url and (force or em_cache is None or agora - ultimo > AUTO_REFRESH_SECONDS):
+        st.session_state[SESSION_ERRO_KEY] = ""
         try:
-            conteudo, via_graph = _baixar_planilha_master(url)
-            if conteudo:
-                df, folha = _ler_conteudo_sync_com_aba(conteudo)
-                if not set(REQUIRED_COLUMNS).issubset(df.columns):
-                    raise ValueError("Planilha master sem as colunas da base diária.")
-                st.session_state[SESSION_KEY] = df
-                st.session_state[SESSION_TS_KEY] = agora
-                rotulo_aba = f"aba {folha}" if folha else "nuvem"
-                st.session_state[SESSION_FONTE_KEY] = (
-                    f"Planilha master ({rotulo_aba} · Microsoft Graph)"
-                    if via_graph
-                    else f"Planilha master ({rotulo_aba})"
-                )
+            conteudo, via_graph, erro_download = _baixar_planilha_master(url)
+            if not conteudo:
+                st.session_state[SESSION_ERRO_KEY] = erro_download
+            else:
                 try:
-                    CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-                    df.to_csv(CACHE_FILE, index=False)
-                except OSError:
-                    pass
-                return df
-        except Exception:
-            pass
+                    df, folha = _ler_conteudo_sync_com_aba(conteudo)
+                    if df.empty:
+                        raise ValueError(
+                            "a planilha foi baixada, mas a aba lida está vazia "
+                            "(verifique planilha_master.aba/Base)."
+                        )
+                    if not set(REQUIRED_COLUMNS).issubset(df.columns):
+                        raise ValueError(
+                            "a aba lida não tem as colunas da base diária "
+                            f"(encontradas: {', '.join(str(c) for c in df.columns[:6])}...)."
+                        )
+                except Exception as error:
+                    st.session_state[SESSION_ERRO_KEY] = (
+                        f"Conteúdo baixado, mas inválido: {error}"
+                    )
+                else:
+                    st.session_state[SESSION_KEY] = df
+                    st.session_state[SESSION_TS_KEY] = agora
+                    rotulo_aba = f"aba {folha}" if folha else "nuvem"
+                    st.session_state[SESSION_FONTE_KEY] = (
+                        f"Planilha master ({rotulo_aba} · Microsoft Graph)"
+                        if via_graph
+                        else f"Planilha master ({rotulo_aba})"
+                    )
+                    try:
+                        CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+                        df.to_csv(CACHE_FILE, index=False)
+                    except OSError:
+                        pass
+                    return df
+        except Exception as error:
+            st.session_state[SESSION_ERRO_KEY] = (
+                f"Falha inesperada na sincronização: {type(error).__name__}: {error}"
+            )
     if em_cache is not None:
         return em_cache
     if CACHE_FILE.is_file():

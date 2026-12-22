@@ -83,9 +83,10 @@ def test_baixa_via_microsoft_graph(monkeypatch):
     monkeypatch.setattr(sincronizacao.requests, "post", post_falso)
     monkeypatch.setattr(sincronizacao.requests, "get", get_falso)
 
-    conteudo, via_graph = sincronizacao._baixar_planilha_master(URL)
+    conteudo, via_graph, erro = sincronizacao._baixar_planilha_master(URL)
 
     assert via_graph is True
+    assert erro == ""
     assert conteudo.startswith(b"PK")
     assert chamadas[0][0] == "post"
     assert "login.microsoftonline.com/tenant-x/oauth2/v2.0/token" in chamadas[0][1]
@@ -105,9 +106,10 @@ def test_sem_graph_usa_url_direta(monkeypatch):
 
     monkeypatch.setattr(sincronizacao.requests, "get", get_falso)
 
-    conteudo, via_graph = sincronizacao._baixar_planilha_master(URL)
+    conteudo, via_graph, erro = sincronizacao._baixar_planilha_master(URL)
 
     assert via_graph is False
+    assert erro == ""
     assert conteudo == b"conteudo,cru"
 
 
@@ -174,3 +176,34 @@ def test_aba_configurada_tem_prioridade_sobre_base(monkeypatch):
     df, folha = sincronizacao._ler_conteudo_sync_com_aba(conteudo)
     assert folha == "ROTA"
     assert df.iloc[0]["Recurso"] == "Rota"
+
+
+def test_resposta_html_de_login_e_detectada():
+    import pytest as _pytest
+
+    with _pytest.raises(ValueError, match="página HTML"):
+        sincronizacao._ler_conteudo_sync(b"<!DOCTYPE html><html>login</html>")
+
+
+def test_sincronizar_registra_o_erro_da_tentativa(monkeypatch, tmp_path):
+    for chave in (
+        sincronizacao.SESSION_KEY,
+        sincronizacao.SESSION_TS_KEY,
+        sincronizacao.SESSION_ERRO_KEY,
+    ):
+        try:
+            del st.session_state[chave]
+        except Exception:
+            pass
+    monkeypatch.setattr(sincronizacao, "url_planilha_master", lambda: URL)
+    monkeypatch.setattr(
+        sincronizacao,
+        "_baixar_planilha_master",
+        lambda url: (None, False, "URL direta respondeu HTTP 401 (link exige login)."),
+    )
+    monkeypatch.setattr(sincronizacao, "CACHE_FILE", tmp_path / "cache.csv")
+
+    resultado = sincronizacao.sincronizar_base_master(force=True)
+
+    assert resultado is None
+    assert "HTTP 401" in sincronizacao.ultimo_erro_sincronizacao()
