@@ -222,11 +222,38 @@ def load_activities(
         )
 
     data.columns = [str(column).strip() for column in data.columns]
-    if (
-        "Tipo de Atividade.1" not in data.columns
-        and "Tipo de Atividade" in data.columns
-    ):
-        data = data.rename(columns={"Tipo de Atividade": "Tipo de Atividade.1"})
+    if "Tipo de Atividade.1" not in data.columns:
+        for origem_tipo in ("Tipo de Atividade", "Tipo Atividade"):
+            if origem_tipo in data.columns:
+                data = data.rename(
+                    columns={origem_tipo: "Tipo de Atividade.1"}
+                )
+                break
+
+    # Schema alternativo da aba Base (Rota ABCDM): Status/Status.2 (duas
+    # colunas de status), Monitor, Endereço Completo e Contrato*. Mapeia
+    # para os nomes canônicos do painel apenas quando o canônico falta.
+    if "Status da Atividade" not in data.columns:
+        secundario = next(
+            (c for c in ("Status.2", "Status.1") if c in data.columns), None
+        )
+        if secundario and "Status" in data.columns:
+            data = data.rename(
+                columns={
+                    "Status": "Status da Baixa",
+                    secundario: "Status da Atividade",
+                }
+            )
+        elif secundario:
+            data = data.rename(columns={secundario: "Status da Atividade"})
+        elif "Status" in data.columns:
+            data = data.rename(columns={"Status": "Status da Atividade"})
+    if "Recurso" not in data.columns and "Monitor" in data.columns:
+        data = data.rename(columns={"Monitor": "Recurso"})
+    if "Endereço" not in data.columns and "Endereço Completo" in data.columns:
+        data = data.rename(columns={"Endereço Completo": "Endereço"})
+    if "Número da WO" not in data.columns and "Contrato*" in data.columns:
+        data["Número da WO"] = data["Contrato*"]
     return data
 
 

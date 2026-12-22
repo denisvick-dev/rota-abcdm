@@ -312,3 +312,28 @@ def test_load_activities_detecta_csv_sem_extensao():
 def test_load_activities_rejeita_binario_sem_extensao():
     with pytest.raises(ValueError, match="Formato de arquivo não suportado"):
         load_activities(b"\x00\x01\x02\x03", "arquivo")
+
+
+def test_load_activities_mapeia_colunas_da_aba_base():
+    conteudo = (
+        "Status;Improdutivo;Total;Contrato*;Tipo Atividade;GPON;Tipo de Baixa;"
+        "Período;Monitor;Segmento;Status.2;Endereço Completo;Tipo Residência\n"
+        "Não Executada;2;2;WO-1;Novos Domicílios;Sim;-;Manhã;"
+        "MAICON APARECIDO FARIA;Instalação;concluido;"
+        "RUA A, 27 - CENTRO;CASA\n"
+    ).encode("utf-8")
+    loaded = load_activities(conteudo, "base.csv")
+
+    assert loaded.loc[0, "Status da Atividade"] == "concluido"
+    assert loaded.loc[0, "Status da Baixa"] == "Não Executada"
+    assert loaded.loc[0, "Recurso"] == "MAICON APARECIDO FARIA"
+    assert loaded.loc[0, "Endereço"] == "RUA A, 27 - CENTRO"
+    assert loaded.loc[0, "Número da WO"] == "WO-1"
+    assert loaded.loc[0, "Tipo de Atividade.1"] == "Novos Domicílios"
+
+
+def test_baixa_status_aceita_status_literal():
+    from services.atividades import baixa_status
+
+    assert baixa_status("Executada", {}) == "Executada"
+    assert baixa_status("Não Executada", {}) == "Não Executada"

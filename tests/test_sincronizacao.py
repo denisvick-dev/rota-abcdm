@@ -219,7 +219,7 @@ def test_sincronizar_registra_o_erro_da_tentativa(monkeypatch, tmp_path):
     assert "HTTP 401" in sincronizacao.ultimo_erro_sincronizacao()
 
 
-def test_sincronizar_informa_colunas_ausentes_e_encontradas(monkeypatch, tmp_path):
+def test_sincronizar_informa_colunas_minimas_e_encontradas(monkeypatch, tmp_path):
     for chave in (
         sincronizacao.SESSION_KEY,
         sincronizacao.SESSION_TS_KEY,
@@ -246,7 +246,7 @@ def test_sincronizar_informa_colunas_ausentes_e_encontradas(monkeypatch, tmp_pat
     erro = sincronizacao.ultimo_erro_sincronizacao()
 
     assert resultado is None
-    assert "faltando: Endereço, Cidade, Início, Fim" in erro
+    assert "colunas mínimas (status/contrato)" in erro
     assert "encontradas: Recurso, Login do Técnico, Data" in erro
 
 
@@ -428,3 +428,41 @@ def test_file_id_extraido_da_url_do_drive(monkeypatch):
     assert (
         sincronizacao.google_drive_file_id() == "10u0rj07ZTrTR0h-WxAm2wLHZZiZhE8TB"
     )
+
+
+def test_colunas_minimas_aceitam_schema_da_aba_base():
+    import pandas as _pd
+
+    df = _pd.DataFrame(
+        {
+            "Status da Atividade": ["concluido"],
+            "Contrato*": ["WO-1"],
+        }
+    )
+    assert sincronizacao._colunas_minimas_ok(df) is True
+    assert (
+        sincronizacao._colunas_minimas_ok(_pd.DataFrame({"Foo": ["1"]})) is False
+    )
+
+
+def test_le_aba_base_com_schema_alternativo(monkeypatch):
+    monkeypatch.setattr(sincronizacao, "aba_planilha_master", lambda: "Base")
+    conteudo = _xlsx(
+        {
+            "CONSULTIVO": [["Foo"], ["x"]],
+            "Base": [
+                [
+                    "Status",
+                    "Contrato*",
+                    "Monitor",
+                    "Status.2",
+                    "Endereço Completo",
+                ],
+                ["Executada", "WO-9", "MAICON", "concluido", "RUA B, 10 - CENTRO"],
+            ],
+        }
+    )
+    df, folha = sincronizacao._ler_conteudo_sync_com_aba(conteudo)
+    assert folha == "Base"
+    assert df.loc[0, "Recurso"] == "MAICON"
+    assert df.loc[0, "Status da Atividade"] == "concluido"

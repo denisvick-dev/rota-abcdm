@@ -21,6 +21,11 @@ Todas as mudanças relevantes do portal são registradas aqui. O formato segue
   `planilha_master.google_drive_file_id` cadastrado, a planilha é baixada
   do Drive (`uc?export=download`, fonte prioritária sobre Graph/URL direta;
   a Home indica “Google Drive” na fonte).
+- **Colunas da aba Base (Rota ABCDM) mapeadas:** o loader traduz o schema
+  alternativo (`Status.2`→Status da Atividade, `Status`→Status da Baixa,
+  `Monitor`→Recurso, `Endereço Completo`→Endereço, `Contrato*`→Número da WO)
+  e a sincronização/preparo passam a exigir só o mínimo (status+contrato),
+  completando as demais canônicas no preparo.
 - **Reorganização corporativa das telas (TOTALE navy):** cabeçalho padrão
   (`render_cabecalho_pagina`) na Home e nas 3 páginas, títulos de seção
   padronizados, KPIs/métricas e abas em tons corporativos no `style.css`;
