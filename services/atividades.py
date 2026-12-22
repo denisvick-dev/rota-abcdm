@@ -1019,7 +1019,15 @@ def baixa_status(value: str, mapping: dict[str, tuple[str, str]]) -> str:
         return "Não mapeado"
     match = re.search(r"\b(\d{3})\b", value)
     key = match.group(1) if match else normalize_header(value)
-    return mapping.get(key, ("", "Não mapeado"))[1]
+    if key in mapping:
+        return mapping[key][1]
+    # Bases com status literal da baixa (ex.: aba Base do Rota ABCDM, que
+    # traz "Executada"/"Não Executada" em vez de código de 3 dígitos).
+    if key == "executada":
+        return "Executada"
+    if key == "nao executada":
+        return "Não Executada"
+    return "Não mapeado"
 
 
 def count_orders(

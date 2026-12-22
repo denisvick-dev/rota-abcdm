@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import re
+from datetime import date
 from io import BytesIO, StringIO
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -123,6 +124,39 @@ def _parece_csv_textual(contents: bytes) -> bool:
     return any(separador in amostra for separador in (";", ",", "\t", "|"))
 
 
+def _cidade_por_cep(cep: str) -> str:
+    """Cidade do ABCDM pela faixa do CEP (aproximação metropolitana)."""
+    digitos = re.sub(r"\D", "", str(cep))
+    if len(digitos) < 5:
+        return ""
+    numero = int(digitos[:5])
+    if 9000 <= numero <= 9299:
+        return "Santo André"
+    if 9300 <= numero <= 9399:
+        return "Mauá"
+    if 9400 <= numero <= 9449:
+        return "Ribeirão Pires"
+    if 9500 <= numero <= 9599:
+        return "São Caetano do Sul"
+    if 9600 <= numero <= 9899:
+        return "São Bernardo do Campo"
+    if 9900 <= numero <= 9989:
+        return "Diadema"
+    return ""
+
+
+def _inicio_por_periodo(periodo: str) -> str:
+    """Horário inicial de referência pela janela do dia (só p/ heatmap)."""
+    valor = str(periodo).casefold()
+    if "manh" in valor:
+        return "08:00"
+    if "tarde ii" in valor or "tarde 2" in valor:
+        return "17:00"
+    if "tarde" in valor:
+        return "13:00"
+    return ""
+
+
 def load_activities(
     contents: bytes,
     file_name: str,
@@ -222,11 +256,55 @@ def load_activities(
         )
 
     data.columns = [str(column).strip() for column in data.columns]
-    if (
-        "Tipo de Atividade.1" not in data.columns
-        and "Tipo de Atividade" in data.columns
-    ):
-        data = data.rename(columns={"Tipo de Atividade": "Tipo de Atividade.1"})
+    if "Tipo de Atividade.1" not in data.columns:
+        for origem_tipo in ("Tipo de Atividade", "Tipo Atividade"):
+            if origem_tipo in data.columns:
+                data = data.rename(
+                    columns={origem_tipo: "Tipo de Atividade.1"}
+                )
+                break
+
+    # Schema alternativo da aba Base (Rota ABCDM): Status/Status.2 (duas
+    # colunas de status), Monitor, Endereço Completo e Contrato*. Mapeia
+    # para os nomes canônicos do painel apenas quando o canônico falta.
+    if "Status da Atividade" not in data.columns:
+        secundario = next(
+            (c for c in ("Status.2", "Status.1") if c in data.columns), None
+        )
+        if secundario and "Status" in data.columns:
+            data = data.rename(
+                columns={
+                    "Status": "Status da Baixa",
+                    secundario: "Status da Atividade",
+                }
+            )
+        elif secundario:
+            data = data.rename(columns={secundario: "Status da Atividade"})
+        elif "Status" in data.columns:
+            data = data.rename(columns={"Status": "Status da Atividade"})
+    if "Recurso" not in data.columns and "Monitor" in data.columns:
+        data = data.rename(columns={"Monitor": "Recurso"})
+    if "Endereço" not in data.columns and "Endereço Completo" in data.columns:
+        data = data.rename(columns={"Endereço Completo": "Endereço"})
+    if "Número da WO" not in data.columns:
+        # Concat.Os (O.S. concatenadas da aba Base) é a identidade da ordem;
+        # Contrato* é o fallback.
+        for origem_wo in ("Concat.Os", "Contrato*"):
+            if origem_wo in data.columns:
+                data["Número da WO"] = data[origem_wo]
+                break
+
+    # Derivações do schema da aba Base (arquivo do dia, sem Data/Cidade/
+    # horários canônicos): preenche só quando a coluna canônica falta.
+    if "Data" not in data.columns and "Período" in data.columns:
+        # Arquivo operacional do dia: sem data na planilha, vale o dia corrente.
+        data["Data"] = date.today().strftime("%d/%m/%Y")
+    if "Início" not in data.columns and "Período" in data.columns:
+        data["Início"] = data["Período"].map(_inicio_por_periodo)
+    if "Fim" not in data.columns and "Fim Janela" in data.columns:
+        data["Fim"] = data["Fim Janela"]
+    if "Cidade" not in data.columns and "CEP" in data.columns:
+        data["Cidade"] = data["CEP"].map(_cidade_por_cep)
     return data
 
 
@@ -293,7 +371,11 @@ def prepare_activities(activities: pd.DataFrame) -> PreparedActivities:
         )
     ].copy()
 
-    baixa_column = find_column(list(cleaned.columns), "baixa")
+    # Cód.Baixa (código de 3 dígitos) tem prioridade sobre Tipo de Baixa e
+    # Status da Baixa: é ele que mapeia descrição/status em baixas.tsv.
+    baixa_column = find_column(list(cleaned.columns), "cod.baixa") or find_column(
+        list(cleaned.columns), "baixa"
+    )
     if baixa_column:
         baixa_descriptions = load_baixas()
         baixa_source = clean_text(cleaned[baixa_column])

@@ -36,10 +36,10 @@ from openpyxl.utils.exceptions import InvalidFileException
 
 from components.sidebar import render_team_filters
 from services.base_diaria import (
-    REQUIRED_COLUMNS,
     BaseDiariaPreparada,
     add_team_metadata,
     filter_activities,
+    find_column,
     load_activities,
     load_asset_snapshot,
     prepare_activities,
@@ -467,6 +467,21 @@ def ultimo_erro_sincronizacao() -> str:
     return str(st.session_state.get(SESSION_ERRO_KEY, "") or "")
 
 
+def _colunas_minimas_ok(df: pd.DataFrame) -> bool:
+    """Colunas mínimas p/ a sincronização (após o mapeamento do loader).
+
+    Basta status + contrato: o preparo completa as demais canônicas
+    (Recurso/Data/Cidade/horários) quando ausentes — é o caso do schema da
+    aba Base do Rota ABCDM (Status/Monitor/Contrato*/Endereço Completo).
+    """
+    if "Status da Atividade" not in df.columns:
+        return False
+    return (
+        find_column(list(df.columns), "contrato") is not None
+        or "Número da WO" in df.columns
+    )
+
+
 def _ler_conteudo_sync_com_aba(conteudo: bytes) -> tuple[pd.DataFrame, str | None]:
     """Lê o conteúdo baixado e devolve ``(df, aba_utilizada)``.
 
@@ -520,7 +535,7 @@ def _ler_conteudo_sync_com_aba(conteudo: bytes) -> tuple[pd.DataFrame, str | Non
             continue
         if primeiro is None:
             primeiro = (df, folha)
-        if set(REQUIRED_COLUMNS).issubset(df.columns):
+        if _colunas_minimas_ok(df):
             return df, folha
     if primeiro is not None:
         return primeiro
@@ -555,15 +570,12 @@ def sincronizar_base_master(force: bool = False) -> pd.DataFrame | None:
                             "a planilha foi baixada, mas a aba lida está vazia "
                             "(verifique planilha_master.aba/Base)."
                         )
-                    colunas_ausentes = [
-                        coluna for coluna in REQUIRED_COLUMNS if coluna not in df.columns
-                    ]
-                    if colunas_ausentes:
+                    if not _colunas_minimas_ok(df):
                         colunas_encontradas = ", ".join(str(c) for c in df.columns)
                         raise ValueError(
-                            "a aba lida não tem as colunas da base diária "
-                            f"(faltando: {', '.join(colunas_ausentes)}; "
-                            f"encontradas: {colunas_encontradas})."
+                            "a aba lida não tem as colunas mínimas "
+                            "(status/contrato) da base diária "
+                            f"(encontradas: {colunas_encontradas})."
                         )
                 except Exception as error:
                     st.session_state[SESSION_ERRO_KEY] = (
@@ -619,11 +631,11 @@ def verificar_auto_refresh() -> None:
 def _preparar(
     df: pd.DataFrame, source_name: str, uploaded_file
 ) -> BaseDiariaPreparada:
-    missing_columns = [column for column in REQUIRED_COLUMNS if column not in df]
-    if missing_columns:
+    if not _colunas_minimas_ok(df):
         st.error(
-            "O arquivo não contém todas as colunas necessárias para o painel: "
-            + ", ".join(missing_columns)
+            "O arquivo não contém as colunas mínimas para o painel "
+            "(status do atendimento e contrato). Encontradas: "
+            + ", ".join(str(c) for c in df.columns[:12])
         )
         st.stop()
 

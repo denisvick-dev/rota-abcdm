@@ -21,6 +21,22 @@ Todas as mudanças relevantes do portal são registradas aqui. O formato segue
   `planilha_master.google_drive_file_id` cadastrado, a planilha é baixada
   do Drive (`uc?export=download`, fonte prioritária sobre Graph/URL direta;
   a Home indica “Google Drive” na fonte).
+- **Definições da aba Base nos indicadores:** Contratos = distintos de
+  `Contrato*`; O.S. = Σ `Total`; quebra = Σ `Improdutivo` ÷ Σ `Total`
+  (Quebra Geral e Volumetria ponderadas, com fallback às contagens
+  atuais quando as colunas não existem).
+- **Derivações da aba Base p/ os dashboards:** sem colunas canônicas, o
+  loader preenche `Data` com o dia corrente (arquivo do dia), `Início`
+  pelo `Período` (Manhã 08h/Tarde I 13h/Tarde II 17h), `Fim` pelo
+  `Fim Janela` e `Cidade` pela faixa do CEP no ABCDM.
+- **Cód.Baixa e Concat.Os da aba Base:** o preparo usa `Cód.Baixa`
+  (código de 3 dígitos) como fonte das descrições/status de baixa e o
+  `Concat.Os` como número da WO preferencial (fallback: `Contrato*`).
+- **Colunas da aba Base (Rota ABCDM) mapeadas:** o loader traduz o schema
+  alternativo (`Status.2`→Status da Atividade, `Status`→Status da Baixa,
+  `Monitor`→Recurso, `Endereço Completo`→Endereço, `Contrato*`→Número da WO)
+  e a sincronização/preparo passam a exigir só o mínimo (status+contrato),
+  completando as demais canônicas no preparo.
 - **Reorganização corporativa das telas (TOTALE navy):** cabeçalho padrão
   (`render_cabecalho_pagina`) na Home e nas 3 páginas, títulos de seção
   padronizados, KPIs/métricas e abas em tons corporativos no `style.css`;

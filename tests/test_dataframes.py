@@ -312,3 +312,99 @@ def test_load_activities_detecta_csv_sem_extensao():
 def test_load_activities_rejeita_binario_sem_extensao():
     with pytest.raises(ValueError, match="Formato de arquivo não suportado"):
         load_activities(b"\x00\x01\x02\x03", "arquivo")
+
+
+def test_load_activities_mapeia_colunas_da_aba_base():
+    conteudo = (
+        "Status;Improdutivo;Total;Contrato*;Tipo Atividade;GPON;Tipo de Baixa;"
+        "Período;Monitor;Segmento;Status.2;Endereço Completo;Tipo Residência\n"
+        "Não Executada;2;2;WO-1;Novos Domicílios;Sim;-;Manhã;"
+        "MAICON APARECIDO FARIA;Instalação;concluido;"
+        "RUA A, 27 - CENTRO;CASA\n"
+    ).encode("utf-8")
+    loaded = load_activities(conteudo, "base.csv")
+
+    assert loaded.loc[0, "Status da Atividade"] == "concluido"
+    assert loaded.loc[0, "Status da Baixa"] == "Não Executada"
+    assert loaded.loc[0, "Recurso"] == "MAICON APARECIDO FARIA"
+    assert loaded.loc[0, "Endereço"] == "RUA A, 27 - CENTRO"
+    assert loaded.loc[0, "Número da WO"] == "WO-1"
+    assert loaded.loc[0, "Tipo de Atividade.1"] == "Novos Domicílios"
+
+
+def test_baixa_status_aceita_status_literal():
+    from services.atividades import baixa_status
+
+    assert baixa_status("Executada", {}) == "Executada"
+    assert baixa_status("Não Executada", {}) == "Não Executada"
+
+
+def test_prepare_usa_cod_baixa_como_fonte_da_baixa():
+    conteudo = (
+        "Status;Contrato*;Concat.Os;Monitor;Status.2;Cód.Baixa;Tipo de Baixa\n"
+        "Não Executada;WO-1;WO-1,WO-2;MAICON;concluido;101;Comercial/Cliente\n"
+    ).encode("utf-8")
+    loaded = load_activities(conteudo, "base.csv")
+    prepared = prepare_activities(loaded)
+
+    # WO preferencial vem de Concat.Os; baixa vem do código (101 -> Não Executada).
+    assert loaded.loc[0, "Número da WO"] == "WO-1,WO-2"
+    assert prepared.contract_column == "Contrato*"
+    assert prepared.data.loc[loaded.index[0], "_StatusBaixa"] == "Não Executada"
+    assert prepared.data.loc[loaded.index[0], "_Baixa"].startswith("101 -")
+
+
+def test_load_activities_deriva_data_horario_e_cidade_da_aba_base():
+    from datetime import date
+
+    conteudo = (
+        "Status;Contrato*;Concat.Os;Monitor;Status.2;Período;CEP;Fim Janela\n"
+        "Executada;WO-1;WO-1;MAICON;concluido;Manhã;09010-000;12:00\n"
+        "Executada;WO-2;WO-2;MAICON;concluido;Tarde I;09710-000;16:00\n"
+        "Pendente;WO-3;WO-3;ANA;pendente;Tarde II;09510-000;21:00\n"
+    ).encode("utf-8")
+    loaded = load_activities(conteudo, "base.csv")
+
+    hoje = date.today().strftime("%d/%m/%Y")
+    assert list(loaded["Data"]) == [hoje, hoje, hoje]
+    assert list(loaded["Início"]) == ["08:00", "13:00", "17:00"]
+    assert list(loaded["Fim"]) == ["12:00", "16:00", "21:00"]
+    assert list(loaded["Cidade"]) == [
+        "Santo André",
+        "São Bernardo do Campo",
+        "São Caetano do Sul",
+    ]
+
+
+def test_volume_ponderado_por_total_e_improdutivo():
+    from services.volumetria import volume_counts, volume_metrics_for
+
+    orders = pd.DataFrame(
+        {
+            "_Executada": [True, False, False],
+            "_Improdutiva": [False, True, False],
+            "_Pendente": [False, False, True],
+            "Total": [4, 2, 3],
+            "Improdutivo": [1, 2, 0],
+        }
+    )
+    metricas = volume_metrics_for(orders, technicians=2)
+    assert metricas["total"] == 9
+    assert metricas["unproductive"] == 3
+    assert metricas["executed"] == 3
+    assert metricas["pending"] == 3
+    assert metricas["break_rate"] == pytest.approx(1 / 3)
+
+    contagens = volume_counts(
+        pd.DataFrame(
+            {
+                "Total": [4, 2],
+                "Número da WO": ["A", "B"],
+                "Recurso": ["Ana", "Ana"],
+                "Contrato*": ["C1", "C1"],
+            }
+        ),
+        "Contrato*",
+    )
+    assert contagens["Contratos"] == 1
+    assert contagens["Total de tarefas"] == 6
