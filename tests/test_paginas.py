@@ -8,7 +8,10 @@ import pytest
 from planilha_falsa import AbaFalsa, PlanilhaFalsa
 from streamlit.testing.v1 import AppTest
 
+from components import layout
 from services import diario_bordo as diario
+from services import sincronizacao
+from services.horario import hoje
 
 PROJETO = Path(__file__).resolve().parent.parent
 AMOSTRA = (PROJETO / "data" / "exemplos" / "base_diaria_exemplo.csv").read_bytes()
@@ -142,6 +145,103 @@ def test_tecnicos_montados_acompanham_o_filtro_ate_serem_informados():
     app.number_input[0].set_value(5).run()
     sem_erros(app)
     assert montados() == 5
+
+
+# ── Planilha sincronizada ──────────────────────────────────────────────────
+
+
+@pytest.fixture
+def nuvem(monkeypatch) -> dict:
+    """Planilha master falsa: o teste troca o CSV e o painel baixa de novo."""
+    resposta = {"csv": DUAS_DATAS.decode()}
+
+    def baixar(url):
+        csv = resposta["csv"]
+        return (csv.encode(), "google_drive", "") if csv else (None, "", "HTTP 500")
+
+    monkeypatch.setattr(sincronizacao, "url_planilha_master", lambda: "https://exemplo/rota.csv")
+    monkeypatch.setattr(sincronizacao, "_baixar_planilha_master", baixar)
+    return resposta
+
+
+def clicar(app: AppTest, rotulo: str) -> AppTest:
+    return next(b for b in app.button if b.label == rotulo).click().run()
+
+
+@pytest.mark.parametrize("pagina", PAINEIS)
+def test_painel_diz_quando_a_planilha_foi_conferida(nuvem, pagina):
+    app = abrir(pagina)
+    sem_erros(app)
+    linha = contexto(app)
+    assert linha.startswith("Arquivo: Planilha master · ")
+    assert "01/01/2027" in linha
+    assert "conferida às" in linha
+    assert "Atualizar agora" in [botao.label for botao in app.button]
+
+
+def test_planilha_nova_muda_os_numeros_e_mantem_os_filtros(nuvem):
+    app = abrir()
+    app.sidebar.multiselect[0].set_value(["M1"]).run()
+    assert indicadores(app)["Executadas"] == "0"
+    assert not app.toast
+
+    nuvem["csv"] = nuvem["csv"].replace("01/01/2027;pendente;3", "01/01/2027;concluído;3")
+    clicar(app, "Atualizar agora")
+    app.run()
+
+    sem_erros(app)
+    assert indicadores(app)["Executadas"] == "3"
+    assert app.sidebar.multiselect[0].value == ["M1"]
+
+
+def test_atualizar_agora_sempre_responde(nuvem):
+    app = clicar(abrir(), "Atualizar agora")
+    assert "não mudou" in app.toast[0].value
+
+    nuvem["csv"] = ""
+    clicar(app, "Atualizar agora")
+    sem_erros(app)
+    assert "não respondeu" in app.toast[0].value
+    assert any("Sem resposta da planilha" in texto.value for texto in app.markdown)
+    assert indicadores(app)["O.S."] == "4"
+
+
+def test_primeira_carga_com_falha_se_recupera(nuvem):
+    csv, nuvem["csv"] = nuvem["csv"], ""
+    app = abrir()
+    sem_erros(app)
+    assert "HTTP 500" in app.warning[0].value
+
+    nuvem["csv"] = csv
+    clicar(app, "Atualizar agora")
+    app.run()
+    assert indicadores(app)["O.S."] == "4"
+
+
+def test_base_de_outro_dia_fica_em_destaque(nuvem):
+    nuvem["csv"] = nuvem["csv"].replace("/2026", "/2020").replace("/2027", "/2021")
+    assert "**dados de 01/01/2021, não de hoje**" in contexto(abrir())
+    sincronizacao._estado.clear()
+    nuvem["csv"] = nuvem["csv"].replace("01/01/2021", f"{hoje():%Y-%m-%d} 00:00:00")
+    linha = contexto(abrir())
+    assert f"{hoje():%d/%m/%Y}" in linha  # data do Excel, sem a hora
+    sincronizacao._estado.clear()
+    nuvem["csv"] = "Contrato;Status da Atividade;Data\nC1;pendente;a definir\n"
+    assert "não de hoje" not in contexto(abrir())
+    assert "não de hoje" not in linha
+    assert "00:00:00" not in linha
+
+
+def test_janela_aberta_segura_a_atualizacao(nuvem):
+    app = abrir()
+    assert app.session_state[layout._JANELA_ABERTA] is False
+    clicar(app, "Resumo para WhatsApp")
+    assert app.session_state[layout._JANELA_ABERTA] is True
+    app.run()
+    assert app.session_state[layout._JANELA_ABERTA] is False
+
+
+# ── Diário de Bordo ────────────────────────────────────────────────────────
 
 
 def test_diario_lanca_em_lote_sem_sobrescrever(monkeypatch):

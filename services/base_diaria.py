@@ -42,6 +42,7 @@ DATA_DIR = Path(__file__).resolve().parent.parent / "data" / "base"
 BAIXAS_FILE = DATA_DIR / "baixas.tsv"
 ASSETS_FILE = DATA_DIR / "ativos.csv"
 
+DATA_ISO = r"^(\d{4})-(\d{2})-(\d{2})(?:[ T].*)?$"
 DELIMITADORES = (";", ",", "\t", "|")
 
 # Primeiros cinco dígitos do CEP em cada cidade atendida.
@@ -61,7 +62,8 @@ class BaseDiaria:
     """Base carregada, filtrada e classificada, igual para todas as páginas."""
 
     fonte: str
-    atualizada_em: datetime | None
+    versao: int | None  # da planilha sincronizada; None no arquivo enviado
+    atualizada_em: datetime | None  # de quando são os números
     datas: list[str]
     ordens: pd.DataFrame
     linhas: int
@@ -276,6 +278,8 @@ def prepare_activities(activities: pd.DataFrame) -> PreparedActivities:
     cleaned = activities.copy()
     for column in REQUIRED_COLUMNS:
         cleaned[column] = clean_text(cleaned[column]) if column in cleaned.columns else ""
+    # Célula de data do Excel chega como "2026-12-23 00:00:00".
+    cleaned["Data"] = cleaned["Data"].str.replace(DATA_ISO, r"\3/\2/\1", regex=True)
 
     contract_column = coluna_de_contrato(cleaned)
     has_contract = is_present(cleaned[contract_column])

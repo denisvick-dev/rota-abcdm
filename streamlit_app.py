@@ -17,12 +17,11 @@ from components.componentes import (
     render_indicadores,
     render_tabela,
 )
-from components.layout import base_ou_parar, iniciar_pagina
+from components.layout import base_ou_parar, iniciar_pagina, segurar_atualizacao
 from services.atividades import format_integer, format_percent, is_missing
 from services.base_diaria import BaseDiaria
 from services.ordens import EXECUTADA, META_QUEBRA, listar_ordens, somar_por, totais
 from services.quebra import motivos
-from services.sincronizacao import sincronizar_base_master
 from services.whatsapp import gerar_imagem, legenda_whatsapp, montar_resumo, texto_whatsapp
 
 LIMITE_BARRAS = 8
@@ -63,7 +62,7 @@ def _botao_compartilhar(imagem: bytes, legenda: str, texto: str) -> None:
     )
 
 
-@st.dialog("Resumo para o WhatsApp", width="medium")
+@st.dialog("Resumo para o WhatsApp", width="medium", on_dismiss="rerun")
 def _abrir_resumo(base: BaseDiaria) -> None:
     data = base.datas[-1] if base.datas else ""
     periodo = " a ".join(dict.fromkeys([*base.datas[:1], data]))
@@ -83,19 +82,6 @@ def _abrir_resumo(base: BaseDiaria) -> None:
     st.image(imagem)
 
 
-def _render_acoes(base: BaseDiaria) -> None:
-    with st.container(horizontal=True):
-        if st.button("Resumo para WhatsApp", icon=":material/share:", type="primary"):
-            _abrir_resumo(base)
-        if base.atualizada_em:
-            st.button(
-                "Sincronizar agora",
-                icon=":material/sync:",
-                on_click=sincronizar_base_master,
-                kwargs={"force": True},
-            )
-
-
 def _render_lacunas(base: BaseDiaria) -> None:
     """Avisa só o que falta preencher na planilha, em uma linha."""
     campos = {"Recurso": "sem técnico", "Cidade": "sem cidade", "Início": "sem horário"}
@@ -112,7 +98,9 @@ iniciar_pagina("Início", "Situação da operação ABCDM no dia.", ":material/h
 base = base_ou_parar()
 geral = totais(base.ordens)
 
-_render_acoes(base)
+if st.button("Resumo para WhatsApp", icon=":material/share:", type="primary"):
+    segurar_atualizacao()
+    _abrir_resumo(base)
 render_indicadores(
     [
         Indicador(
@@ -157,7 +145,10 @@ with motivos_col:
     )
 
 pendencias = base.ordens.loc[base.ordens["Status Quebra"].ne(EXECUTADA)]
-with st.expander(f"Pendentes e não executadas ({format_integer(len(pendencias))})"):
+# Com chave, a lista continua aberta quando a quantidade no título muda.
+with st.expander(
+    f"Pendentes e não executadas ({format_integer(len(pendencias))})", key="lista_pendencias"
+):
     render_tabela(
         listar_ordens(pendencias),
         descricao="O.S. pendentes e não executadas",

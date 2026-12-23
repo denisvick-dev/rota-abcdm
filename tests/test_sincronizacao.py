@@ -1,11 +1,14 @@
 """Testes da sincronização com a Microsoft (Graph app-only + fallback direto)."""
 
 import base64
+import re
+import time
 from io import BytesIO
+from threading import Event
+from zipfile import ZipFile
 
 import pandas as pd
 import pytest
-import streamlit as st
 from openpyxl import Workbook
 
 from services import sincronizacao
@@ -15,10 +18,6 @@ from services.quebra import matriz_executiva, resumo_segmentos
 
 EMAIL = "denis.vick@TOTALTECNOLOGIA.onmicrosoft.com"
 URL = "https://totale-my.sharepoint.com/pessoal/planilha.xlsx"
-CHAVES_SESSAO = (
-    sincronizacao._GRAPH_TOKEN_KEY,
-    sincronizacao._GRAPH_TOKEN_EXP_KEY,
-)
 
 
 class RespostaFalsa:
@@ -30,21 +29,6 @@ class RespostaFalsa:
 
     def json(self):
         return self._payload
-
-
-@pytest.fixture(autouse=True)
-def _limpa_token():
-    for chave in CHAVES_SESSAO:
-        try:
-            del st.session_state[chave]
-        except Exception:
-            pass
-    yield
-    for chave in CHAVES_SESSAO:
-        try:
-            del st.session_state[chave]
-        except Exception:
-            pass
 
 
 def test_conta_responsavel_vem_dos_secrets(monkeypatch):
@@ -139,6 +123,18 @@ def _xlsx(abas: dict) -> bytes:
     return buf.getvalue()
 
 
+def _com_horario(conteudo: bytes, salva_em: str) -> bytes:
+    """O openpyxl grava a hora atual ao salvar; aqui ela vira a do teste."""
+    saida = BytesIO()
+    with ZipFile(BytesIO(conteudo)) as origem, ZipFile(saida, "w") as destino:
+        for item in origem.namelist():
+            dados = origem.read(item)
+            if item == "docProps/core.xml":
+                dados = re.sub(rb"(modified[^>]*>)[^<]+", rb"\g<1>" + salva_em.encode(), dados)
+            destino.writestr(item, dados)
+    return saida.getvalue()
+
+
 def _linha_valida(recurso: str):
     return [
         recurso,
@@ -214,7 +210,7 @@ def test_sincronizar_registra_o_erro_da_tentativa(monkeypatch, tmp_path):
 
     resultado = sincronizacao.sincronizar_base_master(force=True)
 
-    assert resultado.dados is None
+    assert resultado.base is None
     assert "HTTP 401" in resultado.erro
 
 
@@ -234,7 +230,7 @@ def test_sincronizar_informa_colunas_minimas_e_encontradas(monkeypatch, tmp_path
 
     resultado = sincronizacao.sincronizar_base_master(force=True)
 
-    assert resultado.dados is None
+    assert resultado.base is None
     assert "colunas mínimas (status/contrato)" in resultado.erro
     assert "encontradas: Recurso, Login do Técnico, Data" in resultado.erro
 
@@ -484,6 +480,8 @@ def downloads(monkeypatch, tmp_path):
 
     def baixar(url):
         chamadas.append(url)
+        if liberar := respostas.get("liberar"):
+            liberar.wait(10)
         if respostas["csv"] is None:
             return None, "", "HTTP 500"
         return respostas["csv"].encode(), "url_direta", ""
@@ -494,54 +492,141 @@ def downloads(monkeypatch, tmp_path):
     return chamadas, respostas
 
 
+def sincronizar(force: bool = False) -> sincronizacao.EstadoSincronizacao:
+    """Sincroniza e espera o download em segundo plano terminar."""
+    estado = sincronizacao.sincronizar_base_master(force)
+    if estado.download:
+        estado.download.join(10)
+    return estado
+
+
+def avancar(monkeypatch, segundos: int) -> None:
+    instante = time.time() + segundos
+    monkeypatch.setattr(sincronizacao.time, "time", lambda: instante)
+
+
 def test_um_download_por_intervalo_para_todas_as_sessoes(downloads, monkeypatch):
     chamadas, _ = downloads
     assert sincronizacao.AUTO_REFRESH_SECONDS == 120
     for _ in range(4):
-        sincronizacao.sincronizar_base_master()
+        sincronizar()
     assert len(chamadas) == 1
 
-    sincronizacao.sincronizar_base_master(force=True)
+    sincronizar(force=True)
     assert len(chamadas) == 2
 
-    agora = sincronizacao.time.time()
-    monkeypatch.setattr(sincronizacao.time, "time", lambda: agora + 121)
-    sincronizacao.sincronizar_base_master()
+    avancar(monkeypatch, 121)
+    sincronizar()
     assert len(chamadas) == 3
+
+
+def test_ninguem_espera_o_download_de_rotina(downloads, monkeypatch):
+    chamadas, respostas = downloads
+    sincronizar()
+    respostas["csv"] += "0013;pendente;09123000\n"
+    liberar = respostas["liberar"] = Event()
+    avancar(monkeypatch, 121)
+
+    for _ in range(3):  # três sessões durante o mesmo download
+        estado = sincronizacao.sincronizar_base_master()
+        assert estado.baixando
+        assert len(estado.base.dados) == 1
+
+    liberar.set()
+    estado.download.join(10)
+    assert len(estado.base.dados) == 2
+    assert estado.base.versao == 2
+    assert len(chamadas) == 2
+
+
+def test_depois_de_uma_pausa_espera_os_numeros_novos(downloads, monkeypatch):
+    _, respostas = downloads
+    sincronizar()
+    respostas["csv"] += "0013;pendente;09123000\n"
+    avancar(monkeypatch, 3600)
+    assert len(sincronizacao.sincronizar_base_master().base.dados) == 2
 
 
 def test_falha_tambem_espera_o_intervalo_e_mantem_a_base(downloads):
     chamadas, respostas = downloads
-    estado = sincronizacao.sincronizar_base_master()
+    conferida_em = sincronizar().base.conferida_em
     respostas["csv"] = None
-    sincronizacao.sincronizar_base_master(force=True)
-    sincronizacao.sincronizar_base_master()
+    sincronizar(force=True)
+    estado = sincronizar()
 
     assert len(chamadas) == 2
     assert estado.erro == "HTTP 500"
-    assert len(estado.dados) == 1
+    assert len(estado.base.dados) == 1
+    assert estado.base.conferida_em == conferida_em
 
 
 def test_versao_so_muda_quando_a_planilha_muda(downloads):
     _, respostas = downloads
-    estado = sincronizacao.sincronizar_base_master()
-    versao = estado.versao
-    assert sincronizacao.sincronizar_base_master(force=True).versao == versao
+    primeira = sincronizar().base
+    segunda = sincronizar(force=True).base
+    assert segunda.versao == primeira.versao
+    assert segunda.conferida_em > primeira.conferida_em
     respostas["csv"] += "0013;pendente;09123000\n"
-    assert sincronizacao.sincronizar_base_master(force=True).versao == versao + 1
+    assert sincronizar(force=True).base.versao == primeira.versao + 1
+
+
+def test_arquivo_igual_nao_e_lido_de_novo(downloads, monkeypatch):
+    sincronizar()
+
+    def ler(conteudo):
+        raise AssertionError("não deveria reler o mesmo arquivo")
+
+    monkeypatch.setattr(sincronizacao, "_ler_planilha", ler)
+    assert sincronizar(force=True).erro == ""
+    # Trocar a aba nos secrets exige nova leitura, mesmo com o arquivo igual.
+    monkeypatch.setattr(sincronizacao, "aba_planilha_master", lambda: "ROTA")
+    assert "não deveria reler" in sincronizar(force=True).erro
+
+
+def test_salvar_sem_mudar_a_aba_atualiza_so_o_horario(downloads, monkeypatch, aba_base):
+    tabela = [list(aba_base.columns), *aba_base.values.tolist()]
+    arquivos = [
+        _com_horario(_xlsx({"Base": tabela, "Notas": [[nota]]}), f"2026-12-23T18:{minuto}:00Z")
+        for minuto, nota in ((15, "antes"), (40, "depois"))
+    ]
+    fila = iter(arquivos)
+    monkeypatch.setattr(
+        sincronizacao, "_baixar_planilha_master", lambda url: (next(fila), "google_drive", "")
+    )
+
+    primeira = sincronizar().base
+    segunda = sincronizar(force=True).base
+
+    assert (primeira.fonte, primeira.origem) == ("Planilha master, aba Base", "Google Drive")
+    assert f"{primeira.salva_em:%d/%m %H:%M}" == "23/12 15:15"  # UTC para Brasília
+    assert f"{segunda.horario:%H:%M}" == "15:40"
+    assert segunda.versao == primeira.versao
+    assert segunda.dados is primeira.dados
+
+
+def test_sem_horario_no_arquivo_vale_o_do_download(downloads):
+    base = sincronizar().base
+    assert base.salva_em is None
+    assert base.horario == base.conferida_em
+
+
+def test_codigo_novo_descarta_a_base_lida_pelo_antigo(downloads, monkeypatch):
+    antigo = sincronizar()
+    monkeypatch.setattr(sincronizacao, "VERSAO_DO_CODIGO", "outra")
+    assert sincronizacao.estado_sincronizacao() is not antigo
 
 
 def test_cache_em_disco_preserva_zeros_a_esquerda(downloads):
     _, respostas = downloads
-    sincronizacao.sincronizar_base_master()
+    sincronizar()
     respostas["csv"] = None
-    sincronizacao.estado_sincronizacao.clear()
+    sincronizacao._estado.clear()
 
-    estado = sincronizacao.sincronizar_base_master()
+    base = sincronizar().base
 
-    assert estado.fonte == "Cache local"
-    assert estado.dados.loc[0, ["Contrato", "CEP"]].tolist() == ["0012", "09123000"]
-    assert estado.dados.loc[0, "Cidade"] == "Santo André"
+    assert base.fonte == sincronizacao.COPIA_LOCAL
+    assert base.dados.loc[0, ["Contrato", "CEP"]].tolist() == ["0012", "09123000"]
+    assert base.dados.loc[0, "Cidade"] == "Santo André"
 
 
 def test_so_com_drive_a_falha_nao_tenta_url_vazia(monkeypatch):

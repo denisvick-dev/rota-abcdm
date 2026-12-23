@@ -31,9 +31,18 @@ ruff format .
 
 1. **Arquivo enviado** pela barra lateral (CSV, XLSX ou XLSM). Vale em todas as
    páginas até você escolher "Voltar à planilha sincronizada".
-2. **Planilha master**, baixada a cada 120 segundos (um download para todos os
-   usuários). Se a nuvem falhar, o painel usa a última base salva em
-   `data/base_sincronizada.csv`.
+2. **Planilha master**, conferida a cada 120 segundos em segundo plano (um
+   download para todos os usuários). Se a nuvem falhar, o painel avisa e usa a
+   última base salva em `data/base_sincronizada.csv`.
+
+Quando a planilha muda, a tela se atualiza sozinha em até 15 segundos depois do
+download, sem perder filtros, aba aberta nem rolagem. Com o resumo do WhatsApp
+aberto, ela espera a janela fechar. **Atualizar agora**, no topo dos painéis,
+baixa a planilha na hora.
+
+A linha do topo mostra dois horários: **salva** é o último salvamento da planilha
+no Excel, ou seja, de quando são os números; **conferida** é a última vez que o
+painel a baixou. Se a base for de outro dia, a data aparece em destaque.
 
 Os três painéis abrem na data mais recente da base. Linhas sem contrato são
 descartadas. As referências ficam em `data/base/`: `baixas.tsv` (códigos de
