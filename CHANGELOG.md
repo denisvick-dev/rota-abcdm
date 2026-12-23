@@ -17,6 +17,12 @@ Todas as mudanças relevantes do portal são registradas aqui. O formato segue
 - **Imagem com as fontes do painel** (Manrope e Inter), em `assets/fonts/`.
 
 ### Corrigido
+- **Percentuais de Novos Domicílios, PME e Migração** com a aba Base: o painel
+  lia `Tipo de Atividade` ("Normal") em vez de `Tipo Atividade`, e tudo ia para
+  Outros.
+- **Contratos** contados pela coluna `Contrato`; `Contrato*` é um marcador, e o
+  painel mostrava sempre 1.
+- `Concat.Os` (lista de tipos de O.S.) deixa de ser usada como número da WO.
 - **Uma regra só para todas as telas** (`services/ordens.py`): Início,
   Volumetria, Quebra Geral e WhatsApp mostram os mesmos totais. Antes, uma O.S.
   com `Improdutivo` menor que `Total` contava de formas diferentes em cada tela.

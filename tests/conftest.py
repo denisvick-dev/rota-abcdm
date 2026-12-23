@@ -68,3 +68,72 @@ def atividades() -> pd.DataFrame:
 @pytest.fixture
 def ordens(atividades) -> pd.DataFrame:
     return preparar_ordens(atividades)
+
+
+@pytest.fixture
+def aba_base() -> pd.DataFrame:
+    """Aba Base com os cabeçalhos da planilha master: colunas do TOA e calculadas juntas."""
+    colunas = [
+        "Recurso",
+        "Data",
+        "Status da Atividade",
+        "Cidade",
+        "Tipo de Atividade",
+        "Tipo de Atividade_2",
+        "Número da WO",
+        "Contrato",
+        "Cód de Baixa 1",
+        "Status",
+        "Improdutivo",
+        "Total",
+        "Contrato*",
+        "Tipo Atividade",
+        "GPON",
+        "Monitor",
+        "Segmento",
+        "Status.2",
+        "PME",
+        "Cód.Baixa",
+        "Concat.Os",
+        "Os_Migração",
+    ]
+    novos, mudanca, endereco = "Novos Domicílios", "Mudança de Pacote", "Mudança de Endereço"
+    linhas = [
+        # WO, contrato, monitor, tipo, GPON, PME, status, baixa, improdutivo, total
+        ("W1", "101", "M1", novos, "Sim", "Não", "concluído", "409", 0, 3),
+        ("W2", "102", "M1", novos, "Sim", "Não", "concluído", "211", 1, 1),
+        ("W3", "103", "M1", novos, "Sim", "Sim", "concluído", "106", 2, 2),
+        ("W4", "104", "M2", mudanca, "Sim", "Não", "concluído", "409", 0, 3),
+        ("W5", "105", "M2", mudanca, "Sim", "Não", "concluído", "106", 1, 1),
+        ("W6", "106", "M2", mudanca, "Não", "Não", "concluído", "409", 0, 2),
+        ("W7", "107", "M2", endereco, "Sim", "Não", "pendente", "-", 0, 4),
+        ("W8", "107", "M2", endereco, "Sim", "Não", "pendente", "-", 0, 1),
+    ]
+    tabela = [
+        (
+            f"TEC {monitor}",
+            "2026-12-23 00:00:00",
+            status,
+            "MAUA",
+            "Normal",
+            "Instalacao",
+            wo,
+            contrato,
+            "" if baixa == "-" else baixa,
+            "Pendente" if baixa == "-" else "Não Executada" if improdutivo else "Executada",
+            improdutivo,
+            total,
+            1,
+            tipo,
+            gpon,
+            monitor,
+            "Instalação",
+            status,
+            pme,
+            baixa,
+            "1 - ADESAO - INSTALACAO DE ASSINATURA",
+            tipo == mudanca,
+        )
+        for wo, contrato, monitor, tipo, gpon, pme, status, baixa, improdutivo, total in linhas
+    ]
+    return pd.DataFrame(tabela, columns=colunas)

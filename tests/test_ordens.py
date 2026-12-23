@@ -141,6 +141,9 @@ def test_contrato_vazio_usa_a_wo():
         "Número da WO"
     )
     assert coluna_de_contrato(pd.DataFrame({"Contrato*": ["C"], "Contrato": [""]})) == "Contrato*"
+    # Na aba Base, "Contrato*" é um marcador para somar.
+    assert coluna_de_contrato(pd.DataFrame({"Contrato*": ["1"], "Contrato": ["77"]})) == "Contrato"
+    assert coluna_de_contrato(pd.DataFrame({"Contrato*": ["1", "0"]})) == "Número da WO"
 
 
 @pytest.mark.parametrize(

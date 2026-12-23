@@ -45,7 +45,8 @@ Todas as páginas usam a mesma base classificada, em `services/ordens.py`.
 
 - **O.S.** = soma da coluna `Total` (ou `Total de tarefas`). Cada Número da WO
   conta uma vez, mesmo repetido na planilha; sem a coluna, vale 1.
-- **Contratos** = valores distintos de `Contrato*` (ou `Contrato`).
+- **Contratos** = valores distintos de `Contrato`. Na aba Base, `Contrato*` é só
+  um marcador (1 por linha) e não serve para contar.
 - **Quebra** = `Improdutivo` ÷ (`Total` − pendentes). Meta: 20%; 25% em Migração.
 - **Projeção** = total de O.S. × taxa de execução atual.
 - **Quebra sem a baixa 106** (resumo do WhatsApp) = igual à quebra, sem contar
@@ -54,10 +55,13 @@ Todas as páginas usam a mesma base classificada, em `services/ordens.py`.
 
 | Segmento | Regra |
 | --- | --- |
-| Novos Domicílios | Tipo de Atividade = Novos Domicílios, inclusive as PME |
-| PME | Tipo de Atividade = Novos Domicílios e PME = Sim |
-| Migração | Tipo de Atividade = Mudança de Pacote e GPON = Sim |
+| Novos Domicílios | Tipo Atividade = Novos Domicílios, inclusive as PME |
+| PME | Tipo Atividade = Novos Domicílios e PME = Sim |
+| Migração | Tipo Atividade = Mudança de Pacote e GPON = Sim |
 | Outros | Todo o resto |
+
+O tipo vem da coluna `Tipo Atividade`. A coluna `Tipo de Atividade`, do TOA, traz
+"Normal" e só é usada quando a primeira não existe.
 
 As PME aparecem nas duas primeiras linhas, então os segmentos somam mais que o
 total. No Backoffice e na base classificada cada O.S. aparece uma vez, e as PME
