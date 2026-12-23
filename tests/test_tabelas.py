@@ -88,7 +88,7 @@ def test_fila_do_backoffice_pesa_quebra_em_dobro(ordens):
 
 
 def test_auditoria_fecha_a_conta(atividades, ordens):
-    base = BaseDiaria("base.csv", None, [], ordens, len(atividades), 0, 0)
+    base = BaseDiaria("base.csv", None, None, [], ordens, len(atividades), 0, 0)
     etapas = auditoria(base).set_index("Etapa")["Quantidade"]
     assert etapas["Linhas no recorte"] == 11
     assert etapas["Linhas repetidas da mesma WO ou sem WO"] == 1

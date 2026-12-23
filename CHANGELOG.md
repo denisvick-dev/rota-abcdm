@@ -6,6 +6,17 @@ Todas as mudanças relevantes do portal são registradas aqui. O formato segue
 ## [Não publicado]
 
 ### Alterado
+- **A tela se atualiza sozinha** quando a planilha muda, sem perder filtros, aba
+  aberta nem rolagem. Antes era preciso clicar em um aviso. Com o resumo do
+  WhatsApp aberto, espera a janela fechar.
+- **Atualizar agora** nos três painéis (antes, só no Início), com resposta: números
+  novos, planilha sem mudança ou falha.
+- **Horário real da planilha:** o painel e o resumo do WhatsApp mostram quando ela
+  foi salva no Excel. Antes, "atualizada em" era só a hora do download. A última
+  conferência aparece ao lado, e base de outro dia fica em destaque.
+- **Download em segundo plano**, sem travar a tela, e arquivo igual não é lido de
+  novo.
+- **Versão nova do painel** passa a valer sem reiniciar o app.
 - **Novos Domicílios inclui as PME.** As PME aparecem nas duas linhas, como na
   tabela dinâmica da planilha, e o total geral não muda. PME e Migração seguem
   com a mesma regra. No Backoffice e na base classificada, cada O.S. continua
@@ -17,6 +28,9 @@ Todas as mudanças relevantes do portal são registradas aqui. O formato segue
 - **Imagem com as fontes do painel** (Manrope e Inter), em `assets/fonts/`.
 
 ### Corrigido
+- **Data da base** como `23/12/2026`; antes saía `2026-12-23 00:00:00` no painel e
+  no resumo do WhatsApp.
+- **Falha na primeira carga** se resolve sozinha, sem recarregar a página.
 - **Percentuais de Novos Domicílios, PME e Migração** com a aba Base: o painel
   lia `Tipo de Atividade` ("Normal") em vez de `Tipo Atividade`, e tudo ia para
   Outros.

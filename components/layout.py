@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from zipfile import BadZipFile
 
 import pandas as pd
@@ -19,23 +20,43 @@ from services.base_diaria import (
     load_asset_snapshot,
     prepare_activities,
 )
+from services.horario import hoje
 from services.ordens import FORA_DA_ROTA, classificar_resultado, preparar_ordens
 from services.sincronizacao import (
     AUTO_REFRESH_SECONDS,
+    COPIA_LOCAL,
+    EstadoSincronizacao,
     colunas_minimas_ok,
     sincronizacao_configurada,
     sincronizar_base_master,
 )
 
 MENSAGEM_SEM_BASE = "Carregue um arquivo CSV, XLSX ou XLSM pela barra lateral para ver os dados."
+# De quanto em quanto tempo a tela procura uma base nova. Só consulta a memória.
+INTERVALO_DA_TELA = 15
+AJUDA_ATUALIZACAO = (
+    f"A planilha é conferida a cada {AUTO_REFRESH_SECONDS // 60} minutos e a tela se atualiza "
+    "sozinha quando ela muda, sem perder filtros nem a aba aberta."
+)
+_VERSAO_VISTA = "versao_vista"
+_JANELA_ABERTA = "janela_aberta"
 
 
 def iniciar_pagina(titulo: str, subtitulo: str, icone: str) -> None:
     """Abertura padrão: configuração, estilo, menu e cabeçalho."""
     st.set_page_config(page_title=f"{titulo} · Painel ABCDM", page_icon=icone, layout="wide")
+    st.session_state[_JANELA_ABERTA] = False
     injetar_style_css()
     render_menu()
     render_cabecalho(titulo, subtitulo)
+
+
+def segurar_atualizacao() -> None:
+    """Adia a atualização automática, que fecharia a janela (``st.dialog``) aberta.
+
+    Vale até a página ser redesenhada, o que acontece ao fechar a janela.
+    """
+    st.session_state[_JANELA_ABERTA] = True
 
 
 # ── Base compartilhada ─────────────────────────────────────────────────────
@@ -61,16 +82,12 @@ def _abrir_arquivo(conteudo: bytes, nome: str) -> pd.DataFrame:
     return tabela
 
 
-def _ordenar_datas(valores: set[str]) -> list[str]:
-    """Datas brasileiras ou ISO em ordem cronológica; ilegíveis vêm primeiro."""
-
-    def chave(valor: str) -> pd.Timestamp:
-        data = pd.to_datetime(valor, format="ISO8601", errors="coerce")
-        if pd.isna(data):
-            data = pd.to_datetime(valor, dayfirst=True, errors="coerce")
-        return pd.Timestamp.min if pd.isna(data) else data
-
-    return sorted(valores, key=chave)
+def _ler_data(valor: str) -> pd.Timestamp:
+    """Data brasileira ou ISO; a ilegível vira a menor data possível."""
+    data = pd.to_datetime(valor, format="ISO8601", errors="coerce")
+    if pd.isna(data):
+        data = pd.to_datetime(valor, dayfirst=True, errors="coerce")
+    return pd.Timestamp.min if pd.isna(data) else data
 
 
 def carregar_base() -> BaseDiaria | None:
@@ -82,21 +99,23 @@ def carregar_base() -> BaseDiaria | None:
     arquivo = render_upload()
     if arquivo is not None:
         tabela = _abrir_arquivo(arquivo.conteudo, arquivo.nome)
-        fonte, atualizada_em = arquivo.nome, None
+        fonte, versao, atualizada_em = arquivo.nome, None, None
     else:
-        estado = sincronizar_base_master()
-        if estado.dados is None:
+        planilha = sincronizar_base_master().base
+        if planilha is None:
             return None
-        tabela, fonte, atualizada_em = estado.dados, estado.fonte, estado.atualizada_em
-        _vigiar_atualizacoes(estado.versao)
+        tabela, fonte = planilha.dados, planilha.fonte
+        versao, atualizada_em = planilha.versao, planilha.horario
+        _avisar_mudanca(versao)
 
     preparada = prepare_activities(tabela)
     atividades = add_team_metadata(preparada.data, load_asset_snapshot())
-    datas = _ordenar_datas(entity_set(atividades, "Data"))
+    datas = sorted(entity_set(atividades, "Data"), key=_ler_data)
     selecao = render_filtros(atividades, datas)
     filtradas = filter_activities(atividades, selecao).reset_index(drop=True)
     return BaseDiaria(
         fonte=fonte,
+        versao=versao,
         atualizada_em=atualizada_em,
         datas=selecao.get("Data", datas),
         ordens=preparar_ordens(filtradas),
@@ -106,25 +125,21 @@ def carregar_base() -> BaseDiaria | None:
     )
 
 
-@st.fragment(run_every=AUTO_REFRESH_SECONDS)
-def _vigiar_atualizacoes(versao_exibida: int) -> None:
-    """Sincroniza em segundo plano e avisa quando a planilha mudou.
-
-    A página não é recarregada sozinha, para não interromper quem está lendo.
-    """
-    estado = sincronizar_base_master()
-    if estado.erro:
-        st.caption(":orange[Nuvem indisponível: usando a última base salva.]", help=estado.erro)
-    if estado.versao != versao_exibida:
-        if st.button("A planilha mudou. Atualizar a tela", icon=":material/refresh:"):
-            st.rerun(scope="app")
+def _avisar_mudanca(versao: int) -> None:
+    """Aviso breve quando a tela já mostrava outra versão da planilha."""
+    vista = st.session_state.get(_VERSAO_VISTA, versao)
+    st.session_state[_VERSAO_VISTA] = versao
+    if vista != versao:
+        st.toast("Números atualizados com a planilha nova.", icon=":material/sync:")
 
 
 def base_ou_parar() -> BaseDiaria:
     """Base com O.S. para mostrar, ou uma mensagem clara e fim da página."""
     base = carregar_base()
     if base is None:
-        _explicar_falta_de_base()
+        st.info(MENSAGEM_SEM_BASE, icon=":material/upload_file:")
+        if sincronizacao_configurada():
+            _acompanhar_planilha(versao_exibida=0)
         st.stop()
     render_contexto(base)
     if base.ordens.empty:
@@ -133,21 +148,87 @@ def base_ou_parar() -> BaseDiaria:
     return base
 
 
-def _explicar_falta_de_base() -> None:
-    st.info(MENSAGEM_SEM_BASE, icon=":material/upload_file:")
-    if sincronizacao_configurada():
-        st.warning(f"A planilha master não pôde ser baixada. {sincronizar_base_master().erro}")
+# ── Linha de contexto e atualização ────────────────────────────────────────
+
+
+def _quando(horario: datetime) -> str:
+    dia = "" if horario.date() == hoje() else f"em {horario:%d/%m} "
+    return f"{dia}às {horario:%H:%M}"
 
 
 def render_contexto(base: BaseDiaria) -> None:
-    """Uma linha com arquivo, data e horário da base em uso."""
-    partes = [f"Arquivo: {base.fonte}"]
-    if base.datas:
-        partes.append(
-            base.datas[0] if len(base.datas) == 1 else f"{base.datas[0]} a {base.datas[-1]}"
+    """Uma linha com arquivo, data, horário da base e o que ficou fora da conta."""
+    periodo = " a ".join(dict.fromkeys([*base.datas[:1], *base.datas[-1:]]))
+    fora = (
+        f"canceladas ou suspensas fora da conta: {format_integer(base.fora_da_rota)}"
+        if base.fora_da_rota
+        else ""
+    )
+    if base.versao is None:
+        st.caption(_juntar(f"Arquivo: {base.fonte}", periodo, fora))
+    else:
+        ultima = _ler_data(base.datas[-1]) if base.datas else pd.Timestamp.min
+        antiga = pd.Timestamp.min < ultima < pd.Timestamp(hoje())
+        _acompanhar_planilha(base.versao, periodo, antiga, fora)
+
+
+def _juntar(*partes: str) -> str:
+    return " · ".join(parte for parte in partes if parte)
+
+
+@st.fragment(run_every=INTERVALO_DA_TELA)
+def _acompanhar_planilha(
+    versao_exibida: int, periodo: str = "", antiga: bool = False, fora: str = ""
+) -> None:
+    """Situação da planilha, sempre em dia; redesenha a página quando ela muda."""
+    with st.container(horizontal=True, vertical_alignment="center"):
+        situacao = st.container()
+        pediu = st.button("Atualizar agora", icon=":material/sync:", type="tertiary")
+    with situacao:
+        if pediu:
+            with st.spinner("Baixando a planilha…"):
+                estado = sincronizar_base_master(force=True)
+        else:
+            estado = sincronizar_base_master()
+
+        mudou = estado.base is not None and estado.base.versao != versao_exibida
+        if mudou and not st.session_state.get(_JANELA_ABERTA):
+            st.rerun(scope="app")
+        if pediu:
+            _responder_pedido(estado)
+        _render_situacao(estado, periodo, antiga, fora)
+
+
+def _responder_pedido(estado: EstadoSincronizacao) -> None:
+    """Resultado de "Atualizar agora" quando não há números novos."""
+    if estado.baixando:
+        st.toast("A planilha está demorando. A tela muda assim que ela chegar.")
+    elif estado.erro:
+        st.toast("A planilha não respondeu. O painel continua tentando.")
+    else:
+        st.toast("A planilha não mudou desde a última leitura.")
+
+
+def _render_situacao(estado: EstadoSincronizacao, periodo: str, antiga: bool, fora: str) -> None:
+    planilha = estado.base
+    if planilha is None:
+        if estado.erro:
+            st.warning(f"A planilha master não pôde ser baixada. {estado.erro}")
+        else:
+            st.caption("Baixando a planilha master…")
+        return
+    if antiga:
+        periodo = f":orange[**dados de {periodo}, não de hoje**]"
+    salva = f"salva {_quando(planilha.salva_em)}" if planilha.salva_em else ""
+    copia = planilha.fonte == COPIA_LOCAL
+    conferida = f"{'baixada' if copia else 'conferida'} {_quando(planilha.conferida_em)}"
+    st.caption(
+        _juntar(f"Arquivo: {planilha.fonte}", periodo, salva, conferida, fora),
+        help=_juntar(AJUDA_ATUALIZACAO, planilha.origem and f"Origem: {planilha.origem}"),
+    )
+    if estado.erro:
+        st.markdown(
+            ":small[:orange[:material/cloud_off: **Sem resposta da planilha.** Os números são os "
+            f"da última leitura, {_quando(planilha.conferida_em)}. O painel continua tentando.]]",
+            help=estado.erro,
         )
-    if base.atualizada_em:
-        partes.append(f"atualizada em {base.atualizada_em:%d/%m às %H:%M}")
-    if base.fora_da_rota:
-        partes.append(f"canceladas ou suspensas fora da conta: {format_integer(base.fora_da_rota)}")
-    st.caption(" · ".join(partes))

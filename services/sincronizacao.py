@@ -8,22 +8,25 @@ Fontes, na ordem de tentativa (configuradas em ``st.secrets``):
    conta ``planilha_master.conta_email`` e, depois, o link compartilhado;
 3. URL direta (``planilha_master.url``).
 
-O download é compartilhado: um só a cada :data:`AUTO_REFRESH_SECONDS` atende
-todas as sessões abertas, mesmo quando falha. A última base válida fica em
+O download é compartilhado e corre em segundo plano: um só a cada
+:data:`AUTO_REFRESH_SECONDS` atende todas as sessões, mesmo quando falha, e
+ninguém espera por ele para usar o painel. A última base válida fica em
 ``data/base_sincronizada.csv`` para quando a nuvem não responder.
 """
 
 from __future__ import annotations
 
 import base64
+import hashlib
 import os
 import re
 import time
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
-from threading import Lock
+from threading import Lock, Thread
+from typing import NamedTuple
 from urllib.parse import parse_qs, quote, urlencode, urlparse, urlunparse
 
 import pandas as pd
@@ -37,27 +40,66 @@ from services.horario import FUSO, agora
 
 CACHE_FILE = Path(__file__).resolve().parent.parent / "data" / "base_sincronizada.csv"
 AUTO_REFRESH_SECONDS = 120
+# Limite para quem precisa esperar o download (primeira carga e "Atualizar agora").
+ESPERA_SEGUNDOS = 30
 ROTULOS_FONTE = {"google_drive": "Google Drive", "microsoft_graph": "Microsoft Graph"}
-_GRAPH_TOKEN_KEY = "ms_graph_token"
-_GRAPH_TOKEN_EXP_KEY = "ms_graph_token_exp"
+COPIA_LOCAL = "Última cópia salva"
+# Fora de st.session_state: o download não pertence a nenhuma sessão.
+_TOKEN_GRAPH: dict[str, tuple[str, float]] = {}
+
+
+class BaseSincronizada(NamedTuple):
+    """Retrato da planilha, trocado inteiro: nenhuma tela mistura duas versões."""
+
+    dados: pd.DataFrame
+    versao: int  # muda só quando o conteúdo da planilha muda
+    fonte: str
+    origem: str
+    salva_em: datetime | None  # último "Salvar" na planilha; só o Excel informa
+    conferida_em: datetime  # último download que deu certo
+
+    @property
+    def horario(self) -> datetime:
+        """De quando são os números: o salvamento ou, sem ele, o download."""
+        return self.salva_em or self.conferida_em
 
 
 @dataclass
 class EstadoSincronizacao:
     """Última base sincronizada, compartilhada por todas as sessões."""
 
-    dados: pd.DataFrame | None = None
-    versao: int = 0  # muda só quando o conteúdo da planilha muda
-    fonte: str = ""
-    atualizada_em: datetime | None = None
+    base: BaseSincronizada | None = None
     erro: str = ""
     tentativa_em: float = 0.0
+    impressao: bytes = b""  # do último arquivo lido, para não reler o que não mudou
+    download: Thread | None = field(default=None, repr=False)
     trava: Lock = field(default_factory=Lock, repr=False)
+
+    @property
+    def baixando(self) -> bool:
+        return self.download is not None and self.download.is_alive()
+
+
+def _versao_do_codigo() -> str:
+    """Impressão dos módulos de ``services``.
+
+    Entra na chave do cache: ao publicar uma versão nova do painel, a base lida
+    pelo código anterior é descartada sem precisar reiniciar o app.
+    """
+    modulos = sorted(Path(__file__).parent.glob("*.py"))
+    return hashlib.sha256(b"".join(modulo.read_bytes() for modulo in modulos)).hexdigest()
+
+
+VERSAO_DO_CODIGO = _versao_do_codigo()
 
 
 @st.cache_resource(show_spinner=False)
+def _estado(versao_do_codigo: str) -> EstadoSincronizacao:
+    return EstadoSincronizacao(base=_ler_cache_local())
+
+
 def estado_sincronizacao() -> EstadoSincronizacao:
-    return EstadoSincronizacao()
+    return _estado(VERSAO_DO_CODIGO)
 
 
 # ── Configuração (secrets) ─────────────────────────────────────────────────
@@ -174,10 +216,9 @@ def _detalhe_erro_microsoft(resposta) -> str:
 def _token_microsoft_graph(config: dict[str, str]) -> tuple[str | None, str]:
     """Token de aplicação (client_credentials) do Microsoft Graph, com cache."""
     instante = time.time()
-    em_cache = st.session_state.get(_GRAPH_TOKEN_KEY)
-    expira_em = float(st.session_state.get(_GRAPH_TOKEN_EXP_KEY, 0.0) or 0.0)
+    em_cache, expira_em = _TOKEN_GRAPH.get(config["client_id"], ("", 0.0))
     if em_cache and expira_em > instante + 60:
-        return str(em_cache), ""
+        return em_cache, ""
     resposta = requests.post(
         f"https://login.microsoftonline.com/{config['tenant_id']}/oauth2/v2.0/token",
         data={
@@ -203,8 +244,7 @@ def _token_microsoft_graph(config: dict[str, str]) -> tuple[str | None, str]:
         validade = int(payload.get("expires_in", 3600))
     except (TypeError, ValueError):
         validade = 3600
-    st.session_state[_GRAPH_TOKEN_KEY] = token
-    st.session_state[_GRAPH_TOKEN_EXP_KEY] = instante + validade
+    _TOKEN_GRAPH[config["client_id"]] = (token, instante + validade)
     return token, ""
 
 
@@ -318,7 +358,8 @@ def _baixar_via_google_drive(file_id: str) -> tuple[bytes | None, str]:
             if _parece_html(resposta.content):
                 erros.append(
                     "Google Drive respondeu HTML (link sem permissão pública "
-                    "— compartilhe como “qualquer pessoa com o link”)."
+                    "— compartilhe como “qualquer pessoa com o link” — ou limite "
+                    "de downloads do arquivo atingido)."
                 )
                 continue
             return resposta.content, ""
@@ -480,64 +521,86 @@ def _validar(dados: pd.DataFrame) -> None:
         )
 
 
+def _quando_foi_salva(conteudo: bytes) -> datetime | None:
+    """Horário do último "Salvar" (o Excel grava em UTC), se o arquivo informar."""
+    if conteudo[:2] != b"PK":
+        return None
+    try:
+        salva_em = load_workbook(BytesIO(conteudo), read_only=True).properties.modified
+    except Exception:  # propriedades ilegíveis não invalidam os dados
+        return None
+    return salva_em.replace(tzinfo=UTC).astimezone(FUSO) if salva_em else None
+
+
 def _baixar_e_guardar(estado: EstadoSincronizacao) -> None:
-    """Atualiza ``estado`` com a planilha da nuvem ou registra o motivo da falha."""
-    estado.erro = ""
-    try:
-        conteudo, fonte, erro = _baixar_planilha_master(url_planilha_master())
-    except Exception as falha:  # rede, DNS, secrets: a página segue com o cache
-        estado.erro = f"Falha na sincronização: {type(falha).__name__}: {falha}"
-        return
-    if not conteudo:
-        estado.erro = erro
-        return
-    try:
-        dados, aba = _ler_planilha(conteudo)
-        _validar(dados)
-    except Exception as falha:
-        estado.erro = f"Conteúdo baixado, mas inválido: {falha}"
-        return
+    """Publica em ``estado`` a planilha da nuvem ou o motivo da falha."""
+    with estado.trava:
+        try:
+            conteudo, fonte, erro = _baixar_planilha_master(url_planilha_master())
+        except Exception as falha:  # rede, DNS, secrets: a página segue com a base que tem
+            estado.erro = f"Falha na sincronização: {type(falha).__name__}: {falha}"
+            return
+        if not conteudo:
+            estado.erro = erro or "A planilha não respondeu."
+            return
 
-    detalhes = [f"aba {aba}" if aba else "", ROTULOS_FONTE.get(fonte, "")]
-    if estado.dados is None or not dados.equals(estado.dados):
-        estado.dados = dados
-        estado.versao += 1
-    estado.fonte = " · ".join(["Planilha master", *filter(None, detalhes)])
-    estado.atualizada_em = agora()
-    try:
-        CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        dados.to_csv(CACHE_FILE, index=False)
-    except OSError:
-        pass  # sem permissão de escrita, só o cache em memória
+        anterior = estado.base
+        impressao = hashlib.sha256(aba_planilha_master().encode() + conteudo).digest()
+        if anterior is not None and impressao == estado.impressao:
+            estado.base = anterior._replace(conferida_em=agora())
+            estado.erro = ""
+            return
+        try:
+            dados, aba = _ler_planilha(conteudo)
+            _validar(dados)
+        except Exception as falha:
+            estado.erro = f"Conteúdo baixado, mas inválido: {falha}"
+            return
+
+        # Salvar sem mexer na aba lida muda o arquivo, não os números da tela.
+        mudou = anterior is None or not dados.equals(anterior.dados)
+        estado.base = BaseSincronizada(
+            dados=dados if mudou else anterior.dados,
+            versao=(anterior.versao if anterior else 0) + int(mudou),
+            fonte=f"Planilha master, aba {aba}" if aba else "Planilha master",
+            origem=ROTULOS_FONTE.get(fonte, ""),
+            salva_em=_quando_foi_salva(conteudo),
+            conferida_em=agora(),
+        )
+        estado.impressao = impressao
+        estado.erro = ""
+        try:
+            CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+            dados.to_csv(CACHE_FILE, index=False)
+        except OSError:
+            pass  # sem permissão de escrita, só o cache em memória
 
 
-def _ler_cache_local(estado: EstadoSincronizacao) -> None:
-    """Usa a última base salva em disco, sempre como texto (mantém zeros)."""
+def _ler_cache_local() -> BaseSincronizada | None:
+    """Última base salva em disco, sempre como texto (mantém zeros)."""
     try:
-        estado.dados = load_activities(CACHE_FILE.read_bytes(), CACHE_FILE.name)
-        salvo_em = CACHE_FILE.stat().st_mtime
+        dados = load_activities(CACHE_FILE.read_bytes(), CACHE_FILE.name)
+        salvo_em = datetime.fromtimestamp(CACHE_FILE.stat().st_mtime, FUSO)
     except (OSError, ValueError):
-        return
-    estado.fonte = "Cache local"
-    estado.atualizada_em = datetime.fromtimestamp(salvo_em, FUSO)
+        return None
+    return BaseSincronizada(dados, 1, COPIA_LOCAL, "", None, salvo_em)
 
 
 def sincronizar_base_master(force: bool = False) -> EstadoSincronizacao:
-    """Garante a base com até :data:`AUTO_REFRESH_SECONDS` de idade.
+    """Devolve a base em memória e, se ela venceu, baixa outra em segundo plano.
 
-    ``force`` baixa agora, sem esperar o intervalo (botão "Sincronizar agora").
+    Só espera o download, até :data:`ESPERA_SEGUNDOS`, quem pediu (``force``) ou
+    quem chega depois de uma pausa sem ninguém no painel, para não ver números
+    de horas atrás.
     """
     estado = estado_sincronizacao()
-    # Com uma base para mostrar, ninguém espera o download de outra sessão.
-    if not estado.trava.acquire(blocking=force or estado.dados is None):
+    if not sincronizacao_configurada():
         return estado
-    try:
-        vencida = time.time() - estado.tentativa_em >= AUTO_REFRESH_SECONDS
-        if sincronizacao_configurada() and (force or vencida):
-            estado.tentativa_em = time.time()
-            _baixar_e_guardar(estado)
-        if estado.dados is None:
-            _ler_cache_local(estado)
-    finally:
-        estado.trava.release()
+    intervalo = time.time() - estado.tentativa_em
+    if force or (intervalo >= AUTO_REFRESH_SECONDS and not estado.baixando):
+        estado.tentativa_em = time.time()
+        estado.download = Thread(target=_baixar_e_guardar, args=(estado,), daemon=True)
+        estado.download.start()
+    if estado.download and (force or estado.base is None or intervalo >= 2 * AUTO_REFRESH_SECONDS):
+        estado.download.join(ESPERA_SEGUNDOS)
     return estado
