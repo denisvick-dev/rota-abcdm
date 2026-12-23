@@ -1,184 +1,163 @@
-"""Main (Home) do Painel ABCDM (multipage nativa).
-
-Shell em components.layout. Mostra o status da sincronização automática da
-planilha master (services.sincronizacao), os KPIs do dia e a visão geral
-da base sincronizada (app_pages.visao_dia — torre de controle e overview,
-absorvidos da antiga página de Atividades), além dos atalhos para
-Volumetria, Quebra Geral e Diário de Bordo.
-"""
+"""Início do Painel ABCDM: situação do dia e envio do resumo."""
 
 from __future__ import annotations
 
+import base64
+import json
+
 import streamlit as st
 
-from app_pages.compartilhar import (
-    gerar_imagem_dashboard,
-    montar_resumo,
-    render_envio_whatsapp,
+from components.componentes import (
+    AZUL,
+    CINZA,
+    LARANJA,
+    Indicador,
+    cor_da_quebra,
+    render_barras,
+    render_indicadores,
+    render_tabela,
 )
-from app_pages.visao_dia import render_overview, render_torre_controle_dia
-from components.layout import (
-    Pagina,
-    cartao_pagina,
-    grade_kpis,
-    iniciar_pagina,
-    secao,
-)
-from services.atividades import format_integer
-from services.volumetria import volume_counts
-from services.sincronizacao import (
-    obter_contexto_base,
-    sincronizacao_configurada,
-    sincronizar_base_master,
-    ultimo_erro_sincronizacao,
-)
+from components.layout import base_ou_parar, iniciar_pagina
+from services.atividades import format_integer, format_percent, is_missing
+from services.base_diaria import BaseDiaria
+from services.ordens import EXECUTADA, META_QUEBRA, listar_ordens, somar_por, totais
+from services.quebra import motivos
+from services.sincronizacao import sincronizar_base_master
+from services.whatsapp import gerar_imagem, montar_resumo, texto_whatsapp
 
-iniciar_pagina(
-    Pagina(
-        "Painel ABCDM",
-        ":material/assignment:",
-        "Controle integrado da operação ABCDM — volumetria, quebra e "
-        "diário de bordo.",
-        titulo_config="Painel ABCDM",
-        sidebar_recolhida=True,
+LIMITE_BARRAS = 8
+
+
+def _botao_compartilhar(imagem: bytes, texto: str) -> None:
+    """Abre o compartilhamento do aparelho com a imagem; sem ele, o WhatsApp Web."""
+    codificada = base64.b64encode(imagem).decode("ascii")
+    # "<" escapado: um motivo digitado na planilha não pode fechar o <script>.
+    texto_js = json.dumps(texto).replace("<", "\\u003c")
+    st.iframe(
+        f"""
+        <button id="enviar" style="width:100%;height:42px;border:0;border-radius:10px;
+          cursor:pointer;background:#128C4B;color:#fff;font:600 15px system-ui,sans-serif">
+          Enviar no WhatsApp</button>
+        <script>
+        document.getElementById("enviar").onclick = async () => {{
+          const texto = {texto_js};
+          try {{
+            const bytes = Uint8Array.from(atob("{codificada}"), c => c.charCodeAt(0));
+            const arquivo = new File([bytes], "abcdm.png", {{type: "image/png"}});
+            if (navigator.canShare && navigator.canShare({{files: [arquivo]}})) {{
+              await navigator.share({{files: [arquivo], text: texto}});
+              return;
+            }}
+          }} catch (erro) {{
+            if (erro.name === "AbortError") return;
+          }}
+          window.open("https://wa.me/?text=" + encodeURIComponent(texto), "_blank");
+        }};
+        </script>
+        """,
+        height=60,
     )
-)
 
-contexto = obter_contexto_base(None)
-if contexto is not None:
-    with st.container(border=True):
-        coluna_status, coluna_acao = st.columns([4, 1], vertical_alignment="center")
-        with coluna_status:
-            st.markdown("**Base sincronizada**")
-            st.caption(
-                f"{format_integer(len(contexto.data))} registros carregados · "
-                f"fonte: {contexto.source_name}"
-            )
-            st.caption("Painéis prontos — use os cartões abaixo ou o menu lateral.")
-        with coluna_acao:
-            if st.button(
+
+@st.dialog("Resumo para o WhatsApp", width="medium")
+def _abrir_resumo(base: BaseDiaria) -> None:
+    data = base.datas[-1] if base.datas else ""
+    resumo = montar_resumo(base.ordens, " a ".join(dict.fromkeys([*base.datas[:1], data])))
+    imagem = gerar_imagem(resumo)
+    texto = texto_whatsapp(resumo)
+    _botao_compartilhar(imagem, texto)
+    st.download_button(
+        "Baixar imagem",
+        data=imagem,
+        file_name=f"abcdm_{data.replace('/', '-') or 'resumo'}.png",
+        mime="image/png",
+        icon=":material/download:",
+        width="stretch",
+        on_click="ignore",
+    )
+    st.caption("No computador, baixe a imagem e anexe à conversa: o botão leva só o texto.")
+    st.image(imagem)
+
+
+def _render_acoes(base: BaseDiaria) -> None:
+    with st.container(horizontal=True):
+        if st.button("Resumo para WhatsApp", icon=":material/share:", type="primary"):
+            _abrir_resumo(base)
+        if base.atualizada_em:
+            st.button(
                 "Sincronizar agora",
                 icon=":material/sync:",
-                width="stretch",
-            ):
-                sincronizar_base_master(force=True)
-                st.rerun()
-            if st.button(
-                "Gerar dashboard p/ WhatsApp",
-                icon=":material/share:",
-                width="stretch",
-                type="primary",
-            ):
-                resumo_wa = montar_resumo(contexto.filtrada, contexto.source_name)
-                st.session_state["dashboard_whatsapp"] = {
-                    "png": gerar_imagem_dashboard(resumo_wa),
-                    "texto": resumo_wa["texto_whatsapp"],
-                    "nome_arquivo": (
-                        "dashboard_abcdm_"
-                        f"{resumo_wa['data'].replace('/', '-') or 'dia'}.png"
-                    ),
-                }
+                on_click=sincronizar_base_master,
+                kwargs={"force": True},
+            )
 
-    painel_wa = st.session_state.get("dashboard_whatsapp")
-    if painel_wa:
-        with st.container(border=True):
-            st.markdown("**Dashboard pronto para enviar**")
-            coluna_imagem, coluna_envio = st.columns([2, 3], vertical_alignment="top")
-            with coluna_imagem:
-                st.image(painel_wa["png"], width=420)
-            with coluna_envio:
-                st.download_button(
-                    "Baixar imagem (PNG)",
-                    data=painel_wa["png"],
-                    file_name=painel_wa["nome_arquivo"],
-                    mime="image/png",
-                    icon=":material/download:",
-                    width="stretch",
-                )
-                render_envio_whatsapp(painel_wa["png"], painel_wa["texto"])
-                st.caption(
-                    "No celular, o envio abre a folha de compartilhamento com a "
-                    "imagem anexada. No PC, baixe a imagem e anexe à conversa "
-                    "(o botão envia o resumo em texto)."
-                )
-                st.markdown("**Resumo em texto**")
-                st.code(painel_wa["texto"])
 
-    filtrada = contexto.filtrada
-    status_values = filtrada["Status da Atividade"].str.casefold()
-    ordens_servico = volume_counts(
-        filtrada, contexto.contract_column
-    )["Total de tarefas"]
-    grade_kpis(
-        [
-            ("Atividades", format_integer(len(filtrada)), "blue"),
-            ("Ordens de serviço (O.S.)", format_integer(ordens_servico), "navy"),
-            (
-                "Concluídas",
-                format_integer(int(status_values.str.contains("conclu", regex=False).sum())),
-                "green",
-            ),
-            (
-                "Pendentes",
-                format_integer(int(status_values.eq("pendente").sum())),
-                "orange",
-            ),
-            (
-                "Em rota",
-                format_integer(int(status_values.eq("em rota").sum())),
-                "red",
-            ),
-        ]
+def _render_lacunas(base: BaseDiaria) -> None:
+    """Avisa só o que falta preencher na planilha, em uma linha."""
+    campos = {"Recurso": "sem técnico", "Cidade": "sem cidade", "Início": "sem horário"}
+    lacunas = [
+        f"{format_integer(quantidade)} {rotulo}"
+        for coluna, rotulo in campos.items()
+        if (quantidade := int(is_missing(base.ordens[coluna]).sum()))
+    ]
+    if lacunas:
+        st.caption(f":material/edit_note: Falta preencher na planilha: {', '.join(lacunas)}.")
+
+
+iniciar_pagina("Início", "Situação da operação ABCDM no dia.", ":material/home:")
+base = base_ou_parar()
+geral = totais(base.ordens)
+
+_render_acoes(base)
+render_indicadores(
+    [
+        Indicador(
+            "O.S.", format_integer(geral.total), f"{format_integer(geral.contratos)} contratos"
+        ),
+        Indicador(
+            "Executadas",
+            format_integer(geral.executadas),
+            f"projeção de {format_integer(geral.projecao)}",
+        ),
+        Indicador(
+            "Pendentes",
+            format_integer(geral.pendentes),
+            f"{format_percent(geral.pendentes / geral.total)} do total" if geral.total else "",
+        ),
+        Indicador("Não executadas", format_integer(geral.nao_executadas)),
+        Indicador(
+            "Quebra",
+            format_percent(geral.quebra),
+            f"meta {META_QUEBRA:.0%}",
+            cor_da_quebra(geral.quebra),
+        ),
+    ]
+)
+
+equipes_col, motivos_col = st.columns(2, gap="large")
+with equipes_col:
+    st.subheader("O.S. por monitor")
+    render_barras(
+        somar_por(base.ordens, "Monitor").nlargest(LIMITE_BARRAS, "O.S."),
+        "Monitor",
+        {"Executadas": AZUL, "Não executadas": LARANJA, "Pendentes": CINZA},
+        descricao="O.S. executadas, não executadas e pendentes de cada monitor",
+    )
+with motivos_col:
+    st.subheader("Motivos de quebra")
+    render_barras(
+        motivos(base.ordens, LIMITE_BARRAS),
+        "Motivo",
+        {"Não executadas": LARANJA},
+        descricao="Tarefas não executadas por motivo",
     )
 
-    if filtrada.empty:
-        st.info("Nenhuma atividade encontrada com os filtros selecionados.")
-    else:
-        secao(
-            "Visão do dia",
-            "Torre de controle e panorama da base sincronizada.",
-        )
-        render_torre_controle_dia(filtrada)
-        render_overview(filtrada)
-elif sincronizacao_configurada():
-    _erro_sync = ultimo_erro_sincronizacao()
-    st.warning(
-        "Não foi possível baixar a planilha master ainda."
-        + (f" Motivo: {_erro_sync}" if _erro_sync else "")
+pendencias = base.ordens.loc[base.ordens["Status Quebra"].ne(EXECUTADA)]
+with st.expander(f"Pendentes e não executadas ({format_integer(len(pendencias))})"):
+    render_tabela(
+        listar_ordens(pendencias),
+        descricao="O.S. pendentes e não executadas",
+        arquivo="pendencias",
+        altura=420,
     )
-    st.info(
-        "Checklist: 1) `planilha_master.google_drive_file_id` = arquivo do "
-        "Google Drive compartilhado publicamente (ou `planilha_master.url`); "
-        "2) se o link pedir login TOTALE, preencha "
-        "`microsoft_graph.tenant_id/client_id/client_secret` com um app do "
-        "Entra ID (Files.Read.All); 3) ou faça upload manual nas páginas de dados."
-    )
-else:
-    st.info(
-        "Configure a sincronização nos secrets "
-        "(`planilha_master.google_drive_file_id` ou `planilha_master.url`) "
-        "ou faça upload do arquivo nas páginas de dados."
-    )
-
-coluna1, coluna2, coluna3 = st.columns(3)
-with coluna1:
-    cartao_pagina(
-        "Volumetria",
-        "Volumes, comparativo e projeção final do dia.",
-        "pages/2_Volumetria.py",
-        ":material/analytics:",
-    )
-with coluna2:
-    cartao_pagina(
-        "Quebra Geral",
-        "Matriz executiva, cenários, causa raiz e backoffice.",
-        "pages/3_Quebra.py",
-        ":material/report_problem:",
-    )
-with coluna3:
-    cartao_pagina(
-        "Diário de Bordo",
-        "Status da equipe em campo.",
-        "pages/4_Diário_de_Bordo.py",
-        ":material/event_note:",
-    )
+_render_lacunas(base)

@@ -1,29 +1,189 @@
-"""Página Quebra Geral (multipage nativa).
+"""Quebra Geral: onde a quebra acontece, por quê e como o dia deve fechar."""
 
-Shell em components.layout; relatório de quebra em
-app_pages.quebra_geral (Contratos = Contrato*, O.S. = Σ Total,
-Quebra atual = Σ Improdutivo ÷ Σ (Total − Pendente)).
-"""
+from __future__ import annotations
 
-from app_pages.quebra_geral import render_quebra_geral
-from components.layout import (
-    Pagina,
-    aviso_fonte,
-    contexto_ou_parar,
-    iniciar_pagina,
+import streamlit as st
+
+from components.componentes import (
+    LARANJA,
+    Indicador,
+    cor_da_quebra,
+    render_barras,
+    render_indicadores,
+    render_tabela,
 )
+from components.layout import base_ou_parar, iniciar_pagina
+from services.atividades import format_integer, format_percent
+from services.ordens import (
+    DIMENSOES,
+    META_QUEBRA,
+    META_QUEBRA_MIGRACAO,
+    SEGMENTOS,
+    meta_do_segmento,
+    totais,
+)
+from services.quebra import (
+    CENARIOS,
+    auditoria,
+    base_classificada,
+    conferir_status,
+    fila_backoffice,
+    matriz_executiva,
+    meta_por_linha,
+    motivos,
+    projetar_fechamento,
+    ranking,
+    resumo_segmentos,
+)
+
+LIMITE_BARRAS = 12
+
+
+def _render_resumo(ordens) -> None:
+    metas = {segmento: meta_do_segmento(segmento) for segmento in SEGMENTOS}
+    render_tabela(
+        matriz_executiva(ordens),
+        descricao="Quebra por monitor e segmento",
+        arquivo="quebra_matriz",
+        metas={**metas, "Quebra geral": META_QUEBRA},
+    )
+    st.subheader("Por segmento")
+    segmentos = resumo_segmentos(ordens)
+    render_tabela(
+        segmentos,
+        descricao="Tarefas e quebra de cada segmento",
+        metas={"Quebra": segmentos["Meta"]},
+    )
+    with st.popover("Como a quebra é calculada", icon=":material/info:", type="tertiary"):
+        st.markdown(
+            f"""
+**Quebra** = improdutivas ÷ (total − pendentes), em O.S. (coluna `Total`).
+Acima da meta aparece em vermelho: {META_QUEBRA:.0%}, ou {META_QUEBRA_MIGRACAO:.0%} em Migração.
+
+**Segmentos**
+- PME: Novos Domicílios com PME = Sim
+- Novos Domicílios: os demais Novos Domicílios
+- Migração: Mudança de Pacote com GPON = Sim
+- Outros: todo o resto
+"""
+        )
+
+
+def _render_causas(ordens) -> None:
+    st.subheader("Motivos")
+    render_barras(
+        motivos(ordens, LIMITE_BARRAS),
+        "Motivo",
+        {"Não executadas": LARANJA},
+        descricao="Tarefas não executadas por motivo",
+    )
+    st.subheader("Concentração")
+    dimensao = st.segmented_control(
+        "Ver por",
+        list(DIMENSOES),
+        default="Técnico",
+        required=True,
+        label_visibility="collapsed",
+        key="quebra_dimensao",
+    )
+    tabela = ranking(ordens, dimensao)
+    render_tabela(
+        tabela,
+        descricao=f"Quebra por {dimensao.lower()}",
+        arquivo=f"quebra_por_{dimensao.lower()}",
+        metas={"Quebra": meta_por_linha(tabela)},
+        altura=420 if dimensao == "Técnico" else None,
+    )
+
+
+def _render_projecao(ordens) -> None:
+    dimensao_col, minimo_col, *cenarios_cols = st.columns([1.4, 1, 1.2, 1.2, 1.2], gap="medium")
+    dimensao = dimensao_col.selectbox("Agrupar por", list(DIMENSOES), key="projecao_dimensao")
+    minimo = minimo_col.number_input("Mínimo de O.S.", min_value=1, value=5, key="projecao_minimo")
+    cenarios = {
+        nome: coluna.slider(
+            nome,
+            0,
+            100,
+            round(chance * 100),
+            step=5,
+            format="%d%%",
+            key=f"projecao_{nome}",
+            help="Parte dos pendentes que vira quebra neste cenário.",
+        )
+        / 100
+        for coluna, (nome, chance) in zip(cenarios_cols, CENARIOS.items())
+    }
+    tabela = projetar_fechamento(ordens, dimensao, cenarios, int(minimo))
+    limite = meta_por_linha(tabela)
+    render_tabela(
+        tabela,
+        descricao=f"Quebra esperada no fechamento por {dimensao.lower()}",
+        arquivo="quebra_projecao",
+        metas={
+            coluna: limite
+            for coluna in tabela.columns
+            if coluna.startswith(("Quebra", "Fechamento"))
+        },
+    )
+    st.caption(
+        "Fechamento: quebra esperada no fim do dia. "
+        "Execução necessária: parte dos pendentes a executar para bater a meta."
+    )
+
+
+def _render_backoffice(ordens) -> None:
+    st.caption("Pontos: 2 por não executada e 1 por pendente. Crítica ≥ 20, alta ≥ 10, média ≥ 5.")
+    render_tabela(
+        fila_backoffice(ordens),
+        descricao="Fila de tratamento por técnico e segmento",
+        arquivo="quebra_backoffice",
+        altura=560,
+    )
+
+
+def _render_auditoria(base) -> None:
+    render_tabela(auditoria(base), descricao="Do arquivo às O.S. analisadas")
+    conferencia = conferir_status(base.ordens)
+    if not conferencia.empty:
+        st.subheader("Status da planilha × resultado do painel")
+        render_tabela(conferencia, descricao="Conferência do status da O.S.")
+    st.subheader("Base classificada")
+    render_tabela(
+        base_classificada(base.ordens),
+        descricao="Uma linha por O.S. com o resultado aplicado",
+        arquivo="quebra_base_classificada",
+        altura=420,
+    )
+
 
 iniciar_pagina(
-    Pagina(
-        "Quebra Geral",
-        ":material/report_problem:",
-        "Matriz executiva, cenários de projeção, causa raiz e fila de backoffice.",
-    )
+    "Quebra Geral", "Onde a quebra acontece e como o dia deve fechar.", ":material/report_problem:"
 )
-contexto = contexto_ou_parar()
-datas = aviso_fonte(contexto)
-render_quebra_geral(
-    contexto.filtrada,
-    contexto.source_name,
-    selected_date=", ".join(sorted(datas)),
+base = base_ou_parar()
+geral = totais(base.ordens)
+render_indicadores(
+    [
+        Indicador(
+            "Quebra",
+            format_percent(geral.quebra),
+            f"meta {META_QUEBRA:.0%}",
+            cor_da_quebra(geral.quebra),
+        ),
+        Indicador("Não executadas", format_integer(geral.nao_executadas)),
+        Indicador("Avaliadas", format_integer(geral.avaliadas), "executadas + não executadas"),
+        Indicador("Pendentes", format_integer(geral.pendentes), "fora do cálculo"),
+    ]
 )
+
+abas = st.tabs(["Resumo", "Causas", "Projeção", "Backoffice", "Auditoria"])
+with abas[0]:
+    _render_resumo(base.ordens)
+with abas[1]:
+    _render_causas(base.ordens)
+with abas[2]:
+    _render_projecao(base.ordens)
+with abas[3]:
+    _render_backoffice(base.ordens)
+with abas[4]:
+    _render_auditoria(base)

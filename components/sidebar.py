@@ -1,142 +1,122 @@
-"""Sidebar corporativa do Painel ABCDM (marca, tema, upload e filtros)."""
+"""Barra lateral: marca, menu, arquivo enviado e filtros."""
 
 from __future__ import annotations
+
+from typing import NamedTuple
 
 import pandas as pd
 import streamlit as st
 from streamlit.errors import StreamlitPageNotFoundError
 
-from services.atividades import EMPTY_VALUES, TEAM_FILTERS
+from services.atividades import entity_set
+
+PAGINAS = (
+    ("streamlit_app.py", "Início", ":material/home:"),
+    ("pages/2_Volumetria.py", "Volumetria", ":material/analytics:"),
+    ("pages/3_Quebra.py", "Quebra Geral", ":material/report_problem:"),
+    ("pages/4_Diário_de_Bordo.py", "Diário de Bordo", ":material/event_note:"),
+)
+
+FILTROS = {
+    "Monitor": "_EquipeMonitor",
+    "Técnico": "_EquipeTecnico",
+    "Cidade": "Cidade",
+    "Base": "_EquipeBase",
+    "Situação do técnico": "_EquipeSituacao",
+}
+TODAS_AS_DATAS = "Todas as datas"
+
+_ARQUIVO = "arquivo_enviado"
+_ENVIO = "envio_numero"
 
 
-def render_sidebar_brand() -> None:
-    """Identidade visual compacta exibida no topo de todas as páginas."""
+class ArquivoEnviado(NamedTuple):
+    """Arquivo guardado na sessão para valer em todas as páginas."""
+
+    nome: str
+    conteudo: bytes
+
+
+def render_menu() -> None:
     with st.sidebar:
-        st.markdown(
-            """
-            <div class="totale-sidebar-brand">
-              <div class="totale-sidebar-brand-mark" aria-hidden="true">A</div>
-              <div>
-                <div class="totale-sidebar-brand-name">Painel ABCDM</div>
-                <div class="totale-sidebar-brand-subtitle">Central de Operações</div>
-              </div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
+        st.markdown('<p class="marca">Painel ABCDM</p>', unsafe_allow_html=True)
+        for caminho, rotulo, icone in PAGINAS:
+            try:
+                st.page_link(caminho, label=rotulo, icon=icone, width="stretch")
+            except StreamlitPageNotFoundError:  # página aberta isolada (testes)
+                st.caption(rotulo)
 
 
-def _abrir_pagina(caminho: str) -> None:
-    """Troca de página pela API nativa, sem construir URLs manualmente."""
-    try:
-        st.switch_page(caminho)
-    except StreamlitPageNotFoundError:
-        st.caption("A página será aberta pelo menu lateral.")
+def _chave_do_envio() -> str:
+    # Trocar a chave é o único jeito de esvaziar o campo de upload por código.
+    return f"upload_{st.session_state.get(_ENVIO, 0)}"
 
 
-def render_sidebar_navigation() -> None:
-    """Navegação principal com nomes e ícones padronizados."""
+def _guardar_arquivo() -> None:
+    enviado = st.session_state.get(_chave_do_envio())
+    if enviado is None:
+        st.session_state.pop(_ARQUIVO, None)
+    else:
+        st.session_state[_ARQUIVO] = ArquivoEnviado(enviado.name, enviado.getvalue())
+
+
+def descartar_arquivo() -> None:
+    """Volta para a planilha sincronizada."""
+    st.session_state.pop(_ARQUIVO, None)
+    st.session_state[_ENVIO] = st.session_state.get(_ENVIO, 0) + 1
+
+
+def render_upload() -> ArquivoEnviado | None:
+    """Campo de upload; devolve o arquivo em uso, mesmo após trocar de página."""
     with st.sidebar:
-        st.markdown(
-            """
-            <div class="totale-sidebar-section totale-sidebar-navigation">
-              <div class="totale-sidebar-section-title">
-                <span class="totale-sidebar-section-icon">NAV</span>
-                <span>Menu principal</span>
-              </div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-        if st.button(
-            "Início",
-            icon=":material/home:",
-            key="nav_inicio",
-            width="stretch",
-        ):
-            _abrir_pagina("streamlit_app.py")
-        if st.button(
-            "Volumetria",
-            icon=":material/analytics:",
-            key="nav_volumetria",
-            width="stretch",
-        ):
-            _abrir_pagina("pages/2_Volumetria.py")
-        if st.button(
-            "Quebra Geral",
-            icon=":material/report_problem:",
-            key="nav_quebra",
-            width="stretch",
-        ):
-            _abrir_pagina("pages/3_Quebra.py")
-        if st.button(
-            "Diário de Bordo",
-            icon=":material/event_note:",
-            key="nav_diario",
-            width="stretch",
-        ):
-            _abrir_pagina("pages/4_Diário_de_Bordo.py")
-
-
-def render_team_filters(
-    activities: pd.DataFrame, assets_available: bool
-) -> dict[str, list[str]]:
-    """Filtros comuns para acompanhar a rota por equipe, cadastro e login."""
-    selected: dict[str, list[str]] = {}
-    with st.sidebar:
-        st.markdown(
-            '<div class="totale-sidebar-section">'
-            '<div class="totale-sidebar-section-title">'
-            '<span class="totale-sidebar-section-icon">FIL</span>'
-            '<span>Filtros da equipe</span>'
-            "</div>"
-            "</div>",
-            unsafe_allow_html=True,
-        )
-        for label, column in TEAM_FILTERS.items():
-            if not assets_available and column != "_EquipeLogin":
-                continue
-            options = sorted(
-                value
-                for value in activities[column].dropna().astype(str).unique()
-                if value.strip() and value.casefold() not in EMPTY_VALUES
-            )
-            if options:
-                values = st.multiselect(
-                    label,
-                    options,
-                    key=f"equipe_{column}",
-                )
-                if values:
-                    selected[column] = values
-        if not assets_available:
-            st.caption("Lista de ativos indisponível; filtros cadastrais não aparecem.")
-    return selected
-
-
-def render_upload_sidebar():
-    """Sidebar das páginas compartilhadas: arquivo de atividades enviado manualmente."""
-    with st.sidebar:
-        st.markdown(
-            '<div class="totale-sidebar-section">'
-            '<div class="totale-sidebar-section-title">'
-            '<span class="totale-sidebar-section-icon">'
-            '<span aria-hidden="true">↥</span>'
-            '</span>'
-            '<span>Base de dados</span>'
-            "</div>"
-            '<p class="totale-sidebar-section-caption">'
-            "Arquivo compartilhado por todas as análises"
-            "</p>"
-            "</div>",
-            unsafe_allow_html=True,
-        )
-        # Sem restrição de tipos: arquivos sem extensão (ex.: download do
-        # Google Drive) são aceitos e o formato é detectado pelo conteúdo
-        # em load_activities (CSV/XLSX/XLSM).
-        uploaded_file = st.file_uploader(
+        # Sem filtro de extensão: downloads do Drive podem vir sem ela, e o
+        # formato é reconhecido pelo conteúdo.
+        st.file_uploader(
             "Arquivo CSV, XLSX ou XLSM",
-            help="Base diária em CSV, XLSX ou XLSM (sem extensão também vale).",
-            key="shared_activities_csv",
+            key=_chave_do_envio(),
+            on_change=_guardar_arquivo,
+            help="Usado em todas as páginas no lugar da planilha sincronizada.",
         )
-    return uploaded_file
+        arquivo = st.session_state.get(_ARQUIVO)
+        if arquivo is not None:
+            st.caption(f"Em uso: {arquivo.nome}")
+            st.button(
+                "Voltar à planilha sincronizada",
+                icon=":material/undo:",
+                on_click=descartar_arquivo,
+                width="stretch",
+            )
+    return arquivo
+
+
+def _opcoes(activities: pd.DataFrame, coluna: str) -> list[str]:
+    return sorted(entity_set(activities, coluna)) if coluna in activities.columns else []
+
+
+def render_filtros(activities: pd.DataFrame, datas: list[str]) -> dict[str, list[str]]:
+    """Filtros da base (coluna → valores), mantidos ao trocar de página.
+
+    ``datas`` vem em ordem cronológica; a mais recente é a escolha inicial.
+    """
+    selecao: dict[str, list[str]] = {}
+    with st.sidebar:
+        st.markdown('<p class="secao-lateral">Filtros</p>', unsafe_allow_html=True)
+        if len(datas) > 1:
+            opcoes = [*reversed(datas), TODAS_AS_DATAS]
+            data = st.selectbox("Data", opcoes, key="filtro_data", persist_state="session")
+            if data != TODAS_AS_DATAS:
+                selecao["Data"] = [str(data)]
+        for rotulo, coluna in FILTROS.items():
+            opcoes = _opcoes(activities, coluna)
+            if len(opcoes) < 2:
+                continue
+            valores = st.multiselect(
+                rotulo,
+                opcoes,
+                key=f"filtro_{coluna}",
+                placeholder="Todos",
+                persist_state="session",
+            )
+            if valores:
+                selecao[coluna] = valores
+    return selecao
