@@ -2,7 +2,7 @@
 
 Shell em components.layout; relatório de quebra em
 app_pages.quebra_geral (Contratos = Contrato*, O.S. = Σ Total,
-Quebra = Σ Improdutivo ÷ Σ Total).
+Quebra atual = Σ Improdutivo ÷ Σ (Total − Pendente)).
 """
 
 from app_pages.quebra_geral import render_quebra_geral

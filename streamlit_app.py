@@ -25,7 +25,7 @@ from components.layout import (
     secao,
 )
 from services.atividades import format_integer
-from services.base_diaria import count_orders
+from services.volumetria import volume_counts
 from services.sincronizacao import (
     obter_contexto_base,
     sincronizacao_configurada,
@@ -106,10 +106,13 @@ if contexto is not None:
 
     filtrada = contexto.filtrada
     status_values = filtrada["Status da Atividade"].str.casefold()
+    ordens_servico = volume_counts(
+        filtrada, contexto.contract_column
+    )["Total de tarefas"]
     grade_kpis(
         [
             ("Atividades", format_integer(len(filtrada)), "blue"),
-            ("Ordens de serviço (O.S.)", format_integer(count_orders(filtrada)), "navy"),
+            ("Ordens de serviço (O.S.)", format_integer(ordens_servico), "navy"),
             (
                 "Concluídas",
                 format_integer(int(status_values.str.contains("conclu", regex=False).sum())),

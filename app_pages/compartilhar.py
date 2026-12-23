@@ -80,7 +80,14 @@ def montar_resumo(atividades: pd.DataFrame, source_name: str) -> dict[str, Any]:
         pendentes_q = contar(base_quebra, base_quebra["Status Quebra"].eq("Pendente"))
         contratos = contar_os(base_quebra)
         os_total = contar(base_quebra)
-        quebra = float(taxa_quebra(nao_executadas_q, executadas_q, total=os_total))
+        quebra = float(
+            taxa_quebra(
+                nao_executadas_q,
+                executadas_q,
+                total=os_total,
+                pendentes=pendentes_q,
+            )
+        )
         resumo_seg = resumo_segmentos(base_quebra)
         segmentos = [
             {

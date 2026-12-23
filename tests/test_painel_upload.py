@@ -1,5 +1,6 @@
 """Testes do painel: o robô saiu, o upload manual continua funcionando."""
 
+import warnings
 from pathlib import Path
 
 import pandas as pd
@@ -93,6 +94,19 @@ def test_painel_abre_sem_arquivo_e_pede_o_upload():
     assert "Volumetria" in " ".join(m.value for m in at.markdown)
     # O painel parou antes de montar os indicadores.
     assert at.session_state.get("robot_sent_file") is None
+
+
+def test_volumetria_ordena_datas_iso_e_brasileiras_sem_aviso():
+    from app_pages.volumetria import _date_sort_key
+
+    with warnings.catch_warnings(record=True) as captured:
+        warnings.simplefilter("always")
+        iso_date = _date_sort_key("2026-12-09 00:00:00")
+        brazilian_date = _date_sort_key("10/12/2026")
+
+    assert iso_date == pd.Timestamp("2026-12-09")
+    assert brazilian_date == pd.Timestamp("2026-12-10")
+    assert captured == []
 
 
 def test_quebra_abre_sem_base_diaria():
@@ -374,22 +388,27 @@ def test_dashboard_whatsapp_da_main():
 
     filtrada = pd.DataFrame(
         {
-            "Número da WO": ["WO1", "WO2", "WO3"],
-            "Contrato*": ["C1", "C2", "C3"],
-            "Recurso": ["ANA", "BIA", "ANA"],
-            "Data": ["09/12/2026"] * 3,
-            "Status da Atividade": ["concluído", "pendente", "concluído"],
-            "_StatusBaixa": ["Executada", "Não Executada", "Executada"],
-            "_Baixa": ["409 - CONCLUIDO", "106 - CLIENTE AUSENTE", "409 - CONCLUIDO"],
-            "Tipo O.S 1": ["1 - ADESAO"] * 3,
-            "Total": [4, 2, 3],
-            "Improdutivo": [1, 2, 0],
+            "Número da WO": ["WO1", "WO2", "WO3", "WO4"],
+            "Contrato*": ["C1", "C2", "C3", "C4"],
+            "Recurso": ["ANA", "BIA", "ANA", "BIA"],
+            "Data": ["09/12/2026"] * 4,
+            "Status da Atividade": ["concluído", "pendente", "concluído", "pendente"],
+            "_StatusBaixa": ["Executada", "Não Executada", "Executada", "Não mapeado"],
+            "_Baixa": [
+                "409 - CONCLUIDO",
+                "106 - CLIENTE AUSENTE",
+                "409 - CONCLUIDO",
+                "Não informado",
+            ],
+            "Tipo O.S 1": ["1 - ADESAO"] * 4,
+            "Total": [4, 2, 3, 3],
+            "Improdutivo": [1, 2, 0, 2],
         }
     )
     resumo = montar_resumo(filtrada, "Base Diária")
-    assert resumo["contratos"] == 3
-    assert resumo["os_total"] == 9
-    # Mesma conta do KPI da pagina de Quebra: nao executadas (2) / Σ Total (9).
+    assert resumo["contratos"] == 4
+    assert resumo["os_total"] == 12
+    # A quebra ignora pendentes no numerador e no denominador: 2 / (12 - 3).
     assert resumo["quebra"] == 2 / 9
     assert "Quebra" in resumo["texto_whatsapp"]
     imagem = gerar_imagem_dashboard(resumo)

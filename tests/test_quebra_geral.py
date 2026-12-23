@@ -15,9 +15,7 @@ if str(ROOT) not in sys.path:
 from app_pages.quebra_geral import (
     FORMULA_QUEBRA,
     SLA_QUEBRA_MAXIMA,
-    TIPO_OS_OFICIAL,
     causa_raiz,
-    classificar_segmento,
     contar,
     contar_os,
     fila_backoffice,
@@ -29,6 +27,7 @@ from app_pages.quebra_geral import (
     tabela_cenarios,
     taxa_quebra,
 )
+from services.base_diaria import load_activities
 
 
 def base_exemplo() -> pd.DataFrame:
@@ -101,15 +100,6 @@ def base_exemplo() -> pd.DataFrame:
     )
 
 
-def test_classificar_segmento_segue_os_codigos_do_tipo_os():
-    assert classificar_segmento("1 - ADESAO - INSTALACAO DE ASSINATURA", "") == "Novos Domicílios"
-    assert classificar_segmento("24 - MUDANCA DE PACOTE", "PON(1/100)") == "Migração"
-    assert classificar_segmento("12 - MUDANCA DE ENDERECO - INSTALAR ASSINATURA", "") == "Migração"
-    assert classificar_segmento("51 - ADESAO - INSTALACAO DE ASSINATURA DIGITAL", "PME(1/100)") == "PME"
-    assert classificar_segmento("148 - TROCA DECODER", "") == "Outros"
-    assert classificar_segmento("", "") == "Outros"
-
-
 def test_preparar_base_conta_uma_os_por_wo_e_prioriza_execucao():
     base = preparar_base(base_exemplo())
     # WO1 aparece duas vezes na base e deve contar uma única vez.
@@ -144,11 +134,11 @@ def test_matriz_executiva_tem_segmentos_total_geral_e_taxa_correta():
     assert matriz["Monitor"].iloc[-1] == "TOTAL GERAL"
     assert matriz["Contratos"].iloc[-1] == 10
     assert matriz["Tarefas"].iloc[-1] == 12
-    # TOTAL GERAL: Σ Improdutivo / Σ Total = 3 / 12 = 25%.
-    assert np.isclose(float(matriz["Quebra Geral"].iloc[-1]), 3 / 12)
-    # MONITOR 1: não executadas 2 sobre Σ Total 6 → 33,3%.
+    # TOTAL GERAL: Σ Improdutivo / Σ (Total - Pendente) = 3 / 9.
+    assert np.isclose(float(matriz["Quebra Geral"].iloc[-1]), 3 / 9)
+    # MONITOR 1: 2 improdutivas / (6 totais - 1 pendente) = 40%.
     monitor_1 = matriz.loc[matriz["Monitor"].eq("MONITOR 1")].iloc[0]
-    assert np.isclose(float(monitor_1["Quebra Geral"]), 2 / 6)
+    assert np.isclose(float(monitor_1["Quebra Geral"]), 2 / 5)
     # Segmentos sem tarefas avaliadas no monitor ficam sem valor (—), não em 0%.
     assert np.isnan(monitor_1["PME"])
 
@@ -157,7 +147,7 @@ def test_resumo_segmentos_aplica_meta_de_migracao():
     resumo = resumo_segmentos(preparar_base(base_exemplo()))
     migracao = resumo.loc[resumo["Segmento"].eq("Migração")].iloc[0]
     assert float(migracao["Meta"]) == 0.25
-    assert float(migracao["Quebra"]) == 0.0  # nenhuma tarefa de migração não executada
+    assert float(migracao["Quebra"]) == 0  # tarefas pendentes não entram no cálculo
     assert "Tarefas avaliadas" in resumo.columns
     assert int(resumo["Tarefas executadas"].sum()) == 6
     assert int(resumo["Tarefas não executadas"].sum()) == 3
@@ -212,8 +202,8 @@ def test_motivos_por_dimensao_ignora_vazios_e_calcula_taxa():
     ]
     assert tabela["Tarefas avaliadas"].sum() == 9
     assert tabela["Tarefas não executadas"].sum() == 3
-    # MONITOR 1: 2/6 · MONITOR 2: 1/6 (não executadas sobre Σ Total).
-    assert np.isclose(tabela["Taxa de quebra"].sum(), 2 / 6 + 1 / 6)
+    # Pendentes são removidos do denominador: MONITOR 1 2/5 · MONITOR 2 1/4.
+    assert np.isclose(tabela["Taxa de quebra"].sum(), 2 / 5 + 1 / 4)
 
 
 def test_quebra_geral_tem_pagina_propria():
@@ -225,34 +215,37 @@ def test_quebra_geral_tem_pagina_propria():
     assert SLA_QUEBRA_MAXIMA == 0.20
 
 
-def test_segmento_prefere_coluna_segmento_e_cai_para_tipo_os_1():
-    assert TIPO_OS_OFICIAL == "Tipo O.S 1"
-    # Sem a coluna Segmento, vale o Tipo O.S 1 (o "Tipo de O.S" vem vazio).
-    base = base_exemplo()
-    base["Tipo de O.S"] = ""
+def test_segmento_sem_tipo_de_atividade_usa_outros_mesmo_com_campos_legados():
+    base = base_exemplo().assign(
+        Segmento="PME",
+        **{"Os_Migração": "Verdadeiro"},
+    )
     preparada = preparar_base(base)
-    assert (preparada["_Segmento"] != "Outros").sum() == 6
-    # Sem o Tipo O.S 1 não há segmentação confiável: tudo cai em Outros.
-    sem_tipo = preparar_base(base.drop(columns="Tipo O.S 1"))
-    assert set(sem_tipo["_Segmento"]) == {"Outros"}
-    # Com a coluna Segmento preenchida, ela é a fonte primária do segmento.
-    com_segmento = base.copy()
-    com_segmento["Segmento"] = "Migração"
-    assert set(preparar_base(com_segmento)["_Segmento"]) == {"Migração"}
+    assert set(preparada["_Segmento"]) == {"Outros"}
 
 
 def test_formula_quebra_e_improdutivo_sobre_total():
-    assert FORMULA_QUEBRA == "Quebra = Σ Improdutivo ÷ Σ Total"
+    assert FORMULA_QUEBRA == "Quebra atual = Σ Improdutivo ÷ Σ (Total − Pendente)"
     assert taxa_quebra(2, 6) == 0.25
     assert taxa_quebra(2, 6, total=16) == 0.125
+    assert taxa_quebra(2, 6, total=12, pendentes=3) == 2 / 9
     assert taxa_quebra(0, 0) == 0.0
     serie = taxa_quebra(pd.Series([1, 0]), pd.Series([3, 0]))
     assert serie.tolist() == [0.25, 0.0]
+    serie_com_pendentes = taxa_quebra(
+        pd.Series([2, 1]),
+        pd.Series([3, 2]),
+        total=pd.Series([8, 6]),
+        pendentes=pd.Series([2, 1]),
+    )
+    assert serie_com_pendentes.tolist() == [1 / 3, 1 / 5]
 
 
 def test_rotulos_mostram_fonte_e_formula():
     fonte = (ROOT / "app_pages" / "quebra_geral.py").read_text(encoding="utf-8")
-    assert "{TIPO_OS_OFICIAL}" in fonte
+    assert "PME = Novos Domicílios + PME = Sim" in fonte
+    assert "demais casos = Outros" in fonte
+    assert "compatibilidade: Os_Migração" not in fonte
     assert "{FORMULA_QUEBRA}" in fonte
 
 
@@ -276,13 +269,13 @@ def test_contar_os_vs_contar_tarefas():
 
 
 def test_nomenclatura_contratos_os_quebra():
-    """Contratos = Contrato*, O.S. = Total, Quebra = Improdutivo/Total."""
+    """Contratos = Contrato*, O.S. = Total, pendentes fora da quebra atual."""
     from app_pages.quebra_geral import NOMENCLATURA_TELA, PESO_TAREFAS
 
     assert PESO_TAREFAS == "Total de tarefas"
     assert NOMENCLATURA_TELA == (
         "Nomenclatura: Contratos = Contrato* · O.S. = Total · "
-        "Quebra = Improdutivo/Total"
+        "Quebra atual = Improdutivo/(Total - Pendente)"
     )
     matriz = matriz_executiva(preparar_base(base_exemplo()))
     # A matriz mostra contratos e tarefas (nunca "O.S." solto como quantidade).
@@ -342,6 +335,28 @@ def test_quebra_ponderada_improdutivo_sobre_total():
     )
 
 
+def test_pendentes_nao_contribuem_para_numerador_ou_denominador():
+    base = preparar_base(
+        pd.DataFrame(
+            {
+                "Número da WO": ["WO1", "WO2"],
+                "Status da Atividade": ["concluido", "pendente"],
+                "_StatusBaixa": ["Executada", "Não mapeado"],
+                "Total": [2, 3],
+                "Improdutivo": [1, 2],
+            }
+        )
+    )
+    assert int(base["Tarefas não executadas"].sum()) == 1
+    assert int(base["Tarefas pendentes"].sum()) == 3
+    assert taxa_quebra(
+        base["Tarefas não executadas"].sum(),
+        base["Tarefas executadas"].sum(),
+        total=base["_Tarefas"].sum(),
+        pendentes=base["Tarefas pendentes"].sum(),
+    ) == 0.5
+
+
 def test_peso_prefere_total_quando_ambas_existem_e_motivo_externo_prevalece():
     base = preparar_base(
         pd.DataFrame(
@@ -390,8 +405,24 @@ def test_segmento_pme_e_migracao_pelas_colunas_explicitas():
         dados.update(extra)
         return preparar_base(pd.DataFrame(dados))
 
-    # Os_Migração = Verdadeiro vence qualquer outra fonte.
-    assert _base({"Os_Migração": ["Verdadeiro"]})["_Segmento"].iloc[0] == "Migração"
+    # Mudança de Pacote conta como Migração quando GPON = Sim.
+    assert (
+        _base({"Tipo de Atividade.1": ["Mudança de Pacote"], "GPON": ["Sim"]})[
+            "_Segmento"
+        ].iloc[0]
+        == "Migração"
+    )
+    # A regra explícita evita que Os_Migração reclassifique GPON = Não.
+    assert (
+        _base(
+            {
+                "Tipo de Atividade.1": ["Mudança de Pacote"],
+                "GPON": ["Não"],
+                "Os_Migração": ["VERDADEIRO"],
+            }
+        )["_Segmento"].iloc[0]
+        == "Outros"
+    )
     # Tipo de Atividade = Novos Domicílios + PME = Sim -> PME.
     assert (
         _base({"Tipo de Atividade.1": ["Novos Domicílios"], "PME": ["Sim"]})[
@@ -406,5 +437,38 @@ def test_segmento_pme_e_migracao_pelas_colunas_explicitas():
         ].iloc[0]
         == "Novos Domicílios"
     )
-    # Sem as colunas explícitas, vale o fallback (Segmento/Tipo O.S 1).
-    assert _base({"Segmento": ["PME"]})["_Segmento"].iloc[0] == "PME"
+    # Valores não mapeados são Outros; campos legados não reclassificam.
+    assert (
+        _base(
+            {
+                "Tipo de Atividade.1": ["Instalação"],
+                "PME": ["Sim"],
+                "Os_Migração": ["Verdadeiro"],
+                "Segmento": ["PME"],
+            }
+        )["_Segmento"].iloc[0]
+        == "Outros"
+    )
+
+
+def test_classifica_colunas_do_csv_operacional():
+    conteudo = (
+        "Contrato*;Tipo Atividade;GPON;PME;Tipo O.S 1;Segmento;Os_Migração;"
+        "Total;Status.2\n"
+        "C1;Mudança de Pacote;Sim;Não;24 - MUDANCA DE PACOTE;Instalação;"
+        "VERDADEIRO;2;pendente\n"
+        "C2;Mudança de Pacote;Não;Não;24 - MUDANCA DE PACOTE;Instalação;"
+        "VERDADEIRO;1;pendente\n"
+        "C3;Novos Domicílios;Sim;Sim;1 - ADESAO;Instalação;FALSO;2;pendente\n"
+        "C4;Novos Domicílios;Sim;Não;1 - ADESAO;Instalação;FALSO;1;pendente\n"
+    ).encode("utf-8")
+
+    loaded = load_activities(conteudo, "base.csv")
+    prepared = preparar_base(loaded)
+
+    assert prepared["_Segmento"].tolist() == [
+        "Migração",
+        "Outros",
+        "PME",
+        "Novos Domicílios",
+    ]

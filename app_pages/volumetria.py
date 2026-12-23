@@ -56,6 +56,13 @@ from services.volumetria import (
 )
 
 
+def _date_sort_key(value: str) -> pd.Timestamp:
+    parsed = pd.to_datetime(value, format="ISO8601", errors="coerce")
+    if pd.isna(parsed):
+        parsed = pd.to_datetime(value, dayfirst=True, errors="coerce")
+    return parsed if not pd.isna(parsed) else pd.Timestamp.min
+
+
 def render_volumetria_page(uploaded_file) -> None:
     """Painel de volumetria do dia: indicadores, comparativo e análises."""
     if uploaded_file is None:
@@ -91,11 +98,7 @@ def render_volumetria_page(uploaded_file) -> None:
 
     dates = sorted(
         (value for value in data["Data"].unique() if str(value).strip()),
-        key=lambda value: (
-            pd.to_datetime(value, dayfirst=True, errors="coerce")
-            if not pd.isna(pd.to_datetime(value, dayfirst=True, errors="coerce"))
-            else pd.Timestamp.min
-        ),
+        key=_date_sort_key,
     )
     if not dates:
         st.info("O arquivo não contém datas para calcular a volumetria.")

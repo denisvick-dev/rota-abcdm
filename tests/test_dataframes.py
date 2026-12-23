@@ -25,6 +25,7 @@ from services.atividades import (  # noqa: E402
     summarize_by,
 )
 from services.base_diaria import (  # noqa: E402
+    add_team_metadata,
     count_orders,
     entity_set,
     filter_activities,
@@ -326,10 +327,37 @@ def test_load_activities_mapeia_colunas_da_aba_base():
 
     assert loaded.loc[0, "Status da Atividade"] == "concluido"
     assert loaded.loc[0, "Status da Baixa"] == "Não Executada"
-    assert loaded.loc[0, "Recurso"] == "MAICON APARECIDO FARIA"
+    assert loaded.loc[0, "Monitor"] == "MAICON APARECIDO FARIA"
+    assert "Recurso" not in loaded.columns
     assert loaded.loc[0, "Endereço"] == "RUA A, 27 - CENTRO"
     assert loaded.loc[0, "Número da WO"] == "WO-1"
     assert loaded.loc[0, "Tipo de Atividade.1"] == "Novos Domicílios"
+
+
+def test_add_team_metadata_prefers_monitor_from_activity_column():
+    activities = pd.DataFrame(
+        {
+            "Recurso": ["ANA SILVA", "BIA SOUZA"],
+            "Monitor": ["MAICON APARECIDO FARIA", ""],
+        }
+    )
+    assets = pd.DataFrame(
+        {
+            "RE": ["1", "2"],
+            "Login": ["ana", "bia"],
+            "Técnico": ["ANA SILVA", "BIA SOUZA"],
+            "Monitor": ["Cadastro Ana", "Cadastro Bia"],
+            "Base": ["ABCDM", "ABCDM"],
+            "Situação": ["ATIVO", "ATIVO"],
+        }
+    )
+
+    enriched = add_team_metadata(activities, assets)
+
+    assert enriched["_EquipeMonitor"].tolist() == [
+        "MAICON APARECIDO FARIA",
+        "Cadastro Bia",
+    ]
 
 
 def test_baixa_status_aceita_status_literal():
@@ -385,7 +413,7 @@ def test_volume_ponderado_por_total_e_improdutivo():
             "_Improdutiva": [False, True, False],
             "_Pendente": [False, False, True],
             "Total": [4, 2, 3],
-            "Improdutivo": [1, 2, 0],
+            "Improdutivo": [1, 2, 2],
         }
     )
     metricas = volume_metrics_for(orders, technicians=2)
@@ -393,7 +421,7 @@ def test_volume_ponderado_por_total_e_improdutivo():
     assert metricas["unproductive"] == 3
     assert metricas["executed"] == 3
     assert metricas["pending"] == 3
-    assert metricas["break_rate"] == pytest.approx(1 / 3)
+    assert metricas["break_rate"] == pytest.approx(1 / 2)
 
     contagens = volume_counts(
         pd.DataFrame(

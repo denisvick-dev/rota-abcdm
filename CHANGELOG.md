@@ -12,17 +12,17 @@ Todas as mudanças relevantes do portal são registradas aqui. O formato segue
   da imagem e resumo em texto de fallback (`app_pages/compartilhar.py`).
 
 ### Alterado
-- **Regras explícitas de segmento na Quebra Geral:** `Os_Migração =
-  Verdadeiro` → Migração; `Tipo de Atividade = Novos Domicílios` com
-  `PME = Sim` → PME (sem Sim, Novos Domicílios). Prioridade sobre as
-  colunas `Segmento`/`Tipo O.S 1`, que seguem como fallback.
+- **Regras de segmento na Quebra Geral:** `Mudança de Pacote` com
+  `GPON = Sim` → Migração; `Novos Domicílios` com `PME = Sim` → PME;
+  `Novos Domicílios` sem `PME = Sim` → Novos Domicílios; demais casos →
+  Outros. `Os_Migração`, `Segmento` e `Tipo O.S 1` não são fallbacks de segmento.
 
 ### Alterado
 - **Planilha completa (canônicas + aba Base) no loader e nos painéis:**
   `Contrato*` é a coluna de contrato preferencial (remoção de vazios e
   contagens) mesmo com `Contrato` presente; O.S. = Σ `Total` com
-  prioridade sobre `Total de tarefas`; segmento prefere a coluna
-  `Segmento` (fallback `Tipo O.S 1`); motivo de fechamento externo
+  prioridade sobre `Total de tarefas`; segmento segue Tipo de Atividade/GPON/PME
+  sem fallback legado; motivo de fechamento externo
   prevalece como motivo da quebra; baixa aceita `Cód de Baixa 1` quando
   falta `Cód.Baixa`; cidade derivada também de `CEP/Código Postal`;
   `Concluiu Atividade` marca conclusão no grupo de status e na quebra;

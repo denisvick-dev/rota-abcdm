@@ -471,5 +471,6 @@ def test_le_aba_base_com_schema_alternativo(monkeypatch):
     )
     df, folha = sincronizacao._ler_conteudo_sync_com_aba(conteudo)
     assert folha == "Base"
-    assert df.loc[0, "Recurso"] == "MAICON"
+    assert df.loc[0, "Monitor"] == "MAICON"
+    assert "Recurso" not in df.columns
     assert df.loc[0, "Status da Atividade"] == "concluido"

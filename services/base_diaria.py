@@ -282,8 +282,6 @@ def load_activities(
             data = data.rename(columns={secundario: "Status da Atividade"})
         elif "Status" in data.columns:
             data = data.rename(columns={"Status": "Status da Atividade"})
-    if "Recurso" not in data.columns and "Monitor" in data.columns:
-        data = data.rename(columns={"Monitor": "Recurso"})
     if "Endereço" not in data.columns and "Endereço Completo" in data.columns:
         data = data.rename(columns={"Endereço Completo": "Endereço"})
     if "Número da WO" not in data.columns:
@@ -497,9 +495,22 @@ def add_team_metadata(
         ("_EquipeBase", "Base"),
         ("_EquipeSituacao", "Situação"),
     ):
-        data[output] = [
-            asset_value(record, column) or "Sem cadastro" for record in matched_records
-        ]
+        if output == "_EquipeMonitor" and column in data.columns:
+            source_monitors = clean_text(data[column])
+            monitor_present = is_present(source_monitors)
+            data[output] = [
+                (str(monitor).strip() if bool(present) else "")
+                or asset_value(record, column)
+                or "Sem cadastro"
+                for monitor, present, record in zip(
+                    source_monitors, monitor_present, matched_records
+                )
+            ]
+        else:
+            data[output] = [
+                asset_value(record, column) or "Sem cadastro"
+                for record in matched_records
+            ]
     return data
 
 

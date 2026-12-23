@@ -66,18 +66,15 @@ DIMENSOES = {
     "Base": "_EquipeBase",
     "Segmento": "_Segmento",
 }
-#: Coluna usada como fonte única do segmento (ND, PME, Migração, Outros).
-TIPO_OS_OFICIAL = "Tipo O.S 1"
-SEGMENTO_COLUNA = "Segmento"
 #: Coluna que define o peso de cada contrato no cálculo (unidade = tarefa/O.S.).
 PESO_TAREFAS = "Total de tarefas"
 #: Nomenclatura exibida na tela: O.S. = Contratos e Tarefas = O.S.
 NOMENCLATURA_TELA = (
     "Nomenclatura: Contratos = Contrato* · O.S. = Total · "
-    "Quebra = Improdutivo/Total"
+    "Quebra atual = Improdutivo/(Total - Pendente)"
 )
 #: Fórmula da quebra, exibida nas legendas para não deixar dúvida.
-FORMULA_QUEBRA = "Quebra = Σ Improdutivo ÷ Σ Total"
+FORMULA_QUEBRA = "Quebra atual = Σ Improdutivo ÷ Σ (Total − Pendente)"
 LIMITE_LINHAS_GRAFICO = 15
 COLUNAS_PCT = (
     "Quebra",
@@ -123,48 +120,6 @@ def _coluna_com_valor(data: pd.DataFrame, palavras: tuple[str, ...]) -> str | No
     return None
 
 
-def classificar_segmento(tipo_os: Any, habilidade: Any) -> str:
-    """Segmenta o contrato (O.S.) em Novos Domicílios, PME, Migração ou Outros.
-
-    Mesma lógica de ``main.render_projection_page`` para a base ABCDM
-    (código do Tipo O.S. + Habilidade de Trabalho).
-    """
-    tipo = normalizar_chave(tipo_os)
-    habilidade_texto = normalizar_chave(habilidade)
-    if not tipo:
-        return "Outros"
-    # Mudança de pacote/endereço/local é migração, mesmo quando o texto cita
-    # "instalar assinatura" (por isso esta checagem vem antes de ND).
-    if any(
-        chave in tipo
-        for chave in ("pme", "juridico", "empresa", "corporativo")
-    ):
-        return "PME"
-    if any(
-        chave in tipo
-        for chave in (
-            "mudanca de pacote",
-            "mudanca de endereco",
-            "mudanca de local",
-            "mudanca de ponto",
-            "migra",
-            "upgrade",
-            "swap",
-            "troca de tecnologia",
-            "retirar ponto",
-        )
-    ):
-        return "Migração"
-    if any(chave in tipo for chave in ("pme", "empresa", "juridico", "corporativo")):
-        return "PME"
-    if any(
-        chave in tipo
-        for chave in ("adesao", "instalacao", "instal", "novo", "domicil", "reinstal")
-    ):
-        return "PME" if "pme" in habilidade_texto else "Novos Domicílios"
-    return "Outros"
-
-
 def _peso_tarefas(data: pd.DataFrame) -> pd.Series:
     """Tarefas (O.S. da planilha) do contrato; usa 1 se a coluna não existir/vier vazia.
 
@@ -202,24 +157,13 @@ def preparar_base(activities: pd.DataFrame) -> pd.DataFrame:
     if data.empty:
         return pd.DataFrame()
 
-    # Segmento (ordem de prioridade):
-    # 1. Os_Migração = Verdadeiro -> Migração;
-    # 2. Tipo de Atividade = "Novos Domicílios": PME = Sim -> PME, senão
-    #    Novos Domicílios;
-    # 3. coluna "Segmento" preenchida;
-    # 4. "Tipo O.S 1" classificado pela habilidade ("Tipo de O.S" vem vazio).
-    tipo_coluna = _coluna_com_valor(data, (TIPO_OS_OFICIAL,))
-    segmento_coluna = SEGMENTO_COLUNA if SEGMENTO_COLUNA in data.columns else None
-    habilidade_coluna = _coluna_com_valor(
-        data, ("Habilidade de Trabalho", "Habilidade")
-    )
-    tipo_atividade_coluna = next(
-        (
-            c
-            for c in ("Tipo de Atividade.1", "Tipo de Atividade", "Tipo Atividade")
-            if c in data.columns
-        ),
-        None,
+    coluna_tipo_os = _coluna_com_valor(data, ("Tipo O.S 1",))
+
+    # Segmento é definido apenas pelos campos explícitos da operação:
+    # Novos Domicílios + PME = Sim -> PME; Mudança de Pacote + GPON = Sim -> Migração.
+    # Novos Domicílios sem PME = Sim continua ND; os demais casos ficam em Outros.
+    tipo_atividade_coluna = _coluna_com_valor(
+        data, ("Tipo de Atividade.1", "Tipo de Atividade", "Tipo Atividade")
     )
     if "Login do Técnico" in data.columns:
         data["_QuebraLogin"] = clean_text(data["Login do Técnico"])
@@ -228,20 +172,14 @@ def preparar_base(activities: pd.DataFrame) -> pd.DataFrame:
     else:
         data["_QuebraLogin"] = pd.Series("", index=data.index, dtype="string")
 
-    valores_segmento = (
-        clean_text(data[segmento_coluna])
-        if segmento_coluna
-        else pd.Series("", index=data.index, dtype="string")
-    )
-    tem_segmento = is_present(valores_segmento)
-    eh_migracao = (
-        marcacao_verdadeira(data["Os_Migração"])
-        if "Os_Migração" in data.columns
-        else pd.Series(False, index=data.index)
-    )
     eh_pme_sim = (
         marcacao_verdadeira(data["PME"])
         if "PME" in data.columns
+        else pd.Series(False, index=data.index)
+    )
+    eh_gpon_sim = (
+        marcacao_verdadeira(data["GPON"])
+        if "GPON" in data.columns
         else pd.Series(False, index=data.index)
     )
     tipo_atividade_chave = (
@@ -251,16 +189,12 @@ def preparar_base(activities: pd.DataFrame) -> pd.DataFrame:
     )
 
     def _segmento_da_linha(index) -> str:
-        if bool(eh_migracao.at[index]):
-            return "Migração"
-        if tipo_atividade_chave.at[index] == "novos domicilios":
+        tipo_atividade = tipo_atividade_chave.at[index]
+        if tipo_atividade == "mudanca de pacote":
+            return "Migração" if bool(eh_gpon_sim.at[index]) else "Outros"
+        if tipo_atividade == "novos domicilios":
             return "PME" if bool(eh_pme_sim.at[index]) else "Novos Domicílios"
-        if tem_segmento.at[index]:
-            return classificar_segmento(valores_segmento.at[index], "")
-        return classificar_segmento(
-            data.at[index, tipo_coluna] if tipo_coluna else "",
-            data.at[index, habilidade_coluna] if habilidade_coluna else "",
-        )
+        return "Outros"
 
     data["_Segmento"] = [_segmento_da_linha(index) for index in data.index]
 
@@ -281,8 +215,8 @@ def preparar_base(activities: pd.DataFrame) -> pd.DataFrame:
         else pd.Series("", index=data.index, dtype="string")
     )
     os_type_key = (
-        clean_text(data[tipo_coluna]).map(normalizar_chave)
-        if tipo_coluna
+        clean_text(data[coluna_tipo_os]).map(normalizar_chave)
+        if coluna_tipo_os
         else pd.Series("", index=data.index, dtype="string")
     )
 
@@ -328,8 +262,8 @@ def preparar_base(activities: pd.DataFrame) -> pd.DataFrame:
     ).astype(int)
 
     # Aba Base (Rota ABCDM): a quebra da linha é a própria coluna Improdutivo
-    # (dentro das Total da linha) — executadas = Total - Improdutivo nas
-    # linhas executadas; o agregado vira Σ Improdutivo / Σ Total.
+    # (dentro das Total da linha) — pendentes são excluídos; executadas = Total
+    # - Improdutivo nas linhas executadas.
     if "Improdutivo" in data.columns:
         improdutivo = pd.to_numeric(
             clean_text(data["Improdutivo"]).str.replace(",", ".", regex=False),
@@ -338,7 +272,9 @@ def preparar_base(activities: pd.DataFrame) -> pd.DataFrame:
         improdutivo = improdutivo.where(
             improdutivo <= data["_Tarefas"], data["_Tarefas"]
         ).round().astype(int)
-        data["Tarefas não executadas"] = improdutivo
+        data["Tarefas não executadas"] = improdutivo.where(
+            data["Status Quebra"].ne("Pendente"), 0
+        )
         data["Tarefas executadas"] = np.where(
             data["Status Quebra"].eq("Executada"),
             data["_Tarefas"] - improdutivo,
@@ -410,30 +346,42 @@ def taxa_quebra(
     executadas: pd.Series | float,
     padrao: float = 0.0,
     total: pd.Series | float | None = None,
+    pendentes: pd.Series | float | None = None,
 ) -> float | pd.Series:
-    """Quebra = Σ Improdutivo ÷ Σ Total (denominador ``total`` informado).
+    """Quebra atual = improdutivo ÷ total sem pendentes.
 
-    Sem ``total``, cai para não executadas ÷ (não executadas + executadas)
-    (bases sem a coluna Total). Os valores são tarefas — as O.S. da
-    planilha —, não os contratos.
+    Pendentes são removidos do denominador e não entram no numerador. Sem
+    ``total``, usa não executadas + executadas como denominador. Os valores são
+    tarefas — as O.S. da planilha —, não os contratos.
     """
     if not isinstance(nao_executadas, pd.Series):
         nao_executadas = pd.Series([float(nao_executadas)])
     if not isinstance(executadas, pd.Series):
         executadas = pd.Series([float(executadas)], index=nao_executadas.index)
     nao_numerico = pd.to_numeric(nao_executadas, errors="coerce").fillna(0)
+    if pendentes is None:
+        pendentes_numerico = pd.Series(0, index=nao_numerico.index, dtype=float)
+    elif not isinstance(pendentes, pd.Series):
+        pendentes_numerico = pd.Series([float(pendentes)], index=nao_numerico.index)
+    else:
+        pendentes_numerico = pd.to_numeric(pendentes, errors="coerce").fillna(0)
+    pendentes_numerico = pendentes_numerico.reindex(nao_numerico.index, fill_value=0)
+    numerador = nao_numerico
     if total is None:
-        denominador = (
-            pd.to_numeric(executadas, errors="coerce").fillna(0) + nao_numerico
-        )
+        denominador = pd.to_numeric(executadas, errors="coerce").fillna(0) + numerador
     else:
         if not isinstance(total, pd.Series):
             total = pd.Series([float(total)], index=nao_numerico.index)
         total_numerico = pd.to_numeric(total, errors="coerce").fillna(0)
         denominador = pd.Series(
-            np.asarray(total_numerico, dtype=float), index=nao_numerico.index
+            np.maximum(
+                np.asarray(total_numerico, dtype=float)
+                - np.asarray(pendentes_numerico, dtype=float),
+                0,
+            ),
+            index=nao_numerico.index,
         )
-    resultado = divisao_segura(nao_numerico, denominador, padrao=padrao)
+    resultado = divisao_segura(numerador, denominador, padrao=padrao)
     if len(resultado) == 1:
         return float(resultado.iloc[0])
     return resultado
@@ -459,6 +407,7 @@ def matriz_executiva(df: pd.DataFrame) -> pd.DataFrame:
     # Tarefas, não contratos: cada contrato pesa o seu Total de tarefas.
     validos["_Executada"] = validos["Tarefas executadas"]
     validos["_NaoExecutada"] = validos["Tarefas não executadas"]
+    validos["_Pendente"] = validos["Tarefas pendentes"]
 
     pivot = validos.pivot_table(
         index="_QuebraMonitor",
@@ -474,6 +423,13 @@ def matriz_executiva(df: pd.DataFrame) -> pd.DataFrame:
         aggfunc="sum",
         fill_value=0,
     )
+    pendentes = validos.pivot_table(
+        index="_QuebraMonitor",
+        columns="_Segmento",
+        values="_Pendente",
+        aggfunc="sum",
+        fill_value=0,
+    )
     total_pivot = validos.pivot_table(
         index="_QuebraMonitor",
         columns="_Segmento",
@@ -485,6 +441,7 @@ def matriz_executiva(df: pd.DataFrame) -> pd.DataFrame:
     total = validos.groupby("_QuebraMonitor").agg(
         executada=("_Executada", "sum"),
         nao_executada=("_NaoExecutada", "sum"),
+        pendente=("_Pendente", "sum"),
         tarefas=("_Tarefas", "sum"),
         os=(coluna_contrato, "nunique"),
     )
@@ -502,6 +459,11 @@ def matriz_executiva(df: pd.DataFrame) -> pd.DataFrame:
                     if segmento in total_pivot.columns
                     else None
                 ),
+                pendentes=(
+                    pendentes[segmento]
+                    if segmento in pendentes.columns
+                    else pd.Series(0, index=nao_exec.index)
+                ),
             )
         else:
             matriz[segmento] = np.nan
@@ -510,6 +472,7 @@ def matriz_executiva(df: pd.DataFrame) -> pd.DataFrame:
         total["executada"],
         padrao=np.nan,
         total=total["tarefas"],
+        pendentes=total["pendente"],
     )
     matriz["Tarefas"] = total["tarefas"].astype(int)
     matriz["Contratos"] = total["os"].astype(int)
@@ -523,6 +486,7 @@ def matriz_executiva(df: pd.DataFrame) -> pd.DataFrame:
             float(validos["_Executada"].sum()),
             padrao=np.nan,
             total=float(validos["_Tarefas"].sum()),
+            pendentes=float(validos["_Pendente"].sum()),
         ),
         "Tarefas": int(validos["_Tarefas"].sum()),
         "Contratos": int(clean_text(validos[coluna_contrato]).nunique()),
@@ -534,6 +498,7 @@ def matriz_executiva(df: pd.DataFrame) -> pd.DataFrame:
             float(recorte["_Executada"].sum()),
             padrao=np.nan,
             total=float(recorte["_Tarefas"].sum()),
+            pendentes=float(recorte["_Pendente"].sum()),
         )
     return pd.concat(
         [matriz, pd.DataFrame([total_row], columns=matriz.columns)],
@@ -586,7 +551,10 @@ def tabela_cenarios(
     agregado["Considerado"] = agregado["Executada"] + agregado["Não Executada"]
     agregado["Alocado"] = agregado["Considerado"] + agregado["Pendente"]
     agregado["Quebra Atual"] = taxa_quebra(
-        agregado["Não Executada"], agregado["Executada"], total=agregado["Alocado"]
+        agregado["Não Executada"],
+        agregado["Executada"],
+        total=agregado["Alocado"],
+        pendentes=agregado["Pendente"],
     )
     for nome, probabilidade in (
         ("Otimista", p_otimista),
@@ -644,7 +612,10 @@ def projetar(
     agregado["Alocado"] = agregado["Executada"] + agregado["Não Executada"] + agregado["Pendente"]
     agregado = agregado.loc[agregado["Alocado"] >= minimo_alocacao].copy()
     agregado["Quebra Atual"] = taxa_quebra(
-        agregado["Não Executada"], agregado["Executada"], total=agregado["Alocado"]
+        agregado["Não Executada"],
+        agregado["Executada"],
+        total=agregado["Alocado"],
+        pendentes=agregado["Pendente"],
     )
     agregado["Projeção Fechamento"] = divisao_segura(
         agregado["Não Executada"] + agregado["Pendente"] * (1 - probabilidade),
@@ -753,15 +724,23 @@ def resumo_segmentos(df: pd.DataFrame) -> pd.DataFrame:
         return pd.DataFrame(columns=colunas)
     linhas = []
     for segmento in SEGMENTOS:
-        recorte = df.loc[df["_Segmento"].eq(segmento) & df["Status Quebra"].isin(["Executada", "Não Executada"])]
+        recorte = df.loc[df["_Segmento"].eq(segmento)]
         executadas = int(recorte.loc[recorte["Status Quebra"].eq("Executada"), "Tarefas executadas"].sum())
         nao_executadas = int(
             recorte.loc[recorte["Status Quebra"].eq("Não Executada"), "Tarefas não executadas"].sum()
         )
+        pendentes = int(
+            recorte.loc[recorte["Status Quebra"].eq("Pendente"), "Tarefas pendentes"].sum()
+        )
         avaliadas = executadas + nao_executadas
         total_segmento = int(df.loc[df["_Segmento"].eq(segmento), "_Tarefas"].sum())
         quebra = float(
-            taxa_quebra(nao_executadas, executadas, total=total_segmento)
+            taxa_quebra(
+                nao_executadas,
+                executadas,
+                total=total_segmento,
+                pendentes=pendentes,
+            )
         )
         meta = SLA_MIGRACAO_MAXIMA if segmento == "Migração" else SLA_QUEBRA_MAXIMA
         linhas.append(
@@ -795,21 +774,21 @@ def motivos_por_dimensao(df: pd.DataFrame, dimensao: str, top_n: int = LIMITE_LI
     base = df.copy()
     rotulos = clean_text(base[coluna])
     base[coluna] = rotulos.where(is_present(rotulos), "Não informado")
-    elegivel = base.loc[base["Status Quebra"].isin(["Executada", "Não Executada"])]
-    if elegivel.empty:
+    if base.empty:
         return pd.DataFrame(columns=colunas)
     tabela = (
-        elegivel.groupby(coluna)
+        base.groupby(coluna)
         .agg(
             **{
                 "Tarefas não executadas": ("Tarefas não executadas", "sum"),
                 "Tarefas executadas": ("Tarefas executadas", "sum"),
+                "Tarefas pendentes": ("Tarefas pendentes", "sum"),
             }
         )
         .reset_index()
         .rename(columns={coluna: dimensao})
     )
-    for rotulo in ("Tarefas não executadas", "Tarefas executadas"):
+    for rotulo in ("Tarefas não executadas", "Tarefas executadas", "Tarefas pendentes"):
         tabela[rotulo] = pd.to_numeric(tabela[rotulo], errors="coerce").fillna(0).astype(int)
     tabela["Tarefas avaliadas"] = tabela["Tarefas não executadas"] + tabela["Tarefas executadas"]
     totais_dimensao = base.groupby(coluna)["_Tarefas"].sum()
@@ -817,6 +796,7 @@ def motivos_por_dimensao(df: pd.DataFrame, dimensao: str, top_n: int = LIMITE_LI
         tabela["Tarefas não executadas"],
         tabela["Tarefas executadas"],
         total=tabela[dimensao].map(totais_dimensao),
+        pendentes=tabela["Tarefas pendentes"],
     )
     return (
         tabela.sort_values(
@@ -897,7 +877,9 @@ def render_matriz_executiva(matriz: pd.DataFrame) -> None:
     linhas.append("</tbody></table></div>")
     st.markdown("".join(linhas), unsafe_allow_html=True)
     st.caption(
-        f"Segmento pela coluna {TIPO_OS_OFICIAL} · metas: quebra ≤ 20% (≤ 25% em Migração) · "
+        "Segmento: Novos Domicílios + PME = Sim → PME; "
+        "Mudança de Pacote + GPON = Sim → Migração; demais casos → Outros · "
+        "metas: quebra ≤ 20% (≤ 25% em Migração) · "
         f"{FORMULA_QUEBRA} · uma linha por contrato (Contrato*) · "
         f"{NOMENCLATURA_TELA}"
     )
@@ -961,7 +943,9 @@ def render_resumo_executivo(df: pd.DataFrame) -> None:
     """Matriz executiva + quebra por segmento + gráficos de apoio."""
     st.subheader("Resumo executivo", icon=":material/monitoring:")
     st.caption(
-        f"Matriz executiva por monitor e segmento (fonte: {TIPO_OS_OFICIAL}), "
+        "Matriz executiva por monitor e segmento "
+        "(PME = Novos Domicílios + PME = Sim; Migração = Mudança de Pacote + "
+        "GPON = Sim; demais casos = Outros), "
         f"meta de 20% · {FORMULA_QUEBRA}."
     )
 
@@ -991,7 +975,7 @@ def render_resumo_executivo(df: pd.DataFrame) -> None:
     dimensao = st.selectbox(
         "Detalhar quebra por",
         list(DIMENSOES),
-        help="A taxa é tarefas não executadas ÷ (não executadas + executadas).",
+        help="A quebra atual divide as tarefas improdutivas pelo total, sem contar as pendentes.",
         key="quebra_dimensao_resumo",
     )
     tabela = motivos_por_dimensao(df, dimensao)
@@ -1181,7 +1165,7 @@ def render_auditoria(df: pd.DataFrame, source_name: str) -> None:
             ),
             ("Tarefas pendentes / em rota", format_integer(contar(df, df["Status Quebra"].eq("Pendente")))),
             (
-                f"Contratos no segmento Outros (fonte: {TIPO_OS_OFICIAL})",
+                "Contratos classificados como Outros",
                 format_integer(sem_tipo),
             ),
             ("Contratos sem código de baixa (quebra)", format_integer(sem_motivo)),
@@ -1250,7 +1234,12 @@ def render_quebra_geral(
     pendentes = contar(base, base["Status Quebra"].eq("Pendente"))
     avaliadas = executadas + nao_executadas
     quebra = float(
-        taxa_quebra(nao_executadas, executadas, total=contar(base))
+        taxa_quebra(
+            nao_executadas,
+            executadas,
+            total=contar(base),
+            pendentes=pendentes,
+        )
     )
     monitores = int(base["_QuebraMonitor"].nunique())
     segmentos_presentes = [segmento for segmento in SEGMENTOS if base["_Segmento"].eq(segmento).any()]
@@ -1266,8 +1255,8 @@ def render_quebra_geral(
         contexto.append(", ".join(segmentos_presentes))
     st.caption(" · ".join(contexto))
     st.caption(
-        f"{NOMENCLATURA_TELA} · segmento: Os_Migração/Tipo de Atividade+PME "
-        f"(fallback {SEGMENTO_COLUNA}/{TIPO_OS_OFICIAL}) · "
+        f"{NOMENCLATURA_TELA} · segmento: PME = Novos Domicílios + PME = Sim; "
+        "Migração = Mudança de Pacote + GPON = Sim; demais casos = Outros · "
         f"unidade: Total (O.S.) · {FORMULA_QUEBRA}."
     )
 

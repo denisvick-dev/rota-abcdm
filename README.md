@@ -86,11 +86,17 @@ cidade ou base), **Análise detalhada** (cenários otimista/base/pessimista,
 projeção personalizada com conversão necessária, rankings, Pareto de motivos de
 baixa e fila priorizada de backoffice) e **Auditoria** (como as linhas
 carregadas viraram O.S. classificadas, com conferência da coluna de status da
-planilha). A aba usa fonte única de dados: a base diária já carregada, com o
-segmento vindo da coluna **Tipo O.S 1** e o cálculo feito em **tarefas** (coluna
-`Total de tarefas`, contada uma única vez por contrato). A quebra é sempre
-**Σ Improdutivo ÷ Σ Total** (ponderada pelas colunas da aba Base) —
-pendentes em rota entram apenas nas projeções.
+planilha). A aba usa fonte única de dados: a base diária já carregada. A
+classificação usa **Tipo de Atividade = Mudança de Pacote** e **GPON = Sim**
+para Migração, **Tipo de Atividade = Novos Domicílios** e **PME = Sim** para
+PME, e **Tipo de Atividade = Novos Domicílios** sem PME = Sim para Novos
+Domicílios. Os demais casos são classificados como Outros; campos legados como
+`Os_Migração`, **Segmento** e **Tipo O.S 1** não alteram essa classificação. O cálculo é
+feito em **tarefas** (coluna
+`Total de tarefas`, contada uma única vez por contrato). A quebra atual é
+**Σ Improdutivo ÷ Σ (Total − Pendente)** (ponderada pelas colunas da aba Base,
+sem contar tarefas pendentes). As projeções também usam cenários probabilísticos
+separados para os pendentes em rota.
 
 A nomenclatura segue as definições da aba Base: **Contratos** = valores
 distintos de `Contrato*` e **O.S.** = soma da coluna `Total` (nas bases
