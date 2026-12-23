@@ -1,12 +1,15 @@
 """Testes da sincronização com a Microsoft (Graph app-only + fallback direto)."""
 
 import base64
-from pathlib import Path
+from io import BytesIO
 
+import pandas as pd
 import pytest
 import streamlit as st
+from openpyxl import Workbook
 
 from services import sincronizacao
+from services.base_diaria import REQUIRED_COLUMNS
 
 EMAIL = "denis.vick@TOTALTECNOLOGIA.onmicrosoft.com"
 URL = "https://totale-my.sharepoint.com/pessoal/planilha.xlsx"
@@ -16,12 +19,6 @@ CHAVES_SESSAO = (
 )
 
 
-def test_auto_refresh_intervalo_e_sem_reexecucao_da_pagina():
-    assert sincronizacao.AUTO_REFRESH_SECONDS == 120
-    arquivo = Path(sincronizacao.__file__).resolve()
-    fonte = arquivo.read_text(encoding="utf-8")
-    assert "st.rerun()" not in fonte
-    assert "@st.fragment(run_every=AUTO_REFRESH_SECONDS)" in fonte
 class RespostaFalsa:
     def __init__(self, status_code=200, content=b"", payload=None, headers=None):
         self.status_code = status_code
@@ -52,9 +49,9 @@ def test_conta_responsavel_vem_dos_secrets(monkeypatch):
     monkeypatch.setattr(
         sincronizacao,
         "_secrets_valor",
-        lambda chave, secao=None: EMAIL
-        if chave == "conta_email" and secao == "planilha_master"
-        else "",
+        lambda chave, secao=None: (
+            EMAIL if chave == "conta_email" and secao == "planilha_master" else ""
+        ),
     )
     assert sincronizacao.conta_planilha_master() == EMAIL
 
@@ -127,12 +124,6 @@ def test_sem_graph_usa_url_direta(monkeypatch):
 
 # --- seleção de aba da planilha master (Rota ABCDM: aba Base) ---
 
-from io import BytesIO  # noqa: E402
-
-from openpyxl import Workbook  # noqa: E402
-
-from services.base_diaria import REQUIRED_COLUMNS  # noqa: E402
-
 
 def _xlsx(abas: dict) -> bytes:
     wb = Workbook()
@@ -147,7 +138,17 @@ def _xlsx(abas: dict) -> bytes:
 
 
 def _linha_valida(recurso: str):
-    return [recurso, "09/12/2026", "Concluída", "Rua A", "SBC", "08:00", "09:00", "Instalação", "WO1"]
+    return [
+        recurso,
+        "09/12/2026",
+        "Concluída",
+        "Rua A",
+        "SBC",
+        "08:00",
+        "09:00",
+        "Instalação",
+        "WO1",
+    ]
 
 
 def test_prefere_aba_base_sobre_rota_e_primeira(monkeypatch):
@@ -159,7 +160,7 @@ def test_prefere_aba_base_sobre_rota_e_primeira(monkeypatch):
             "Base": [REQUIRED_COLUMNS, _linha_valida("Base")],
         }
     )
-    df, folha = sincronizacao._ler_conteudo_sync_com_aba(conteudo)
+    df, folha = sincronizacao._ler_planilha(conteudo)
     assert folha == "Base"
     assert df.iloc[0]["Recurso"] == "Base"
 
@@ -172,7 +173,7 @@ def test_base_sem_colunas_cai_para_rota(monkeypatch):
             "ROTA": [REQUIRED_COLUMNS, _linha_valida("Rota")],
         }
     )
-    df, folha = sincronizacao._ler_conteudo_sync_com_aba(conteudo)
+    df, folha = sincronizacao._ler_planilha(conteudo)
     assert folha == "ROTA"
     assert df.iloc[0]["Recurso"] == "Rota"
 
@@ -185,33 +186,22 @@ def test_aba_configurada_tem_prioridade_sobre_base(monkeypatch):
             "ROTA": [REQUIRED_COLUMNS, _linha_valida("Rota")],
         }
     )
-    df, folha = sincronizacao._ler_conteudo_sync_com_aba(conteudo)
+    df, folha = sincronizacao._ler_planilha(conteudo)
     assert folha == "ROTA"
     assert df.iloc[0]["Recurso"] == "Rota"
 
 
 def test_resposta_html_de_login_e_detectada():
-    import pytest as _pytest
-
-    with _pytest.raises(ValueError, match="página HTML"):
-        sincronizacao._ler_conteudo_sync(b"<!DOCTYPE html><html>login</html>")
-    with _pytest.raises(ValueError, match="página HTML"):
-        sincronizacao._ler_conteudo_sync(
+    with pytest.raises(ValueError, match="página HTML"):
+        sincronizacao._ler_planilha(b"<!DOCTYPE html><html>login</html>")
+    with pytest.raises(ValueError, match="página HTML"):
+        sincronizacao._ler_planilha(
             b"\xef\xbb\xbf<!-- Copyright (C) Microsoft Corporation. "
             b"All rights reserved. --><!DOCTYPE html><html>login</html>"
         )
 
 
 def test_sincronizar_registra_o_erro_da_tentativa(monkeypatch, tmp_path):
-    for chave in (
-        sincronizacao.SESSION_KEY,
-        sincronizacao.SESSION_TS_KEY,
-        sincronizacao.SESSION_ERRO_KEY,
-    ):
-        try:
-            del st.session_state[chave]
-        except Exception:
-            pass
     monkeypatch.setattr(sincronizacao, "url_planilha_master", lambda: URL)
     monkeypatch.setattr(
         sincronizacao,
@@ -222,20 +212,11 @@ def test_sincronizar_registra_o_erro_da_tentativa(monkeypatch, tmp_path):
 
     resultado = sincronizacao.sincronizar_base_master(force=True)
 
-    assert resultado is None
-    assert "HTTP 401" in sincronizacao.ultimo_erro_sincronizacao()
+    assert resultado.dados is None
+    assert "HTTP 401" in resultado.erro
 
 
 def test_sincronizar_informa_colunas_minimas_e_encontradas(monkeypatch, tmp_path):
-    for chave in (
-        sincronizacao.SESSION_KEY,
-        sincronizacao.SESSION_TS_KEY,
-        sincronizacao.SESSION_ERRO_KEY,
-    ):
-        try:
-            del st.session_state[chave]
-        except Exception:
-            pass
     conteudo = (
         "Recurso,Login do Técnico,Data,Status da Atividade,"
         "Concluiu Atividade,Motivo de Fechamento Externo\n"
@@ -250,26 +231,19 @@ def test_sincronizar_informa_colunas_minimas_e_encontradas(monkeypatch, tmp_path
     monkeypatch.setattr(sincronizacao, "CACHE_FILE", tmp_path / "cache.csv")
 
     resultado = sincronizacao.sincronizar_base_master(force=True)
-    erro = sincronizacao.ultimo_erro_sincronizacao()
 
-    assert resultado is None
-    assert "colunas mínimas (status/contrato)" in erro
-    assert "encontradas: Recurso, Login do Técnico, Data" in erro
+    assert resultado.dados is None
+    assert "colunas mínimas (status/contrato)" in resultado.erro
+    assert "encontradas: Recurso, Login do Técnico, Data" in resultado.erro
 
 
 # --- busca do Rota ABCDM por caminho na pasta do OneDrive ---
 
 
 def _preparar_caminho_onedrive(monkeypatch, itens):
-    monkeypatch.setattr(
-        sincronizacao, "conta_planilha_master", lambda: EMAIL
-    )
-    monkeypatch.setattr(
-        sincronizacao, "pasta_onedrive_master", lambda: "Área de Trabalho/Totale"
-    )
-    monkeypatch.setattr(
-        sincronizacao, "arquivo_onedrive_master", lambda: "Rota ABCDM"
-    )
+    monkeypatch.setattr(sincronizacao, "conta_planilha_master", lambda: EMAIL)
+    monkeypatch.setattr(sincronizacao, "pasta_onedrive_master", lambda: "Área de Trabalho/Totale")
+    monkeypatch.setattr(sincronizacao, "arquivo_onedrive_master", lambda: "Rota ABCDM")
 
     def get_falso(url, headers=None, params=None, timeout=None):
         if "/children" in url:
@@ -290,7 +264,9 @@ def test_baixa_pela_pasta_onedrive_antes_do_shares(monkeypatch):
             {"name": "leia-me.txt", "file": {}},
             {
                 "name": "Rota ABCDM.xlsx",
-                "file": {"mimeType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
+                "file": {
+                    "mimeType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                },
                 "@microsoft.graph.downloadUrl": "https://dl.exemplo/rota.xlsx",
             },
         ],
@@ -316,9 +292,7 @@ def test_baixa_pela_pasta_onedrive_antes_do_shares(monkeypatch):
 
 
 def test_pasta_sem_o_arquivo_retorna_erro_claro(monkeypatch):
-    _preparar_caminho_onedrive(
-        monkeypatch, [{"name": "planilha antiga.xlsx", "file": {}}]
-    )
+    _preparar_caminho_onedrive(monkeypatch, [{"name": "planilha antiga.xlsx", "file": {}}])
 
     conteudo, erro = sincronizacao._baixar_via_caminho_onedrive("token-x")
 
@@ -427,29 +401,22 @@ def test_file_id_extraido_da_url_do_drive(monkeypatch):
         sincronizacao,
         "url_planilha_master",
         lambda: (
-            "https://drive.google.com/file/d/10u0rj07ZTrTR0h-WxAm2wLHZZiZhE8TB"
-            "/view?usp=drive_link"
+            "https://drive.google.com/file/d/10u0rj07ZTrTR0h-WxAm2wLHZZiZhE8TB/view?usp=drive_link"
         ),
     )
 
-    assert (
-        sincronizacao.google_drive_file_id() == "10u0rj07ZTrTR0h-WxAm2wLHZZiZhE8TB"
-    )
+    assert sincronizacao.google_drive_file_id() == "10u0rj07ZTrTR0h-WxAm2wLHZZiZhE8TB"
 
 
 def test_colunas_minimas_aceitam_schema_da_aba_base():
-    import pandas as _pd
-
-    df = _pd.DataFrame(
+    df = pd.DataFrame(
         {
             "Status da Atividade": ["concluido"],
             "Contrato*": ["WO-1"],
         }
     )
-    assert sincronizacao._colunas_minimas_ok(df) is True
-    assert (
-        sincronizacao._colunas_minimas_ok(_pd.DataFrame({"Foo": ["1"]})) is False
-    )
+    assert sincronizacao.colunas_minimas_ok(df) is True
+    assert sincronizacao.colunas_minimas_ok(pd.DataFrame({"Foo": ["1"]})) is False
 
 
 def test_le_aba_base_com_schema_alternativo(monkeypatch):
@@ -469,8 +436,90 @@ def test_le_aba_base_com_schema_alternativo(monkeypatch):
             ],
         }
     )
-    df, folha = sincronizacao._ler_conteudo_sync_com_aba(conteudo)
+    df, folha = sincronizacao._ler_planilha(conteudo)
     assert folha == "Base"
     assert df.loc[0, "Monitor"] == "MAICON"
     assert "Recurso" not in df.columns
     assert df.loc[0, "Status da Atividade"] == "concluido"
+
+
+# --- cache compartilhado ---
+
+
+@pytest.fixture
+def downloads(monkeypatch, tmp_path):
+    """Troca a rede por um CSV fixo e conta quantas vezes ele foi baixado."""
+    chamadas = []
+    respostas = {"csv": "Contrato;Status da Atividade;CEP\n0012;pendente;09123000\n"}
+
+    def baixar(url):
+        chamadas.append(url)
+        if respostas["csv"] is None:
+            return None, "", "HTTP 500"
+        return respostas["csv"].encode(), "url_direta", ""
+
+    monkeypatch.setattr(sincronizacao, "url_planilha_master", lambda: URL)
+    monkeypatch.setattr(sincronizacao, "_baixar_planilha_master", baixar)
+    monkeypatch.setattr(sincronizacao, "CACHE_FILE", tmp_path / "cache.csv")
+    return chamadas, respostas
+
+
+def test_um_download_por_intervalo_para_todas_as_sessoes(downloads, monkeypatch):
+    chamadas, _ = downloads
+    assert sincronizacao.AUTO_REFRESH_SECONDS == 120
+    for _ in range(4):
+        sincronizacao.sincronizar_base_master()
+    assert len(chamadas) == 1
+
+    sincronizacao.sincronizar_base_master(force=True)
+    assert len(chamadas) == 2
+
+    agora = sincronizacao.time.time()
+    monkeypatch.setattr(sincronizacao.time, "time", lambda: agora + 121)
+    sincronizacao.sincronizar_base_master()
+    assert len(chamadas) == 3
+
+
+def test_falha_tambem_espera_o_intervalo_e_mantem_a_base(downloads):
+    chamadas, respostas = downloads
+    estado = sincronizacao.sincronizar_base_master()
+    respostas["csv"] = None
+    sincronizacao.sincronizar_base_master(force=True)
+    sincronizacao.sincronizar_base_master()
+
+    assert len(chamadas) == 2
+    assert estado.erro == "HTTP 500"
+    assert len(estado.dados) == 1
+
+
+def test_versao_so_muda_quando_a_planilha_muda(downloads):
+    _, respostas = downloads
+    estado = sincronizacao.sincronizar_base_master()
+    versao = estado.versao
+    assert sincronizacao.sincronizar_base_master(force=True).versao == versao
+    respostas["csv"] += "0013;pendente;09123000\n"
+    assert sincronizacao.sincronizar_base_master(force=True).versao == versao + 1
+
+
+def test_cache_em_disco_preserva_zeros_a_esquerda(downloads):
+    _, respostas = downloads
+    sincronizacao.sincronizar_base_master()
+    respostas["csv"] = None
+    sincronizacao.estado_sincronizacao.clear()
+
+    estado = sincronizacao.sincronizar_base_master()
+
+    assert estado.fonte == "Cache local"
+    assert estado.dados.loc[0, ["Contrato", "CEP"]].tolist() == ["0012", "09123000"]
+    assert estado.dados.loc[0, "Cidade"] == "Santo André"
+
+
+def test_so_com_drive_a_falha_nao_tenta_url_vazia(monkeypatch):
+    monkeypatch.setattr(sincronizacao, "google_drive_file_id", lambda: "id")
+    monkeypatch.setattr(sincronizacao, "_baixar_via_google_drive", lambda _: (None, "Drive fora"))
+
+    def rede(*args, **kwargs):
+        raise AssertionError("não deveria acessar a rede")
+
+    monkeypatch.setattr(sincronizacao.requests, "get", rede)
+    assert sincronizacao._baixar_planilha_master("") == (None, "", "Drive fora")

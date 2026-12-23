@@ -5,6 +5,39 @@ Todas as mudanças relevantes do portal são registradas aqui. O formato segue
 
 ## [Não publicado]
 
+### Corrigido
+- **Uma regra só para todas as telas** (`services/ordens.py`): Início,
+  Volumetria, Quebra Geral e WhatsApp mostram os mesmos totais. Antes, uma O.S.
+  com `Improdutivo` menor que `Total` contava de formas diferentes em cada tela.
+- **WO repetida conta uma vez** em todos os totais, inclusive na Volumetria.
+- **Arquivo enviado vale em todas as páginas** e não some ao navegar.
+- **Zeros à esquerda** de contrato, WO e CEP preservados no cache em disco;
+  cidade reconhecida em CEP sem o zero inicial e nas sete cidades do ABC.
+- **Data do dia no horário de Brasília**, mesmo com o servidor em UTC.
+- **Sincronização:** um download a cada 120 s para todas as sessões, também
+  quando falha (antes, cada interação baixava a planilha de novo).
+- **Diário de Bordo:** grava só a célula alterada, localiza o técnico pela linha
+  (RE repetido não altera outra pessoa), avisa se a planilha mudou no meio-tempo
+  e "Recarregar da planilha" busca de fato os dados novos.
+- **CI:** removida a importação de módulos que não existiam mais.
+
+### Adicionado
+- Férias, Licença e Suspensão no Diário de Bordo; resumo por técnico em CSV.
+- Aviso na barra da página quando a planilha master muda.
+- Testes das páginas, da regra de O.S. e do Diário de Bordo.
+
+### Alterado
+- Painéis mais limpos: cartões neutros, vermelho só para o que passa da meta,
+  tabelas com percentuais em português e sem blocos repetidos.
+- Os três painéis abrem na data mais recente; "Todas as datas" soma o período.
+- "Não concluído" passa a contar como não executada também na Volumetria, e
+  cancelados, suspensos e retornos ficam fora também da Quebra Geral.
+- `requirements.txt` só com as dependências diretas, em UTF-8.
+
+### Removido
+- `app_pages/`, `components/graficos.py`, `assets/fonts/`, `.vscode/`,
+  `requirements-test.txt` e o CSS sem uso.
+
 ### Adicionado
 - **Botão "Gerar dashboard p/ WhatsApp" na Main:** gera uma imagem PNG
   única (KPIs, volumetria por monitor, quebra por segmento e principais

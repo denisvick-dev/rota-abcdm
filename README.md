@@ -1,106 +1,79 @@
-# rota-abcdm
+# Painel ABCDM
 
-Painel Streamlit para acompanhar as atividades da base ABCDM TOTALE.
+Painel Streamlit que acompanha as atividades da operação ABCDM TOTALE.
 
-O painel tem quatro telas — **Main** (Home), **Volumetria**, **Quebra
-Geral** e **Diário de Bordo** — e segue o padrão **Resumo + Detalhe**: a aba
-**Resumo** concentra os indicadores principais do dia e as abas de
-**Detalhe** empilham os painéis completos (tabelas, gráficos e downloads),
-sem seletores escondendo conteúdo. A **Main** mostra o status da
-sincronização, os KPIs do dia e a visão geral da base (torre de controle e
-panorama por status/tipo/duração); a **Volumetria** traz indicadores,
-comparativo Escalados × Montados, detalhamentos do dia e a lista de
-atividades filtradas; a **Quebra Geral** traz a matriz executiva, a análise
-detalhada e a auditoria; o **Diário de Bordo** mantém os indicadores sempre
-visíveis e as abas **Resumo**/**Detalhe**.
+| Página | O que mostra |
+| --- | --- |
+| **Início** | Números do dia, O.S. por monitor, motivos de quebra e resumo para o WhatsApp |
+| **Volumetria** | Volume e projeção por equipe e técnico, Escalados × Montados e lista de atividades |
+| **Quebra Geral** | Quebra por monitor e segmento, causas, projeção do fechamento, backoffice e auditoria |
+| **Diário de Bordo** | Status diário da equipe, gravado na planilha do Google |
 
 ## Executar
 
+Requer Python 3.12.
+
 ```powershell
+pip install -r requirements.txt
 streamlit run streamlit_app.py
 ```
 
+Para desenvolver:
+
+```powershell
+pip install -r requirements-dev.txt
+pytest
+ruff check .
+ruff format .
+```
+
+## De onde vêm os dados
+
+1. **Arquivo enviado** pela barra lateral (CSV, XLSX ou XLSM). Vale em todas as
+   páginas até você escolher "Voltar à planilha sincronizada".
+2. **Planilha master**, baixada a cada 120 segundos (um download para todos os
+   usuários). Se a nuvem falhar, o painel usa a última base salva em
+   `data/base_sincronizada.csv`.
+
+Os três painéis abrem na data mais recente da base. Linhas sem contrato são
+descartadas. As referências ficam em `data/base/`: `baixas.tsv` (códigos de
+baixa) e `ativos.csv` (técnicos, monitores e bases).
+
+## Regras de cálculo
+
+Todas as páginas usam a mesma base classificada, em `services/ordens.py`.
+
+- **O.S.** = soma da coluna `Total` (ou `Total de tarefas`). Cada Número da WO
+  conta uma vez, mesmo repetido na planilha; sem a coluna, vale 1.
+- **Contratos** = valores distintos de `Contrato*` (ou `Contrato`).
+- **Quebra** = `Improdutivo` ÷ (`Total` − pendentes). Meta: 20%; 25% em Migração.
+- **Projeção** = total de O.S. × taxa de execução atual.
+- Canceladas, suspensas e retornos ficam fora da conta.
+
+| Segmento | Regra |
+| --- | --- |
+| PME | Tipo de Atividade = Novos Domicílios e PME = Sim |
+| Novos Domicílios | Tipo de Atividade = Novos Domicílios, sem PME = Sim |
+| Migração | Tipo de Atividade = Mudança de Pacote e GPON = Sim |
+| Outros | Todo o resto |
+
+## Configuração (`.streamlit/secrets.toml`)
+
+Nunca coloque a senha da conta Microsoft nos secrets.
+
+| Chave | Uso |
+| --- | --- |
+| `planilha_master.google_drive_file_id` | ID do arquivo no Google Drive, compartilhado com "qualquer pessoa com o link". Tem prioridade |
+| `planilha_master.url` | Link do OneDrive/SharePoint, ou do Drive |
+| `planilha_master.aba` | Aba a ler. Padrão: `Base`; depois, `ROTA` |
+| `planilha_master.conta_email`, `pasta_onedrive`, `arquivo_onedrive` | Onde procurar o arquivo no OneDrive |
+| `microsoft_graph.tenant_id`, `client_id`, `client_secret` | App do Microsoft Entra com `Files.Read.All`, para links que exigem login |
+| `gcp_service_account` | Conta de serviço com acesso de edição ao Diário de Bordo |
+
 ## Estrutura
 
-Usa como base operacional o [Monitoria](https://github.com/elcioflaviano-dev/monitoria):
-multipage nativa do Streamlit — `streamlit_app.py` é a Main/Home (sincronização, KPIs e visão do dia) e cada painel é um script numerado em `pages/`
-(`2_Volumetria.py`, `3_Quebra.py`, `4_Diário_de_Bordo.py`) que
-chama a implementação correspondente em `app_pages/`. A base diária pode
-vir do upload manual (sidebar) ou da **sincronização automática** da
-planilha master — arquivo **Rota ABCDM**, cuja aba **Base** é a lida
-por padrão (`planilha_master.aba` nos secrets; fallback: aba ROTA) —
-(`services/sincronizacao.py`): configure
-`planilha_master.url` nos secrets e o painel baixa/atualiza a base sozinho
-Se o arquivo estiver no **Google Drive**, basta cadastrar
-`planilha_master.google_drive_file_id` (o ID do link de compartilhamento):
-a sincronização baixa via `uc?export=download` como fonte prioritária —
-o arquivo precisa estar compartilhado como “qualquer pessoa com o link”.
-Com o app cadastrado, a sincronização localiza o arquivo
-`arquivo_onedrive` (padrão: **Rota ABCDM**) na pasta `pasta_onedrive`
-(padrão: **Área de Trabalho/Totale** — a pasta local
-`C:\Users\<usuário>\OneDrive - TOTALE TECNOLOGIA\Área de Trabalho\Totale`
-vista da nuvem) do OneDrive da conta responsável e baixa de lá; se não
-encontrar, cai para o link compartilhado (`/shares`) e a URL direta.
-Para links que exigem login TOTALE, cadastre também um app no Microsoft
-Entra (tenant da conta `planilha_master.conta_email`) com a permissão de
-aplicação **Files.Read.All** e preencha `microsoft_graph.tenant_id`,
-`client_id` e `client_secret`: a sincronização passa a baixar via
-Microsoft Graph (`/shares`, fallback para a URL direta). O e-mail é só o
-responsável identificado — nunca coloque a senha da conta Microsoft nos
-secrets.
-(cache em `data/base_sincronizada.csv`, atualização automática da base a cada
-120 segundos, sem reexecução automática da página). Dados ficam em `services/`, componentes visuais em
-`components/` e o CSS compartilhado em `style.css`.
-
-Para usar as páginas de dados (**Volumetria** e **Quebra Geral**),
-carregue
-a base diária em CSV ou XLSX pela sidebar — ou configure a sincronização
-automática da planilha master nos secrets (`planilha_master.url`), caso em
-que a base é baixada/atualizada automaticamente (cache local em
-`data/base_sincronizada.csv`). A página **Lista de ativos** já inclui
-um snapshot da planilha vinculada e aceita uma exportação CSV mais recente para
-atualização.
-
-A página **Volumetria** mostra o painel consolidado do dia, com a faixa da base
-ativa (região e registros), os **Indicadores Gerais** (total alocado, executadas,
-projeção final, meta, não executadas, baixadas e pendentes) e o comparativo
-**Escalados × Montados**, que confronta os técnicos da base importada com a
-escala fixa ajustável na própria página. A projeção final extrapola a taxa de
-execução atual (executadas sobre baixadas) para todas as O.S. alocadas. Na aba **Detalhe** ficam empilhados Volumetria por equipe (monitor),
-Volumetria por técnico, Detalhe por Monitor e Base Consolidada, todas com
-download em CSV. Em todo o painel, O.S. são contadas pelo Número da WO distinta;
-retornos, cancelados, suspensos e não concluídos ficam fora dos indicadores.
-
-O painel oferece filtros por status, tipo de atividade, cidade, código e situação
-da baixa, busca por técnico/endereço/contrato/ordem de serviço, indicadores,
-gráficos, total de O.S. distintas e exportação dos resultados filtrados. A
-referência de códigos e situações de baixa está em `data/base/baixas.tsv`; linhas
-sem contrato preenchido são removidas antes da análise sempre que o CSV inclui
-uma coluna cujo nome contém “contrato”.
-
-A página **Quebra Geral** segue o layout da página de mesmo nome do Painel
-TOTALE e é dividida em três seções: **Resumo executivo** (matriz de quebra por
-monitor × segmento — Novos Domicílios, PME, Migração e Outros — com meta de 20%
-e 25% para migração, linha TOTAL GERAL e quebra detalhada por monitor, técnico,
-cidade ou base), **Análise detalhada** (cenários otimista/base/pessimista,
-projeção personalizada com conversão necessária, rankings, Pareto de motivos de
-baixa e fila priorizada de backoffice) e **Auditoria** (como as linhas
-carregadas viraram O.S. classificadas, com conferência da coluna de status da
-planilha). A aba usa fonte única de dados: a base diária já carregada. A
-classificação usa **Tipo de Atividade = Mudança de Pacote** e **GPON = Sim**
-para Migração, **Tipo de Atividade = Novos Domicílios** e **PME = Sim** para
-PME, e **Tipo de Atividade = Novos Domicílios** sem PME = Sim para Novos
-Domicílios. Os demais casos são classificados como Outros; campos legados como
-`Os_Migração`, **Segmento** e **Tipo O.S 1** não alteram essa classificação. O cálculo é
-feito em **tarefas** (coluna
-`Total de tarefas`, contada uma única vez por contrato). A quebra atual é
-**Σ Improdutivo ÷ Σ (Total − Pendente)** (ponderada pelas colunas da aba Base,
-sem contar tarefas pendentes). As projeções também usam cenários probabilísticos
-separados para os pendentes em rota.
-
-A nomenclatura segue as definições da aba Base: **Contratos** = valores
-distintos de `Contrato*` e **O.S.** = soma da coluna `Total` (nas bases
-canônicas, `Total de tarefas`). Por isso a matriz mostra as colunas
-“Tarefas” e “Contratos”, e a quebra é sempre percentual de tarefas (O.S.),
-nunca de contratos. Toda seção permite baixar o resultado em CSV.
-
+- `streamlit_app.py` e `pages/`: as quatro páginas
+- `components/`: barra lateral, carga da base, tabelas, cartões e gráficos
+- `services/`: leitura, sincronização, regras e tabelas, sem elementos de tela
+- `style.css` e `.streamlit/config.toml`: visual
+- `tests/`: não acessam a rede

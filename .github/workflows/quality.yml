@@ -27,23 +27,17 @@ jobs:
           cache-dependency-path: |
             requirements.txt
             requirements-dev.txt
-            requirements-test.txt
 
-      - name: Install test dependencies
+      - name: Install dependencies
         run: python -m pip install -r requirements-dev.txt
 
       - name: Check dependency consistency
         run: python -m pip check
 
-      - name: Smoke test runtime imports
-        run: >-
-          python -c "import streamlit_app, app_pages.atividades,
-          app_pages.producao_dia, app_pages.quebra_geral, services.atividades,
-          services.base_diaria, services.sincronizacao, services.volumetria,
-          components.sidebar, components.componentes, components.graficos"
-
       - name: Lint
-        run: ruff check .
+        run: |
+          ruff check .
+          ruff format --check .
 
       - name: Tests
         run: pytest -q
