@@ -37,6 +37,7 @@ from services.quebra import (
 )
 
 LIMITE_BARRAS = 12
+NOTA_SEGMENTOS = "Novos Domicílios inclui as PME, por isso os segmentos somam mais que o total."
 
 
 def _render_resumo(ordens) -> None:
@@ -54,6 +55,7 @@ def _render_resumo(ordens) -> None:
         descricao="Tarefas e quebra de cada segmento",
         metas={"Quebra": segmentos["Meta"]},
     )
+    st.caption(NOTA_SEGMENTOS)
     with st.popover("Como a quebra é calculada", icon=":material/info:", type="tertiary"):
         st.markdown(
             f"""
@@ -61,10 +63,12 @@ def _render_resumo(ordens) -> None:
 Acima da meta aparece em vermelho: {META_QUEBRA:.0%}, ou {META_QUEBRA_MIGRACAO:.0%} em Migração.
 
 **Segmentos**
+- Novos Domicílios: todos, inclusive as PME
 - PME: Novos Domicílios com PME = Sim
-- Novos Domicílios: os demais Novos Domicílios
 - Migração: Mudança de Pacote com GPON = Sim
 - Outros: todo o resto
+
+No Backoffice e na base classificada cada O.S. aparece uma vez, e as PME saem como PME.
 """
         )
 
@@ -94,6 +98,8 @@ def _render_causas(ordens) -> None:
         metas={"Quebra": meta_por_linha(tabela)},
         altura=420 if dimensao == "Técnico" else None,
     )
+    if dimensao == "Segmento":
+        st.caption(NOTA_SEGMENTOS)
 
 
 def _render_projecao(ordens) -> None:
@@ -126,6 +132,8 @@ def _render_projecao(ordens) -> None:
             if coluna.startswith(("Quebra", "Fechamento"))
         },
     )
+    if dimensao == "Segmento":
+        st.caption(NOTA_SEGMENTOS)
     st.caption(
         "Fechamento: quebra esperada no fim do dia. "
         "Execução necessária: parte dos pendentes a executar para bater a meta."

@@ -23,16 +23,19 @@ from services.base_diaria import BaseDiaria
 from services.ordens import EXECUTADA, META_QUEBRA, listar_ordens, somar_por, totais
 from services.quebra import motivos
 from services.sincronizacao import sincronizar_base_master
-from services.whatsapp import gerar_imagem, montar_resumo, texto_whatsapp
+from services.whatsapp import gerar_imagem, legenda_whatsapp, montar_resumo, texto_whatsapp
 
 LIMITE_BARRAS = 8
 
 
-def _botao_compartilhar(imagem: bytes, texto: str) -> None:
-    """Abre o compartilhamento do aparelho com a imagem; sem ele, o WhatsApp Web."""
+def _em_javascript(texto: str) -> str:
+    """Texto entre aspas. "<" sai escapado: um motivo da planilha não fecha o <script>."""
+    return json.dumps(texto).replace("<", "\\u003c")
+
+
+def _botao_compartilhar(imagem: bytes, legenda: str, texto: str) -> None:
+    """Compartilha a imagem com a legenda; sem esse recurso, abre o WhatsApp com o texto."""
     codificada = base64.b64encode(imagem).decode("ascii")
-    # "<" escapado: um motivo digitado na planilha não pode fechar o <script>.
-    texto_js = json.dumps(texto).replace("<", "\\u003c")
     st.iframe(
         f"""
         <button id="enviar" style="width:100%;height:42px;border:0;border-radius:10px;
@@ -40,12 +43,13 @@ def _botao_compartilhar(imagem: bytes, texto: str) -> None:
           Enviar no WhatsApp</button>
         <script>
         document.getElementById("enviar").onclick = async () => {{
-          const texto = {texto_js};
+          const legenda = {_em_javascript(legenda)};
+          const texto = {_em_javascript(texto)};
           try {{
             const bytes = Uint8Array.from(atob("{codificada}"), c => c.charCodeAt(0));
             const arquivo = new File([bytes], "abcdm.png", {{type: "image/png"}});
             if (navigator.canShare && navigator.canShare({{files: [arquivo]}})) {{
-              await navigator.share({{files: [arquivo], text: texto}});
+              await navigator.share({{files: [arquivo], text: legenda}});
               return;
             }}
           }} catch (erro) {{
@@ -62,10 +66,10 @@ def _botao_compartilhar(imagem: bytes, texto: str) -> None:
 @st.dialog("Resumo para o WhatsApp", width="medium")
 def _abrir_resumo(base: BaseDiaria) -> None:
     data = base.datas[-1] if base.datas else ""
-    resumo = montar_resumo(base.ordens, " a ".join(dict.fromkeys([*base.datas[:1], data])))
+    periodo = " a ".join(dict.fromkeys([*base.datas[:1], data]))
+    resumo = montar_resumo(base.ordens, periodo, base.atualizada_em)
     imagem = gerar_imagem(resumo)
-    texto = texto_whatsapp(resumo)
-    _botao_compartilhar(imagem, texto)
+    _botao_compartilhar(imagem, legenda_whatsapp(resumo), texto_whatsapp(resumo))
     st.download_button(
         "Baixar imagem",
         data=imagem,
@@ -75,7 +79,7 @@ def _abrir_resumo(base: BaseDiaria) -> None:
         width="stretch",
         on_click="ignore",
     )
-    st.caption("No computador, baixe a imagem e anexe à conversa: o botão leva só o texto.")
+    st.caption("No computador, o botão leva o resumo em texto; baixe a imagem para anexar.")
     st.image(imagem)
 
 

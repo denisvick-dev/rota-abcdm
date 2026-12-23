@@ -18,6 +18,9 @@ from services.ordens import (
     totais,
 )
 
+#: Baixa que a planilha tira da quebra no indicador "exp. 106".
+CLIENTE_AUSENTE = "106"
+
 #: Chance de uma tarefa pendente virar quebra em cada cenário.
 CENARIOS = {"Otimista": 0.15, "Base": 0.30, "Pessimista": 0.50}
 
@@ -90,6 +93,16 @@ def resumo_segmentos(ordens: pd.DataFrame) -> pd.DataFrame:
     return tabela
 
 
+def quebra_sem_cliente_ausente(ordens: pd.DataFrame) -> float:
+    """Quebra sem a baixa 106, como na planilha: só as não executadas diminuem."""
+    geral = totais(ordens)
+    if not geral.avaliadas or "_Baixa" not in ordens:
+        return float("nan")
+    ausente = clean_text(ordens["_Baixa"]).str.match(rf"{CLIENTE_AUSENTE}\b").fillna(False)
+    ausentes = int(ordens.loc[ausente.astype(bool), "Tarefas não executadas"].sum())
+    return (geral.nao_executadas - ausentes) / geral.avaliadas
+
+
 def ranking(ordens: pd.DataFrame, dimensao: str, limite: int | None = None) -> pd.DataFrame:
     """Onde a quebra se concentra: mais tarefas não executadas primeiro."""
     tabela = somar_por(ordens, dimensao).sort_values(
@@ -160,7 +173,10 @@ def projetar_fechamento(
 
 
 def fila_backoffice(ordens: pd.DataFrame) -> pd.DataFrame:
-    """Fila de tratamento: cada não executada pesa 2 e cada pendente pesa 1."""
+    """Fila de tratamento: cada não executada pesa 2 e cada pendente pesa 1.
+
+    Cada O.S. aparece uma vez: a PME fica só na linha PME.
+    """
     colunas = [
         "Prioridade",
         "Monitor",
@@ -170,7 +186,7 @@ def fila_backoffice(ordens: pd.DataFrame) -> pd.DataFrame:
         "Pendentes",
         "Pontos",
     ]
-    fila = somar_por(ordens, "Monitor", "Técnico", "Segmento")
+    fila = somar_por(ordens, "Monitor", "Técnico", "Segmento", segmento_unico=True)
     fila = fila.loc[fila["Não executadas"].add(fila["Pendentes"]).gt(0)].copy()
     if fila.empty:
         return pd.DataFrame(columns=colunas)

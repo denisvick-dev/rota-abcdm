@@ -48,14 +48,20 @@ Todas as páginas usam a mesma base classificada, em `services/ordens.py`.
 - **Contratos** = valores distintos de `Contrato*` (ou `Contrato`).
 - **Quebra** = `Improdutivo` ÷ (`Total` − pendentes). Meta: 20%; 25% em Migração.
 - **Projeção** = total de O.S. × taxa de execução atual.
+- **Quebra sem a baixa 106** (resumo do WhatsApp) = igual à quebra, sem contar
+  cliente ausente entre as não executadas.
 - Canceladas, suspensas e retornos ficam fora da conta.
 
 | Segmento | Regra |
 | --- | --- |
+| Novos Domicílios | Tipo de Atividade = Novos Domicílios, inclusive as PME |
 | PME | Tipo de Atividade = Novos Domicílios e PME = Sim |
-| Novos Domicílios | Tipo de Atividade = Novos Domicílios, sem PME = Sim |
 | Migração | Tipo de Atividade = Mudança de Pacote e GPON = Sim |
 | Outros | Todo o resto |
+
+As PME aparecem nas duas primeiras linhas, então os segmentos somam mais que o
+total. No Backoffice e na base classificada cada O.S. aparece uma vez, e as PME
+saem como PME.
 
 ## Configuração (`.streamlit/secrets.toml`)
 
@@ -75,5 +81,7 @@ Nunca coloque a senha da conta Microsoft nos secrets.
 - `streamlit_app.py` e `pages/`: as quatro páginas
 - `components/`: barra lateral, carga da base, tabelas, cartões e gráficos
 - `services/`: leitura, sincronização, regras e tabelas, sem elementos de tela
+- `assets/fonts/`: Inter e Manrope para a imagem do WhatsApp (licença OFL),
+  reduzidas ao alfabeto latino e com algarismos de mesma largura
 - `style.css` e `.streamlit/config.toml`: visual
 - `tests/`: não acessam a rede

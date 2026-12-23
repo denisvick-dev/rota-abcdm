@@ -3,156 +3,271 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime
 from io import BytesIO
+from pathlib import Path
 from typing import Any, NamedTuple
 
 import pandas as pd
+from matplotlib import font_manager
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 from matplotlib.patches import FancyBboxPatch, Rectangle
 
-from services.atividades import format_integer, format_percent
+from services.atividades import format_decimal, format_integer, format_percent
 from services.horario import agora
-from services.ordens import META_QUEBRA, TOTAL_GERAL, Totais, totais
-from services.quebra import motivos, resumo_segmentos
-from services.volumetria import tabela_equipes
+from services.ordens import META_QUEBRA, TOTAL_GERAL, Totais, somar_por, totais
+from services.quebra import motivos, quebra_sem_cliente_ausente, resumo_segmentos
+from services.volumetria import por_tecnico, tabela_equipes
 
 AZUL = "#012869"
 LARANJA = "#F37C04"
 TINTA = "#122033"
 CINZA = "#64748B"
+CLARO = "#C9D6EC"
 VERDE = "#047857"
 VERMELHO = "#B91C1C"
 BORDA = "#E2E8F0"
+FUNDO = "#F1F5FB"
 
-MAX_EQUIPES = 10
-MAX_MOTIVOS = 5
+# As mesmas fontes do painel, lidas do repositório: o servidor não as tem.
+for _arquivo in (Path(__file__).parents[1] / "assets" / "fonts").glob("*.ttf"):
+    font_manager.fontManager.addfont(_arquivo)
+# DejaVu Sans vem com o matplotlib e cobre o caractere que faltar nas outras.
+TITULO = ["Manrope ExtraBold", "DejaVu Sans"]
+NEGRITO = ["Inter SemiBold", "DejaVu Sans"]
+NORMAL = ["Inter", "DejaVu Sans"]
+
+MAX_CIDADES = 8
+MAX_MOTIVOS = 8
+MAX_MOTIVOS_TEXTO = 5
+NOTA_PME = "Novos Domicílios inclui as PME."
 
 
 class Resumo(NamedTuple):
     data: str
+    atualizada_em: datetime | None
     totais: Totais
+    quebra_sem_ausente: float
     equipes: pd.DataFrame
     segmentos: pd.DataFrame
+    cidades: pd.DataFrame
     motivos: pd.DataFrame
 
+    @property
+    def quebra(self) -> float:
+        """Vazia, e não 0%, quando ainda não há O.S. avaliada."""
+        return self.totais.quebra if self.totais.avaliadas else float("nan")
 
-def montar_resumo(ordens: pd.DataFrame, data: str) -> Resumo:
+    @property
+    def tem_pme(self) -> bool:
+        return self.segmentos["Segmento"].eq("PME").any()
+
+    def parte(self, quantidade: int) -> str:
+        return format_percent(quantidade / self.totais.total if self.totais.total else 0.0)
+
+
+def montar_resumo(ordens: pd.DataFrame, data: str, atualizada_em: datetime | None = None) -> Resumo:
     """Reúne os números já exibidos no painel; nada é recalculado aqui."""
     equipes = tabela_equipes(ordens)
     segmentos = resumo_segmentos(ordens)
     return Resumo(
         data=data,
+        atualizada_em=atualizada_em,
         totais=totais(ordens),
-        equipes=equipes.loc[equipes["Monitor"].ne(TOTAL_GERAL)].head(MAX_EQUIPES),
+        quebra_sem_ausente=quebra_sem_cliente_ausente(ordens),
+        equipes=equipes.loc[equipes["Monitor"].ne(TOTAL_GERAL)],
         segmentos=segmentos.loc[segmentos["O.S."].gt(0)],
+        cidades=somar_por(ordens, "Cidade")
+        .sort_values("O.S.", ascending=False, kind="stable")
+        .head(MAX_CIDADES),
         motivos=motivos(ordens, MAX_MOTIVOS),
     )
 
 
-def texto_whatsapp(resumo: Resumo) -> str:
+def _nome_do_segmento(linha: dict[str, Any]) -> str:
+    """Mostra a meta só no segmento que foge da meta geral."""
+    if linha["Meta"] == META_QUEBRA:
+        return linha["Segmento"]
+    return f"{linha['Segmento']} (meta {linha['Meta']:.0%})"
+
+
+# ── Texto ──────────────────────────────────────────────────────────────────
+
+
+def _quebra_em_texto(quebra: float, meta: float = META_QUEBRA) -> str:
+    return format_percent(quebra) + (" 🔴" if quebra > meta else "")
+
+
+def _linha_de_grupo(nome: str, linha: dict[str, Any]) -> str:
+    return (
+        f"• {nome}: {format_integer(linha['O.S.'])} O.S. · "
+        f"{format_integer(linha['Executadas'])} exec. · "
+        f"{format_integer(linha['Não executadas'])} não exec. · "
+        f"{format_integer(linha['Pendentes'])} pend. · "
+        f"quebra {_quebra_em_texto(linha['Quebra'], linha.get('Meta', META_QUEBRA))}"
+    )
+
+
+def legenda_whatsapp(resumo: Resumo) -> str:
+    """Só a visão geral, para acompanhar a imagem sem repetir as tabelas."""
     geral = resumo.totais
-    linhas = [
-        f"📊 *Operação ABCDM* {resumo.data}".rstrip(),
-        f"O.S.: {format_integer(geral.total)} · Contratos: {format_integer(geral.contratos)}",
-        f"Executadas: {format_integer(geral.executadas)} · "
-        f"Não executadas: {format_integer(geral.nao_executadas)} · "
-        f"Pendentes: {format_integer(geral.pendentes)}",
-        f"Quebra: {format_percent(geral.quebra)} (meta {META_QUEBRA:.0%})",
-        f"Projeção: {format_integer(geral.projecao)} executadas",
+    linhas = [f"*Operação ABCDM* {resumo.data}".rstrip()]
+    if resumo.atualizada_em:
+        linhas.append(f"Base atualizada em {resumo.atualizada_em:%d/%m às %H:%M}")
+    linhas += [
+        "",
+        f"O.S.: {format_integer(geral.total)} · Contratos: {format_integer(geral.contratos)}"
+        f" · Técnicos: {format_integer(geral.tecnicos)}",
+        f"Executadas: {format_integer(geral.executadas)} ({resumo.parte(geral.executadas)})",
+        f"Não executadas: {format_integer(geral.nao_executadas)} "
+        f"({resumo.parte(geral.nao_executadas)})",
+        f"Pendentes: {format_integer(geral.pendentes)} ({resumo.parte(geral.pendentes)})",
+        f"*Quebra: {_quebra_em_texto(resumo.quebra)}* (meta {META_QUEBRA:.0%})",
     ]
-    if not resumo.motivos.empty:
-        linhas.append("Principais motivos:")
-        linhas += [
-            f"• {motivo} ({format_integer(quantidade)})"
-            for motivo, quantidade in resumo.motivos[["Motivo", "Não executadas"]].head(3).values
-        ]
+    if not pd.isna(resumo.quebra_sem_ausente):
+        linhas.append(
+            f"Quebra sem cliente ausente (106): {format_percent(resumo.quebra_sem_ausente)}"
+        )
+    linhas.append(f"Projeção: {format_integer(geral.projecao)} executadas no fechamento")
     return "\n".join(linhas)
+
+
+def texto_whatsapp(resumo: Resumo) -> str:
+    """Resumo completo em texto, para quando a imagem não vai junto."""
+    secoes = {
+        "Por segmento": [
+            _linha_de_grupo(_nome_do_segmento(linha), linha)
+            for linha in resumo.segmentos.to_dict("records")
+        ],
+        "Por monitor": [
+            _linha_de_grupo(linha["Monitor"], linha) for linha in resumo.equipes.to_dict("records")
+        ],
+        "Principais cidades": [
+            _linha_de_grupo(linha["Cidade"], linha) for linha in resumo.cidades.to_dict("records")
+        ],
+        "Principais motivos": [
+            f"• {linha['Motivo']}: {format_integer(linha['Não executadas'])} "
+            f"({format_percent(linha['% do total'])})"
+            for linha in resumo.motivos.head(MAX_MOTIVOS_TEXTO).to_dict("records")
+        ],
+    }
+    if resumo.tem_pme:
+        secoes["Por segmento"].append(f"_{NOTA_PME}_")
+    blocos = [f"*{titulo}*\n" + "\n".join(linhas) for titulo, linhas in secoes.items() if linhas]
+    return "\n\n".join([legenda_whatsapp(resumo), *blocos])
 
 
 # ── Imagem ─────────────────────────────────────────────────────────────────
 
-_MARGEM, _LARGURA = 6, 88
-_ALTURA_LINHA = 2.7
+_MARGEM, _DIREITA = 5, 95
+_ALTURA_LINHA = 3.3
+_CARTAO = 11.5
+
+
+class _Tabela(NamedTuple):
+    """Primeira coluna à esquerda; as demais à direita. Célula: texto ou (texto, cor)."""
+
+    titulo: str
+    colunas: Sequence[tuple[str, float]]
+    linhas: Sequence[Sequence[Any]]
+    total: Sequence[Any] | None = None
+    nota: str = ""
+
+    @property
+    def altura(self) -> float:
+        linhas = len(self.linhas) + bool(self.total) + bool(self.nota)
+        return linhas * _ALTURA_LINHA + 8.7
 
 
 class _Quadro:
-    """Página de 100 unidades de largura, preenchida de cima para baixo."""
+    """Página de 100 unidades de largura (2000 px), preenchida de cima para baixo."""
 
     def __init__(self, altura: float) -> None:
-        self.figura = Figure(figsize=(10, altura / 10), dpi=200, facecolor="#FFFFFF")
+        self.figura = Figure(figsize=(8, altura * 0.08), dpi=250, facecolor="#FFFFFF")
         self.eixo = self.figura.add_axes((0, 0, 1, 1))
         self.eixo.set(xlim=(0, 100), ylim=(0, altura))
         self.eixo.axis("off")
         self.topo = altura
         self.y = altura
 
-    def texto(self, x, y, conteudo, tamanho=9.5, cor=TINTA, negrito=False, alinhar="left"):
+    def texto(self, x, y, conteudo, tamanho=9.5, cor=TINTA, fonte=NORMAL, alinhar="left"):
         self.eixo.text(
             x,
             y,
             str(conteudo),
             fontsize=tamanho,
             color=cor,
-            fontweight="bold" if negrito else "normal",
+            fontfamily=fonte,
             ha=alinhar,
-            va="center",
+            va="center_baseline",
             parse_math=False,
         )
 
-    def cabecalho(self, titulo: str, data: str) -> None:
-        self.eixo.add_patch(Rectangle((0, self.topo - 11), 100, 11, color=AZUL, lw=0))
-        self.eixo.add_patch(Rectangle((0, self.topo - 11.6), 100, 0.6, color=LARANJA, lw=0))
-        self.texto(_MARGEM, self.topo - 5.5, titulo, 18, "#FFFFFF", True)
-        self.texto(94, self.topo - 5.5, data, 14, "#FFFFFF", True, "right")
-        self.y = self.topo - 15
+    def cabecalho(self, resumo: Resumo) -> None:
+        self.eixo.add_patch(Rectangle((0, self.topo - 13), 100, 13, color=AZUL, lw=0))
+        self.eixo.add_patch(Rectangle((0, self.topo - 13.7), 100, 0.7, color=LARANJA, lw=0))
+        titulo, detalhe = self.topo - 5, self.topo - 9.4
+        self.texto(_MARGEM, titulo, "Operação ABCDM", 19, "#FFFFFF", TITULO)
+        self.texto(_MARGEM, detalhe, "Resumo da rota", 9.5, CLARO)
+        self.texto(_DIREITA, titulo, resumo.data, 14, "#FFFFFF", TITULO, "right")
+        if resumo.atualizada_em:
+            atualizada = f"Base atualizada em {resumo.atualizada_em:%d/%m às %H:%M}"
+            self.texto(_DIREITA, detalhe, atualizada, 9.5, CLARO, alinhar="right")
+        self.y = self.topo - 17
 
     def cartoes(self, itens: Sequence[tuple[str, str, str, str]]) -> None:
-        largura = (_LARGURA - 2 * (len(itens) - 1)) / len(itens)
+        largura = (_DIREITA - _MARGEM - 2 * (len(itens) - 1)) / len(itens)
         for posicao, (rotulo, valor, nota, cor) in enumerate(itens):
             x = _MARGEM + posicao * (largura + 2)
             self.eixo.add_patch(
                 FancyBboxPatch(
-                    (x, self.y - 11),
+                    (x, self.y - _CARTAO),
                     largura,
-                    11,
+                    _CARTAO,
                     boxstyle="round,pad=0,rounding_size=1",
                     fc="#F8FAFC",
                     ec=BORDA,
                     lw=1,
                 )
             )
-            self.texto(x + 2, self.y - 2.6, rotulo, 9, CINZA)
-            self.texto(x + 2, self.y - 6.1, valor, 18, cor, True)
-            self.texto(x + 2, self.y - 9.1, nota, 8, CINZA)
-        self.y -= 15.5
+            self.texto(x + 1.8, self.y - 2.6, rotulo, 8.5, CINZA)
+            self.texto(x + 1.8, self.y - 6, valor, 17, cor, TITULO)
+            self.texto(x + 1.8, self.y - 9.4, nota, 7.5, CINZA)
+        self.y -= _CARTAO + 2
 
-    def tabela(
-        self,
-        titulo: str,
-        colunas: Sequence[tuple[str, float]],
-        linhas: Sequence[Sequence[Any]],
-    ) -> None:
-        """Primeira coluna à esquerda; as demais à direita. Célula: texto ou (texto, cor)."""
-        self.texto(_MARGEM, self.y, titulo, 12, AZUL, True)
+    def _linha(self, linha, colunas, fonte=NORMAL) -> None:
+        centro = self.y - _ALTURA_LINHA / 2
+        for indice, (celula, (_, x)) in enumerate(zip(linha, colunas)):
+            valor, cor = celula if isinstance(celula, tuple) else (celula, TINTA)
+            self.texto(
+                x,
+                centro,
+                valor,
+                9,
+                cor,
+                NEGRITO if cor != TINTA else fonte,
+                "right" if indice else "left",
+            )
         self.y -= _ALTURA_LINHA
-        for indice, (nome, x) in enumerate(colunas):
-            self.texto(x, self.y, nome, 8.5, CINZA, alinhar="right" if indice else "left")
-        self.y -= 1.5
-        for linha in linhas:
-            self.eixo.plot([_MARGEM, _MARGEM + _LARGURA], [self.y] * 2, color=BORDA, lw=0.8)
-            centro = self.y - _ALTURA_LINHA / 2
-            for indice, (celula, (_, x)) in enumerate(zip(linha, colunas)):
-                valor, cor = celula if isinstance(celula, tuple) else (celula, TINTA)
-                self.texto(
-                    x,
-                    centro,
-                    valor,
-                    9.5,
-                    cor,
-                    negrito=cor != TINTA,
-                    alinhar="right" if indice else "left",
-                )
+
+    def tabela(self, tabela: _Tabela) -> None:
+        self.texto(_MARGEM, self.y - 1, tabela.titulo, 12, AZUL, TITULO)
+        self.y -= 4
+        for indice, (nome, x) in enumerate(tabela.colunas):
+            alinhar = "right" if indice else "left"
+            self.texto(x, self.y, nome, 8, CINZA, alinhar=alinhar)
+        self.y -= 1.7
+        for linha in tabela.linhas:
+            self.eixo.plot([_MARGEM, _DIREITA], [self.y] * 2, color=BORDA, lw=0.8)
+            self._linha(linha, tabela.colunas)
+        if tabela.total:
+            fundo = (_MARGEM - 1, self.y - _ALTURA_LINHA)
+            largura = _DIREITA - _MARGEM + 2
+            self.eixo.add_patch(Rectangle(fundo, largura, _ALTURA_LINHA, color=FUNDO, lw=0))
+            self._linha(tabela.total, tabela.colunas, NEGRITO)
+        if tabela.nota:
+            self.texto(_MARGEM, self.y - _ALTURA_LINHA / 2, tabela.nota, 8, CINZA)
             self.y -= _ALTURA_LINHA
         self.y -= 3
 
@@ -172,76 +287,127 @@ def _quebra_colorida(quebra: float, meta: float = META_QUEBRA) -> tuple[str, str
     return format_percent(quebra), VERMELHO if quebra > meta else VERDE
 
 
-def gerar_imagem(resumo: Resumo) -> bytes:
-    """PNG de 2000 px de largura: indicadores, equipes, segmentos e motivos."""
-    geral = resumo.totais
-    equipes = [
-        (
-            _cortar(linha["Monitor"], 34),
-            format_integer(linha["O.S."]),
-            format_integer(linha["Executadas"]),
-            format_integer(linha["Pendentes"]),
-            _quebra_colorida(linha["Quebra"]),
-        )
-        for linha in resumo.equipes.to_dict("records")
-    ]
-    segmentos = [
-        (
-            linha["Segmento"],
-            format_integer(linha["O.S."]),
-            format_integer(linha["Não executadas"]),
-            f"{linha['Meta']:.0%}",
-            _quebra_colorida(linha["Quebra"], linha["Meta"]),
-        )
-        for linha in resumo.segmentos.to_dict("records")
-    ]
-    causas = [
-        (
-            _cortar(linha["Motivo"], 62),
-            format_integer(linha["Não executadas"]),
-            format_percent(linha["% do total"]),
-        )
-        for linha in resumo.motivos.to_dict("records")
-    ]
-    secoes = [secao for secao in (equipes, segmentos, causas) if secao]
-    altura = 34 + sum(len(secao) * _ALTURA_LINHA + _ALTURA_LINHA + 4.5 for secao in secoes)
+_COLUNAS = [("O.S.", 55), ("Executadas", 66), ("Não exec.", 76), ("Pendentes", 86), ("Quebra", 95)]
 
-    quadro = _Quadro(altura)
-    quadro.cabecalho("Operação ABCDM", resumo.data)
-    quebra, cor_quebra = _quebra_colorida(geral.quebra if geral.avaliadas else float("nan"))
+
+def _numeros(linha: dict[str, Any]) -> list[Any]:
+    """Células de :data:`_COLUNAS`, iguais nas tabelas de monitor, segmento e cidade."""
+    contagens = ("O.S.", "Executadas", "Não executadas", "Pendentes")
+    return [
+        *(format_integer(linha[coluna]) for coluna in contagens),
+        _quebra_colorida(linha["Quebra"], linha.get("Meta", META_QUEBRA)),
+    ]
+
+
+def _tabelas(resumo: Resumo) -> list[_Tabela]:
+    geral = resumo.totais
+    total = {
+        "O.S.": geral.total,
+        "Executadas": geral.executadas,
+        "Não executadas": geral.nao_executadas,
+        "Pendentes": geral.pendentes,
+        "Quebra": resumo.quebra,
+    }
+    tabelas = [
+        _Tabela(
+            "Por segmento",
+            [("Segmento", _MARGEM), *_COLUNAS],
+            [
+                (_nome_do_segmento(linha), *_numeros(linha))
+                for linha in resumo.segmentos.to_dict("records")
+            ],
+            nota=NOTA_PME if resumo.tem_pme else "",
+        ),
+        _Tabela(
+            "Por monitor",
+            [("Monitor", _MARGEM), ("Técnicos", 46), *_COLUNAS],
+            [
+                (_cortar(linha["Monitor"], 34), linha["Técnicos"], *_numeros(linha))
+                for linha in resumo.equipes.to_dict("records")
+            ],
+            total=("Total", geral.tecnicos, *_numeros(total)),
+        ),
+        _Tabela(
+            "Principais cidades",
+            [("Cidade", _MARGEM), *_COLUNAS],
+            [
+                (_cortar(linha["Cidade"], 34), *_numeros(linha))
+                for linha in resumo.cidades.to_dict("records")
+            ],
+        ),
+        _Tabela(
+            "Principais motivos",
+            [("Motivo", _MARGEM), ("Não exec.", 84), ("Parte", 95)],
+            [
+                (
+                    _cortar(linha["Motivo"], 62),
+                    format_integer(linha["Não executadas"]),
+                    format_percent(linha["% do total"]),
+                )
+                for linha in resumo.motivos.to_dict("records")
+            ],
+        ),
+    ]
+    return [tabela for tabela in tabelas if tabela.linhas]
+
+
+def gerar_imagem(resumo: Resumo) -> bytes:
+    """PNG de 2000 px de largura: indicadores, segmentos, equipes, cidades e motivos."""
+    geral = resumo.totais
+    tabelas = _tabelas(resumo)
+    quadro = _Quadro(17 + 2 * (_CARTAO + 2) + 2 + sum(t.altura for t in tabelas) + 4)
+    quadro.cabecalho(resumo)
     quadro.cartoes(
         [
-            ("O.S.", format_integer(geral.total), f"{geral.tecnicos} técnicos", AZUL),
+            (
+                "O.S.",
+                format_integer(geral.total),
+                f"{format_integer(geral.contratos)} contratos",
+                AZUL,
+            ),
             (
                 "Executadas",
                 format_integer(geral.executadas),
-                f"projeção {format_integer(geral.projecao)}",
+                f"{resumo.parte(geral.executadas)} do total",
                 AZUL,
             ),
-            ("Pendentes", format_integer(geral.pendentes), "ainda na rota", AZUL),
             (
-                "Quebra",
-                quebra,
-                f"{geral.nao_executadas} não exec. · meta {META_QUEBRA:.0%}",
-                cor_quebra,
+                "Não executadas",
+                format_integer(geral.nao_executadas),
+                f"{resumo.parte(geral.nao_executadas)} do total",
+                AZUL,
+            ),
+            (
+                "Pendentes",
+                format_integer(geral.pendentes),
+                f"{resumo.parte(geral.pendentes)} do total",
+                AZUL,
             ),
         ]
     )
-    if equipes:
-        quadro.tabela(
-            "Por monitor",
-            [("Monitor", 6), ("O.S.", 54), ("Executadas", 68), ("Pendentes", 81), ("Quebra", 94)],
-            equipes,
-        )
-    if segmentos:
-        quadro.tabela(
-            "Quebra por segmento",
-            [("Segmento", 6), ("O.S.", 54), ("Não exec.", 68), ("Meta", 81), ("Quebra", 94)],
-            segmentos,
-        )
-    if causas:
-        quadro.tabela(
-            "Principais motivos", [("Motivo", 6), ("Não exec.", 81), ("Parte", 94)], causas
-        )
-    quadro.texto(_MARGEM, 2.2, f"Painel ABCDM · {agora():%d/%m/%Y %H:%M}", 8, CINZA)
+    quebra, cor_quebra = _quebra_colorida(resumo.quebra)
+    quadro.cartoes(
+        [
+            ("Quebra", quebra, f"meta {META_QUEBRA:.0%}", cor_quebra),
+            (
+                "Quebra sem a baixa 106",
+                format_percent(resumo.quebra_sem_ausente),
+                "cliente ausente",
+                AZUL,
+            ),
+            ("Projeção", format_integer(geral.projecao), "executadas no fechamento", AZUL),
+            (
+                "O.S. por técnico",
+                format_decimal(por_tecnico(geral.total, geral.tecnicos)),
+                f"{format_integer(geral.tecnicos)} técnicos",
+                AZUL,
+            ),
+        ]
+    )
+    quadro.y -= 2
+    for tabela in tabelas:
+        quadro.tabela(tabela)
+    quadro.texto(_MARGEM, 2.4, "Quebra = não executadas ÷ (O.S. − pendentes)", 7.5, CINZA)
+    gerado = f"Painel ABCDM · gerado em {agora():%d/%m/%Y às %H:%M}"
+    quadro.texto(_DIREITA, 2.4, gerado, 7.5, CINZA, alinhar="right")
     return quadro.png()

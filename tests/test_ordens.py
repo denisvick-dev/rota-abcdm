@@ -16,7 +16,13 @@ from services.ordens import (
     taxa_quebra,
     totais,
 )
-from services.quebra import matriz_executiva, motivos, ranking, resumo_segmentos
+from services.quebra import (
+    fila_backoffice,
+    matriz_executiva,
+    motivos,
+    ranking,
+    resumo_segmentos,
+)
 from services.volumetria import tabela_equipes, tabela_tecnicos
 from services.whatsapp import montar_resumo
 
@@ -162,6 +168,45 @@ def test_segmento_no_csv_operacional():
     ).encode()
     ordens = preparar_ordens(load_activities(conteudo, "base.csv"))
     assert ordens["_Segmento"].tolist() == ["Migração", "PME"]
+
+
+def test_novos_domicilios_soma_as_pme_sem_mudar_o_total():
+    ordens = preparar_ordens(
+        pd.DataFrame(
+            {
+                "Número da WO": ["WO1", "WO2", "WO3", "WO4"],
+                "_EquipeMonitor": ["M1", "M1", "M2", "M2"],
+                "Tipo de Atividade.1": [
+                    "Novos Domicílios",
+                    "Novos Domicílios",
+                    "Mudança de Pacote",
+                    "Mudança de Pacote",
+                ],
+                "PME": ["Sim", "Não", "Sim", "Não"],
+                "GPON": ["Sim", "Sim", "Sim", "Não"],
+                "Status da Atividade": ["não concluído", "concluído", "concluído", "pendente"],
+                "Total": [2, 3, 4, 5],
+            }
+        )
+    )
+    resumo = resumo_segmentos(ordens).set_index("Segmento")
+    assert resumo["O.S."].to_dict() == {
+        "Novos Domicílios": 5,
+        "PME": 2,
+        "Migração": 4,
+        "Outros": 5,
+    }
+    assert resumo.loc["Novos Domicílios", "Quebra"] == pytest.approx(2 / 5)
+    assert resumo.loc["PME", "Quebra"] == 1
+    # O total e a linha do monitor não contam a PME duas vezes.
+    assert totais(ordens).total == 14
+    matriz = matriz_executiva(ordens).set_index("Monitor")
+    assert matriz.loc["M1", "O.S."] == 5
+    assert matriz.loc["M1", "Novos Domicílios"] == pytest.approx(2 / 5)
+    # Na fila de tratamento cada O.S. aparece uma vez.
+    fila = fila_backoffice(ordens)
+    assert fila["Segmento"].tolist() == ["Outros", "PME"]
+    assert fila["Não executadas"].sum() == 2
 
 
 def test_listagem_mostra_a_data_so_com_mais_de_um_dia(ordens):
