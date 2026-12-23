@@ -514,7 +514,7 @@ def _baixar_e_guardar(estado: EstadoSincronizacao) -> None:
 def _ler_cache_local(estado: EstadoSincronizacao) -> None:
     """Usa a última base salva em disco, sempre como texto (mantém zeros)."""
     try:
-        estado.dados = pd.read_csv(CACHE_FILE, dtype=str, keep_default_na=False)
+        estado.dados = load_activities(CACHE_FILE.read_bytes(), CACHE_FILE.name)
         salvo_em = CACHE_FILE.stat().st_mtime
     except (OSError, ValueError):
         return

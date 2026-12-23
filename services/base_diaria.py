@@ -177,7 +177,9 @@ def _inicio_por_periodo(periodo: object) -> str:
 def _padronizar_colunas(data: pd.DataFrame) -> pd.DataFrame:
     """Leva os nomes da aba Base (Rota ABCDM) aos nomes usados no painel.
 
-    Só preenche o que falta: uma coluna canônica existente nunca é trocada.
+    Só preenche o que falta. A exceção é ``Tipo Atividade`` (Novos Domicílios,
+    Mudança de Pacote...), que sempre prevalece: a aba Base também traz as
+    colunas do TOA ``Tipo de Atividade`` ("Normal") e ``Tipo de Atividade_2``.
     """
     data.columns = [str(column).strip() for column in data.columns]
 
@@ -185,10 +187,10 @@ def _padronizar_colunas(data: pd.DataFrame) -> pd.DataFrame:
         return next((nome for nome in nomes if nome in data.columns), None)
 
     renomear: dict[str, str] = {}
-    if not presente("Tipo de Atividade.1") and (
-        origem := presente("Tipo de Atividade", "Tipo Atividade")
-    ):
-        renomear[origem] = "Tipo de Atividade.1"
+    if presente("Tipo Atividade"):
+        data["Tipo de Atividade.1"] = data["Tipo Atividade"]
+    elif not presente("Tipo de Atividade.1") and presente("Tipo de Atividade"):
+        renomear["Tipo de Atividade"] = "Tipo de Atividade.1"
     if not presente("Status da Atividade"):
         # A aba Base tem duas colunas de status: a da baixa e a da atividade.
         if secundario := presente("Status.2", "Status.1"):
@@ -201,7 +203,7 @@ def _padronizar_colunas(data: pd.DataFrame) -> pd.DataFrame:
         renomear["Endereço Completo"] = "Endereço"
     data = data.rename(columns=renomear)
 
-    if not presente("Número da WO") and (origem := presente("Concat.Os", "Contrato*", "Contrato")):
+    if not presente("Número da WO") and (origem := coluna_de_contrato(data)) in data.columns:
         data["Número da WO"] = data[origem]
     if presente("Período"):
         if not presente("Data"):

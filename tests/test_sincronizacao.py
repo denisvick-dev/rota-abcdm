@@ -9,7 +9,9 @@ import streamlit as st
 from openpyxl import Workbook
 
 from services import sincronizacao
-from services.base_diaria import REQUIRED_COLUMNS
+from services.base_diaria import REQUIRED_COLUMNS, add_team_metadata, prepare_activities
+from services.ordens import preparar_ordens
+from services.quebra import matriz_executiva, resumo_segmentos
 
 EMAIL = "denis.vick@TOTALTECNOLOGIA.onmicrosoft.com"
 URL = "https://totale-my.sharepoint.com/pessoal/planilha.xlsx"
@@ -441,6 +443,34 @@ def test_le_aba_base_com_schema_alternativo(monkeypatch):
     assert df.loc[0, "Monitor"] == "MAICON"
     assert "Recurso" not in df.columns
     assert df.loc[0, "Status da Atividade"] == "concluido"
+
+
+def test_segmentos_e_contratos_com_o_layout_real_da_aba_base(aba_base):
+    """Regressão: tudo saía em "Outros" e com 1 contrato.
+
+    O painel lia "Tipo de Atividade" ("Normal") em vez de "Tipo Atividade" e
+    tomava o marcador "Contrato*" (sempre 1) pelo número do contrato.
+    """
+    conteudo = _xlsx({"Base": [list(aba_base.columns), *aba_base.values.tolist()]})
+    dados, aba = sincronizacao._ler_planilha(conteudo)
+    assert aba == "Base"
+    preparada = prepare_activities(dados)
+    assert preparada.contract_column == "Contrato"
+    ordens = preparar_ordens(add_team_metadata(preparada.data, None))
+
+    segmentos = resumo_segmentos(ordens).set_index("Segmento")
+    assert segmentos["O.S."].to_dict() == {
+        "Novos Domicílios": 6,
+        "PME": 2,
+        "Migração": 4,
+        "Outros": 7,
+    }
+    assert segmentos["Quebra"].to_dict() == pytest.approx(
+        {"Novos Domicílios": 3 / 6, "PME": 1.0, "Migração": 1 / 4, "Outros": 0.0}
+    )
+    matriz = matriz_executiva(ordens).set_index("Monitor")
+    assert matriz["Contratos"].to_dict() == {"M1": 3, "M2": 4, "TOTAL GERAL": 7}
+    assert matriz.loc["TOTAL GERAL", "Quebra geral"] == pytest.approx(4 / 12)
 
 
 # --- cache compartilhado ---

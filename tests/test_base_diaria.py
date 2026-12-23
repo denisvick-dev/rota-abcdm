@@ -214,13 +214,13 @@ def test_baixa_status_aceita_status_literal():
 def test_prepare_usa_cod_baixa_como_fonte_da_baixa():
     conteudo = (
         "Status;Contrato*;Concat.Os;Monitor;Status.2;Cód.Baixa;Tipo de Baixa\n"
-        "Não Executada;WO-1;WO-1,WO-2;MAICON;concluido;101;Comercial/Cliente\n"
+        "Não Executada;WO-1;1 - ADESAO|43 - PONTO VIRTUA;MAICON;concluido;101;Comercial/Cliente\n"
     ).encode("utf-8")
     loaded = load_activities(conteudo, "base.csv")
     prepared = prepare_activities(loaded)
 
-    # WO preferencial vem de Concat.Os; baixa vem do código (101 -> Não Executada).
-    assert loaded.loc[0, "Número da WO"] == "WO-1,WO-2"
+    # Concat.Os traz os tipos de O.S., não o número; a baixa vem do código (101).
+    assert loaded.loc[0, "Número da WO"] == "WO-1"
     assert prepared.contract_column == "Contrato*"
     assert prepared.data.loc[loaded.index[0], "_StatusBaixa"] == "Não Executada"
     assert prepared.data.loc[loaded.index[0], "_Baixa"].startswith("101 -")

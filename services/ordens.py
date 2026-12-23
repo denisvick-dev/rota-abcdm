@@ -55,6 +55,7 @@ DIMENSOES = {
 }
 SEM_MOTIVO = "Sem código / motivo informado"
 MOTIVO_PARCIAL = "Quebra parcial em O.S. executada"
+_MARCADORES = ("0", "1", "0.0", "1.0")
 _SEM_TECNICO = ("Sem cadastro", "Sem técnico")
 
 
@@ -105,9 +106,16 @@ def meta_do_segmento(segmento: str) -> float:
 
 
 def coluna_de_contrato(activities: pd.DataFrame) -> str:
-    """``Contrato*`` (aba Base), ``Contrato`` ou, na falta dos dois, a WO."""
-    if "Contrato*" in activities.columns:
-        return "Contrato*" if is_present(activities["Contrato*"]).any() else "Número da WO"
+    """``Contrato``, ``Contrato*`` ou, na falta dos dois, a WO.
+
+    Na aba Base ``Contrato*`` é um marcador (1 em cada linha) que as tabelas
+    dinâmicas somam; o número do contrato está em ``Contrato``.
+    """
+    for coluna in ("Contrato", "Contrato*"):
+        if coluna in activities.columns:
+            valores = clean_text(activities[coluna])
+            if (is_present(valores) & ~valores.isin(_MARCADORES)).any():
+                return coluna
     return "Contrato" if "Contrato" in activities.columns else "Número da WO"
 
 
