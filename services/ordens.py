@@ -164,7 +164,11 @@ def classificar_resultado(data: pd.DataFrame) -> pd.Series:
 
 
 def _segmento(data: pd.DataFrame) -> pd.Series:
-    """Segmento pelos campos explícitos: Tipo de Atividade, PME e GPON."""
+    """Segmento pelos campos explícitos: Tipo de Atividade, PME e GPON.
+
+    PME é um recorte de Novos Domicílios. A coluna guarda o mais específico, e
+    :func:`somar_por` soma as PME também em Novos Domicílios.
+    """
     tipo = _texto(data, "Tipo de Atividade.1").map(normalize_header)
     novos = tipo.eq("novos domicilios").to_numpy(dtype=bool)
     mudanca = tipo.eq("mudanca de pacote").to_numpy(dtype=bool)
@@ -263,10 +267,12 @@ MEDIDAS = {
 }
 
 
-def somar_por(ordens: pd.DataFrame, *dimensoes: str) -> pd.DataFrame:
+def somar_por(ordens: pd.DataFrame, *dimensoes: str, segmento_unico: bool = False) -> pd.DataFrame:
     """Tarefas e quebra por uma ou mais dimensões de :data:`DIMENSOES`.
 
-    A quebra fica vazia (NaN) quando ainda não há tarefas avaliadas.
+    A quebra fica vazia (NaN) quando ainda não há tarefas avaliadas. Por
+    segmento, as PME entram em PME e em Novos Domicílios, então as linhas somam
+    mais que o total; ``segmento_unico`` conta cada O.S. só no seu segmento.
     """
     colunas = [*dimensoes, *MEDIDAS, "Quebra"]
     if ordens.empty:
@@ -275,6 +281,9 @@ def somar_por(ordens: pd.DataFrame, *dimensoes: str) -> pd.DataFrame:
         {nome: _texto(ordens, DIMENSOES[nome], "Não informado") for nome in dimensoes}
         | {medida: ordens[coluna] for medida, coluna in MEDIDAS.items()}
     )
+    if "Segmento" in dimensoes and not segmento_unico:
+        pme = base.loc[base["Segmento"].eq("PME")].assign(Segmento="Novos Domicílios")
+        base = pd.concat([base, pme], ignore_index=True)
     tabela = base.groupby(list(dimensoes), sort=True)[list(MEDIDAS)].sum().reset_index()
     tabela["Quebra"] = taxa_quebra(
         tabela["Não executadas"], tabela["Executadas"], padrao=float("nan")

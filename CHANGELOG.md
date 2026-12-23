@@ -5,6 +5,17 @@ Todas as mudanças relevantes do portal são registradas aqui. O formato segue
 
 ## [Não publicado]
 
+### Alterado
+- **Novos Domicílios inclui as PME.** As PME aparecem nas duas linhas, como na
+  tabela dinâmica da planilha, e o total geral não muda. PME e Migração seguem
+  com a mesma regra. No Backoffice e na base classificada, cada O.S. continua
+  aparecendo uma vez.
+- **Resumo do WhatsApp mais detalhado:** imagem com não executadas, quebra sem a
+  baixa 106, O.S. por técnico, cidades, total por monitor e horário da base. No
+  celular, a imagem leva a visão geral como legenda; no computador, o texto leva
+  também segmentos, monitores, cidades e motivos.
+- **Imagem com as fontes do painel** (Manrope e Inter), em `assets/fonts/`.
+
 ### Corrigido
 - **Uma regra só para todas as telas** (`services/ordens.py`): Início,
   Volumetria, Quebra Geral e WhatsApp mostram os mesmos totais. Antes, uma O.S.

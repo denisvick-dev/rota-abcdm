@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 import pandas as pd
 import pytest
+from matplotlib import font_manager
 
 from services.base_diaria import BaseDiaria
 from services.ordens import TOTAL_GERAL, preparar_ordens, totais
@@ -16,10 +19,19 @@ from services.quebra import (
     meta_por_linha,
     motivos,
     projetar_fechamento,
+    quebra_sem_cliente_ausente,
     resumo_segmentos,
 )
 from services.volumetria import comparar_escala, tabela_equipes, tabela_tecnicos
-from services.whatsapp import gerar_imagem, montar_resumo, texto_whatsapp
+from services.whatsapp import (
+    NEGRITO,
+    NORMAL,
+    TITULO,
+    gerar_imagem,
+    legenda_whatsapp,
+    montar_resumo,
+    texto_whatsapp,
+)
 
 
 def test_matriz_ordena_pela_quebra_e_fecha_com_o_total(ordens):
@@ -45,6 +57,13 @@ def test_motivos_formam_o_pareto(ordens):
     assert pareto["Motivo"].tolist() == ["106 - Ausente", "125 - Desiste"]
     assert pareto["Não executadas"].tolist() == [2, 1]
     assert pareto["% acumulado"].iloc[-1] == pytest.approx(1)
+
+
+def test_quebra_sem_cliente_ausente_so_tira_da_quebra(ordens):
+    # 3 não executadas em 9 avaliadas; 2 delas com baixa 106.
+    assert quebra_sem_cliente_ausente(ordens) == pytest.approx(1 / 9)
+    assert pd.isna(quebra_sem_cliente_ausente(ordens.drop(columns="_Baixa")))
+    assert pd.isna(quebra_sem_cliente_ausente(ordens.iloc[:0]))
 
 
 def test_projecao_do_fechamento(ordens):
@@ -116,9 +135,28 @@ def test_tabelas_aceitam_so_pendentes(atividades):
 def test_resumo_do_whatsapp(ordens):
     # "$" na planilha não pode virar fórmula na imagem.
     ordens = ordens.assign(**{"_EquipeMonitor": "EQUIPE $1 e $2"})
-    resumo = montar_resumo(ordens, "09/12/2026")
-    texto = texto_whatsapp(resumo)
-    assert "09/12/2026" in texto
-    assert "Quebra: 33,3% (meta 20%)" in texto
-    assert "106 - Ausente (2)" in texto
+    resumo = montar_resumo(ordens, "09/12/2026", datetime(2026, 12, 9, 15, 16))
+    legenda, texto = legenda_whatsapp(resumo), texto_whatsapp(resumo)
+    assert texto.startswith(legenda)
+    assert "*Operação ABCDM* 09/12/2026\nBase atualizada em 09/12 às 15:16" in legenda
+    assert "Executadas: 6 (50,0%)" in legenda
+    assert "*Quebra: 33,3% 🔴* (meta 20%)" in legenda
+    assert "Quebra sem cliente ausente (106): 11,1%" in legenda
+    assert "EQUIPE $1 e $2: 12 O.S. · 6 exec. · 3 não exec. · 3 pend." in texto
+    assert "Mauá: 4 O.S. · 3 exec. · 0 não exec. · 1 pend. · quebra 0,0%\n" in texto
+    assert "106 - Ausente: 2 (66,7%)" in texto
+    assert "Por segmento" not in legenda
     assert gerar_imagem(resumo).startswith(b"\x89PNG")
+
+
+def test_resumo_avisa_que_novos_domicilios_inclui_as_pme(ordens):
+    aviso = "Novos Domicílios inclui as PME"
+    assert aviso not in texto_whatsapp(montar_resumo(ordens, ""))
+    com_pme = ordens.assign(_Segmento="PME")
+    assert aviso in texto_whatsapp(montar_resumo(com_pme, ""))
+
+
+@pytest.mark.parametrize("fonte", [TITULO, NEGRITO, NORMAL])
+def test_imagem_usa_as_fontes_do_repositorio(fonte):
+    arquivo = font_manager.findfont(fonte[0], fallback_to_default=False)
+    assert "assets/fonts" in arquivo.replace("\\", "/")
