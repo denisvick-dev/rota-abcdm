@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import json
 from collections.abc import Callable, Sequence
 from html import escape
 from pathlib import Path
@@ -183,4 +185,42 @@ def render_barras(
         },
         height=(60 if empilhado else 24) + 32 * len(tabela),
         alt=descricao,
+    )
+
+
+# ── Compartilhar no WhatsApp ─────────────────────────────────────────────────
+
+
+def _texto_javascript(conteudo: str) -> str:
+    """Texto entre aspas. \"<\" sai escapado: um motivo da planilha não fecha o <script>."""
+    return json.dumps(conteudo).replace("<", "\\u003c")
+
+
+def compartilhar_whatsapp(imagem: bytes, legenda: str, texto: str) -> None:
+    """Compartilha a imagem com a legenda; sem esse recurso, abre o WhatsApp com o texto."""
+    codificada = base64.b64encode(imagem).decode("ascii")
+    st.iframe(
+        f"""
+        <button id="enviar" style="width:100%;height:42px;border:0;border-radius:10px;
+          cursor:pointer;background:#128C4B;color:#fff;font:600 15px system-ui,sans-serif">
+          Enviar no WhatsApp</button>
+        <script>
+        document.getElementById("enviar").onclick = async () => {{
+          const legenda = {_texto_javascript(legenda)};
+          const texto = {_texto_javascript(texto)};
+          try {{
+            const bytes = Uint8Array.from(atob("{codificada}"), c => c.charCodeAt(0));
+            const arquivo = new File([bytes], "abcdm.png", {{type: "image/png"}});
+            if (navigator.canShare && navigator.canShare({{files: [arquivo]}})) {{
+              await navigator.share({{files: [arquivo], text: legenda}});
+              return;
+            }}
+          }} catch (erro) {{
+            if (erro.name === "AbortError") return;
+          }}
+          window.open("https://wa.me/?text=" + encodeURIComponent(texto), "_blank");
+        }};
+        </script>
+        """,
+        height=60,
     )

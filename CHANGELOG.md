@@ -53,6 +53,9 @@ Todas as mudanças relevantes do portal são registradas aqui. O formato segue
 - **CI:** removida a importação de módulos que não existiam mais.
 
 ### Adicionado
+- **Resumo da quebra para o WhatsApp** na página Quebra Geral, no mesmo padrão do
+  Início: imagem com quebra, quebra sem a baixa 106 e projeção, tabelas por
+  segmento, principais motivos e onde a quebra se concentra (técnicos).
 - Férias, Licença e Suspensão no Diário de Bordo; resumo por técnico em CSV.
 - Aviso na barra da página quando a planilha master muda.
 - Testes das páginas, da regra de O.S. e do Diário de Bordo.

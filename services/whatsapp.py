@@ -17,7 +17,12 @@ from matplotlib.patches import FancyBboxPatch, Rectangle
 from services.atividades import format_decimal, format_integer, format_percent
 from services.horario import agora
 from services.ordens import META_QUEBRA, TOTAL_GERAL, Totais, somar_por, totais
-from services.quebra import motivos, quebra_sem_cliente_ausente, resumo_segmentos
+from services.quebra import (
+    motivos,
+    quebra_sem_cliente_ausente,
+    ranking,
+    resumo_segmentos,
+)
 from services.volumetria import por_tecnico, tabela_equipes
 
 AZUL = "#012869"
@@ -396,6 +401,186 @@ def gerar_imagem(resumo: Resumo) -> bytes:
                 AZUL,
             ),
             ("Projeção", format_integer(geral.projecao), "executadas no fechamento", AZUL),
+            (
+                "O.S. por técnico",
+                format_decimal(por_tecnico(geral.total, geral.tecnicos)),
+                f"{format_integer(geral.tecnicos)} técnicos",
+                AZUL,
+            ),
+        ]
+    )
+    quadro.y -= 2
+    for tabela in tabelas:
+        quadro.tabela(tabela)
+    quadro.texto(_MARGEM, 2.4, "Quebra = não executadas ÷ (O.S. − pendentes)", 7.5, CINZA)
+    gerado = f"Painel ABCDM · gerado em {agora():%d/%m/%Y às %H:%M}"
+    quadro.texto(_DIREITA, 2.4, gerado, 7.5, CINZA, alinhar="right")
+    return quadro.png()
+
+
+# ── Resumo da quebra ────────────────────────────────────────────────────────
+# Focado em onde e por que a quebra acontece: segmento, motivo e concentração.
+# Mesma base de ``services.ordens`` do resumo geral; só muda o recorte.
+
+
+class ResumoQuebra(NamedTuple):
+    data: str
+    atualizada_em: datetime | None
+    totais: Totais
+    quebra_sem_ausente: float
+    segmentos: pd.DataFrame
+    motivos: pd.DataFrame
+    concentracao: pd.DataFrame
+
+    @property
+    def quebra(self) -> float:
+        """Vazia, e não 0%, quando ainda não há O.S. avaliada."""
+        return self.totais.quebra if self.totais.avaliadas else float("nan")
+
+    @property
+    def tem_pme(self) -> bool:
+        return self.segmentos["Segmento"].eq("PME").any()
+
+    def parte(self, quantidade: int) -> str:
+        return format_percent(quantidade / self.totais.total if self.totais.total else 0.0)
+
+
+MAX_CONCENTRACAO = 10
+
+
+def montar_resumo_quebra(
+    ordens: pd.DataFrame, data: str, atualizada_em: datetime | None = None
+) -> ResumoQuebra:
+    """Números da Quebra Geral: onde a quebra se concentra e por quê."""
+    segmentos = resumo_segmentos(ordens)
+    return ResumoQuebra(
+        data=data,
+        atualizada_em=atualizada_em,
+        totais=totais(ordens),
+        quebra_sem_ausente=quebra_sem_cliente_ausente(ordens),
+        segmentos=segmentos.loc[segmentos["O.S."].gt(0)],
+        motivos=motivos(ordens, MAX_MOTIVOS),
+        concentracao=ranking(ordens, "Técnico", MAX_CONCENTRACAO),
+    )
+
+
+def legenda_quebra(resumo: ResumoQuebra) -> str:
+    """Só a visão geral da quebra, para acompanhar a imagem sem repetir as tabelas."""
+    geral = resumo.totais
+    linhas = [f"*Quebra ABCDM* {resumo.data}".rstrip()]
+    if resumo.atualizada_em:
+        linhas.append(f"Base atualizada em {resumo.atualizada_em:%d/%m às %H:%M}")
+    linhas += [
+        "",
+        f"Não executadas: {format_integer(geral.nao_executadas)} ({resumo.parte(geral.nao_executadas)})",
+        f"Avaliadas: {format_integer(geral.avaliadas)} · Pendentes: {format_integer(geral.pendentes)}",
+        f"*Quebra: {_quebra_em_texto(resumo.quebra)}* (meta {META_QUEBRA:.0%})",
+    ]
+    if not pd.isna(resumo.quebra_sem_ausente):
+        linhas.append(
+            f"Quebra sem cliente ausente (106): {format_percent(resumo.quebra_sem_ausente)}"
+        )
+    linhas.append(f"Projeção: {format_integer(geral.projecao)} executadas no fechamento")
+    return "\n".join(linhas)
+
+
+def texto_quebra(resumo: ResumoQuebra) -> str:
+    """Resumo da quebra em texto, para quando a imagem não vai junto."""
+    secoes = {
+        "Por segmento": [
+            _linha_de_grupo(_nome_do_segmento(linha), linha)
+            for linha in resumo.segmentos.to_dict("records")
+        ],
+        "Principais motivos": [
+            f"• {linha['Motivo']}: {format_integer(linha['Não executadas'])} "
+            f"({format_percent(linha['% do total'])})"
+            for linha in resumo.motivos.head(MAX_MOTIVOS_TEXTO).to_dict("records")
+        ],
+        "Onde a quebra se concentra": [
+            _linha_de_grupo(linha["Técnico"], linha)
+            for linha in resumo.concentracao.to_dict("records")
+        ],
+    }
+    if resumo.tem_pme:
+        secoes["Por segmento"].append(f"_{NOTA_PME}_")
+    blocos = [f"*{titulo}*\n" + "\n".join(linhas) for titulo, linhas in secoes.items() if linhas]
+    return "\n\n".join([legenda_quebra(resumo), *blocos])
+
+
+def _tabelas_quebra(resumo: ResumoQuebra) -> list[_Tabela]:
+    tabelas = [
+        _Tabela(
+            "Por segmento",
+            [("Segmento", _MARGEM), *_COLUNAS],
+            [
+                (_nome_do_segmento(linha), *_numeros(linha))
+                for linha in resumo.segmentos.to_dict("records")
+            ],
+            nota=NOTA_PME if resumo.tem_pme else "",
+        ),
+        _Tabela(
+            "Principais motivos",
+            [("Motivo", _MARGEM), ("Não exec.", 84), ("Parte", 95)],
+            [
+                (
+                    _cortar(linha["Motivo"], 62),
+                    format_integer(linha["Não executadas"]),
+                    format_percent(linha["% do total"]),
+                )
+                for linha in resumo.motivos.to_dict("records")
+            ],
+        ),
+        _Tabela(
+            "Onde a quebra se concentra",
+            [("Técnico", _MARGEM), *_COLUNAS],
+            [
+                (_cortar(linha["Técnico"], 34), *_numeros(linha))
+                for linha in resumo.concentracao.to_dict("records")
+            ],
+        ),
+    ]
+    return [tabela for tabela in tabelas if tabela.linhas]
+
+
+def gerar_imagem_quebra(resumo: ResumoQuebra) -> bytes:
+    """PNG de 2000 px de largura: indicadores, segmentos, motivos e concentração."""
+    geral = resumo.totais
+    tabelas = _tabelas_quebra(resumo)
+    quadro = _Quadro(17 + 2 * (_CARTAO + 2) + 2 + sum(t.altura for t in tabelas) + 4)
+    quadro.cabecalho(resumo)
+    quadro.cartoes(
+        [
+            (
+                "Não executadas",
+                format_integer(geral.nao_executadas),
+                f"{resumo.parte(geral.nao_executadas)} do total",
+                AZUL,
+            ),
+            (
+                "Avaliadas",
+                format_integer(geral.avaliadas),
+                "executadas + não executadas",
+                AZUL,
+            ),
+            ("Pendentes", format_integer(geral.pendentes), "fora do cálculo", AZUL),
+            (
+                "Projeção",
+                format_integer(geral.projecao),
+                "executadas no fechamento",
+                AZUL,
+            ),
+        ]
+    )
+    quebra, cor_quebra = _quebra_colorida(resumo.quebra)
+    quadro.cartoes(
+        [
+            ("Quebra", quebra, f"meta {META_QUEBRA:.0%}", cor_quebra),
+            (
+                "Quebra sem a baixa 106",
+                format_percent(resumo.quebra_sem_ausente),
+                "cliente ausente",
+                AZUL,
+            ),
             (
                 "O.S. por técnico",
                 format_decimal(por_tecnico(geral.total, geral.tecnicos)),

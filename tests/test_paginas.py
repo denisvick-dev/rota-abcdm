@@ -133,6 +133,12 @@ def test_resumo_do_whatsapp_abre():
     sem_erros(app)
 
 
+def test_resumo_da_quebra_do_whatsapp_abre():
+    app = enviar(abrir(QUEBRA), AMOSTRA)
+    next(b for b in app.button if "WhatsApp" in b.label).click().run()
+    sem_erros(app)
+
+
 def test_tecnicos_montados_acompanham_o_filtro_ate_serem_informados():
     app = enviar(abrir(VOLUMETRIA), DUAS_DATAS)
     app.sidebar.multiselect[0].set_value(["M2"]).run()
@@ -234,6 +240,15 @@ def test_base_de_outro_dia_fica_em_destaque(nuvem):
 
 def test_janela_aberta_segura_a_atualizacao(nuvem):
     app = abrir()
+    assert app.session_state[layout._JANELA_ABERTA] is False
+    clicar(app, "Resumo para WhatsApp")
+    assert app.session_state[layout._JANELA_ABERTA] is True
+    app.run()
+    assert app.session_state[layout._JANELA_ABERTA] is False
+
+
+def test_janela_da_quebra_segura_a_atualizacao(nuvem):
+    app = abrir(QUEBRA)
     assert app.session_state[layout._JANELA_ABERTA] is False
     clicar(app, "Resumo para WhatsApp")
     assert app.session_state[layout._JANELA_ABERTA] is True

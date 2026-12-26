@@ -28,8 +28,12 @@ from services.whatsapp import (
     NORMAL,
     TITULO,
     gerar_imagem,
+    gerar_imagem_quebra,
+    legenda_quebra,
     legenda_whatsapp,
     montar_resumo,
+    montar_resumo_quebra,
+    texto_quebra,
     texto_whatsapp,
 )
 
@@ -130,6 +134,7 @@ def test_tabelas_aceitam_so_pendentes(atividades):
     assert pd.isna(tabela_equipes(pendentes)["Execução"].iloc[-1])
     assert motivos(pendentes).empty
     assert gerar_imagem(montar_resumo(pendentes, "")).startswith(b"\x89PNG")
+    assert gerar_imagem_quebra(montar_resumo_quebra(pendentes, "")).startswith(b"\x89PNG")
 
 
 def test_resumo_do_whatsapp(ordens):
@@ -154,6 +159,30 @@ def test_resumo_avisa_que_novos_domicilios_inclui_as_pme(ordens):
     assert aviso not in texto_whatsapp(montar_resumo(ordens, ""))
     com_pme = ordens.assign(_Segmento="PME")
     assert aviso in texto_whatsapp(montar_resumo(com_pme, ""))
+
+
+def test_resumo_da_quebra_do_whatsapp(ordens):
+    resumo = montar_resumo_quebra(ordens, "09/12/2026", datetime(2026, 12, 9, 15, 16))
+    legenda, texto = legenda_quebra(resumo), texto_quebra(resumo)
+    assert texto.startswith(legenda)
+    assert "*Quebra ABCDM* 09/12/2026\nBase atualizada em 09/12 às 15:16" in legenda
+    assert "Não executadas: 3 (25,0%)" in legenda
+    assert "Avaliadas: 9 · Pendentes: 3" in legenda
+    assert "*Quebra: 33,3% 🔴* (meta 20%)" in legenda
+    assert "Quebra sem cliente ausente (106): 11,1%" in legenda
+    assert "Projeção: 8 executadas no fechamento" in legenda
+    assert "• Outros: 12 O.S. · 6 exec. · 3 não exec. · 3 pend. · quebra 33,3% 🔴" in texto
+    assert "106 - Ausente: 2 (66,7%)" in texto
+    assert "• ANA: 6 O.S. · 3 exec. · 2 não exec. · 1 pend. · quebra 40,0% 🔴" in texto
+    assert "Por segmento" not in legenda
+    assert gerar_imagem_quebra(resumo).startswith(b"\x89PNG")
+
+
+def test_resumo_da_quebra_avisa_que_novos_domicilios_inclui_as_pme(ordens):
+    aviso = "Novos Domicílios inclui as PME"
+    assert aviso not in texto_quebra(montar_resumo_quebra(ordens, ""))
+    com_pme = ordens.assign(_Segmento="PME")
+    assert aviso in texto_quebra(montar_resumo_quebra(com_pme, ""))
 
 
 @pytest.mark.parametrize("fonte", [TITULO, NEGRITO, NORMAL])
