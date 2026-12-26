@@ -7,13 +7,15 @@ import streamlit as st
 from components.componentes import (
     LARANJA,
     Indicador,
+    compartilhar_whatsapp,
     cor_da_quebra,
     render_barras,
     render_indicadores,
     render_tabela,
 )
-from components.layout import base_ou_parar, iniciar_pagina
+from components.layout import base_ou_parar, iniciar_pagina, segurar_atualizacao
 from services.atividades import format_integer, format_percent
+from services.base_diaria import BaseDiaria
 from services.ordens import (
     DIMENSOES,
     META_QUEBRA,
@@ -35,9 +37,35 @@ from services.quebra import (
     ranking,
     resumo_segmentos,
 )
+from services.whatsapp import (
+    gerar_imagem_quebra,
+    legenda_quebra,
+    montar_resumo_quebra,
+    texto_quebra,
+)
 
 LIMITE_BARRAS = 12
 NOTA_SEGMENTOS = "Novos Domicílios inclui as PME, por isso os segmentos somam mais que o total."
+
+
+@st.dialog("Resumo da quebra para o WhatsApp", width="medium", on_dismiss="rerun")
+def _abrir_resumo_quebra(base: BaseDiaria) -> None:
+    data = base.datas[-1] if base.datas else ""
+    periodo = " a ".join(dict.fromkeys([*base.datas[:1], data]))
+    resumo = montar_resumo_quebra(base.ordens, periodo, base.atualizada_em)
+    imagem = gerar_imagem_quebra(resumo)
+    compartilhar_whatsapp(imagem, legenda_quebra(resumo), texto_quebra(resumo))
+    st.download_button(
+        "Baixar imagem",
+        data=imagem,
+        file_name=f"abcdm_quebra_{data.replace('/', '-') or 'resumo'}.png",
+        mime="image/png",
+        icon=":material/download:",
+        width="stretch",
+        on_click="ignore",
+    )
+    st.caption("No computador, o botão leva o resumo em texto; baixe a imagem para anexar.")
+    st.image(imagem)
 
 
 def _render_resumo(ordens) -> None:
@@ -170,6 +198,10 @@ iniciar_pagina(
 )
 base = base_ou_parar()
 geral = totais(base.ordens)
+
+if st.button("Resumo para WhatsApp", icon=":material/share:", type="primary"):
+    segurar_atualizacao()
+    _abrir_resumo_quebra(base)
 render_indicadores(
     [
         Indicador(

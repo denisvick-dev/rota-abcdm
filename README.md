@@ -6,7 +6,7 @@ Painel Streamlit que acompanha as atividades da operação ABCDM TOTALE.
 | --- | --- |
 | **Início** | Números do dia, O.S. por monitor, motivos de quebra e resumo para o WhatsApp |
 | **Volumetria** | Volume e projeção por equipe e técnico, Escalados × Montados e lista de atividades |
-| **Quebra Geral** | Quebra por monitor e segmento, causas, projeção do fechamento, backoffice e auditoria |
+| **Quebra Geral** | Quebra por monitor e segmento, causas, projeção do fechamento, backoffice, auditoria e resumo da quebra para o WhatsApp |
 | **Diário de Bordo** | Status diário da equipe, gravado na planilha do Google |
 
 ## Executar
