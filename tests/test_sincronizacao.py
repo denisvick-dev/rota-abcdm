@@ -4,6 +4,7 @@ import base64
 import re
 import time
 from io import BytesIO
+from pathlib import Path
 from threading import Event
 from zipfile import ZipFile
 
@@ -638,3 +639,90 @@ def test_so_com_drive_a_falha_nao_tenta_url_vazia(monkeypatch):
 
     monkeypatch.setattr(sincronizacao.requests, "get", rede)
     assert sincronizacao._baixar_planilha_master("") == (None, "", "Drive fora")
+
+
+# --- configuração da fonte fora dos secrets (app publicado) ---
+
+ARQUIVO_CONFIG = Path(__file__).resolve().parent.parent / "data" / "base" / "planilha_master.toml"
+
+
+def test_arquivo_de_config_do_repositorio_tem_o_drive(monkeypatch):
+    """O app publicado não recebe st.secrets: a fonte precisa estar no repositório."""
+    assert ARQUIVO_CONFIG.exists()
+    monkeypatch.setattr(sincronizacao, "CONFIG_FILE", ARQUIVO_CONFIG)
+    monkeypatch.setattr(sincronizacao, "_secrets_valor", lambda *a, secao=None: "")
+
+    assert sincronizacao.google_drive_file_id() == "10u0rj07ZTrTR0h-WxAm2wLHZZiZhE8TB"
+    assert sincronizacao.aba_planilha_master() == "Base"
+    assert sincronizacao.sincronizacao_configurada() is True
+
+
+def test_secrets_tem_prioridade_sobre_o_arquivo(tmp_path, monkeypatch):
+    arquivo = tmp_path / "planilha_master.toml"
+    arquivo.write_text('google_drive_file_id = "do-arquivo"\naba = "ROTA"\n', encoding="utf-8")
+    monkeypatch.setattr(sincronizacao, "CONFIG_FILE", arquivo)
+    monkeypatch.setattr(
+        sincronizacao,
+        "_secrets_valor",
+        lambda chave, secao=None: "do-secret" if chave == "google_drive_file_id" else "",
+    )
+
+    assert sincronizacao.google_drive_file_id() == "do-secret"
+    assert sincronizacao.aba_planilha_master() == "ROTA"  # cai no arquivo
+
+
+def test_arquivo_de_config_ilegivel_nao_quebra_o_painel(tmp_path, monkeypatch):
+    arquivo = tmp_path / "planilha_master.toml"
+    arquivo.write_text("isto não é toml = = =", encoding="utf-8")
+    monkeypatch.setattr(sincronizacao, "CONFIG_FILE", arquivo)
+    monkeypatch.setattr(sincronizacao, "_secrets_valor", lambda *a, secao=None: "")
+
+    assert sincronizacao.config_do_arquivo() == {}
+    assert sincronizacao.sincronizacao_configurada() is False
+
+
+def test_ambiente_sem_sincronizacao_ignora_o_arquivo(monkeypatch):
+    monkeypatch.setattr(sincronizacao, "CONFIG_FILE", ARQUIVO_CONFIG)
+    monkeypatch.setenv("ABCDM_SEM_SINCRONIZACAO", "1")
+
+    assert sincronizacao.sincronizacao_configurada() is False
+
+
+def test_google_drive_cai_para_o_usercontent(monkeypatch):
+    chamadas = []
+
+    def get_falso(url, headers=None, params=None, timeout=None):
+        chamadas.append((url, params))
+        if url == "https://drive.usercontent.google.com/download":
+            return RespostaFalsa(content=b"PK\x03\x04grande")
+        return RespostaFalsa(
+            content=b"<!DOCTYPE html><html>Too many users have viewed this file</html>"
+        )
+
+    monkeypatch.setattr(sincronizacao.requests, "get", get_falso)
+
+    conteudo, erro = sincronizacao._baixar_via_google_drive("id-grande")
+
+    assert erro == ""
+    assert conteudo.startswith(b"PK")
+    assert [url for url, _ in chamadas] == [
+        "https://drive.google.com/uc",
+        "https://drive.google.com/uc",
+        "https://drive.usercontent.google.com/download",
+    ]
+
+
+def test_erro_do_drive_mostra_o_texto_da_pagina(monkeypatch):
+    monkeypatch.setattr(
+        sincronizacao.requests,
+        "get",
+        lambda *a, **k: RespostaFalsa(
+            content=b"<!DOCTYPE html><html><body>Too many users have viewed this file</body></html>"
+        ),
+    )
+
+    conteudo, erro = sincronizacao._baixar_via_google_drive("qualquer-id")
+
+    assert conteudo is None
+    assert "Google Drive respondeu HTML" in erro
+    assert "Too many users" in erro

@@ -89,6 +89,11 @@ def render_upload() -> ArquivoEnviado | None:
     return arquivo
 
 
+def arquivo_em_uso() -> ArquivoEnviado | None:
+    """Arquivo enviado guardado na sessão, se houver (sem desenhar a barra)."""
+    return st.session_state.get(_ARQUIVO)
+
+
 def _opcoes(activities: pd.DataFrame, coluna: str) -> list[str]:
     return sorted(entity_set(activities, coluna)) if coluna in activities.columns else []
 

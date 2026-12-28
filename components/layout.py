@@ -10,7 +10,7 @@ import streamlit as st
 from openpyxl.utils.exceptions import InvalidFileException
 
 from components.componentes import injetar_style_css, render_cabecalho
-from components.sidebar import render_filtros, render_menu, render_upload
+from components.sidebar import arquivo_em_uso, render_filtros, render_menu, render_upload
 from services.atividades import entity_set, format_integer
 from services.base_diaria import (
     BaseDiaria,
@@ -24,9 +24,11 @@ from services.horario import hoje
 from services.ordens import FORA_DA_ROTA, classificar_resultado, preparar_ordens
 from services.sincronizacao import (
     AUTO_REFRESH_SECONDS,
+    CONFIG_FILE,
     COPIA_LOCAL,
     EstadoSincronizacao,
     colunas_minimas_ok,
+    estado_sincronizacao,
     sincronizacao_configurada,
     sincronizar_base_master,
 )
@@ -135,17 +137,53 @@ def _avisar_mudanca(versao: int) -> None:
 
 def base_ou_parar() -> BaseDiaria:
     """Base com O.S. para mostrar, ou uma mensagem clara e fim da página."""
+    aviso = st.empty()
+    _avisar_primeira_carga(aviso)
     base = carregar_base()
+    aviso.empty()
     if base is None:
-        st.info(MENSAGEM_SEM_BASE, icon=":material/upload_file:")
-        if sincronizacao_configurada():
-            _acompanhar_planilha(versao_exibida=0)
+        _explicar_sem_base()
         st.stop()
     render_contexto(base)
     if base.ordens.empty:
         st.info("Nenhuma O.S. encontrada com os filtros escolhidos.")
         st.stop()
     return base
+
+
+def _avisar_primeira_carga(aviso) -> None:
+    """Explica a espera do primeiro download, que antes parecia tela vazia."""
+    if arquivo_em_uso() is not None or not sincronizacao_configurada():
+        return
+    if estado_sincronizacao().base is not None:
+        return
+    aviso.caption(
+        ":material/cloud_download: Baixando a planilha master. Na primeira vez "
+        "isso leva alguns segundos.",
+    )
+
+
+def _explicar_sem_base() -> None:
+    """Diz por que a tela está vazia: arquivo enviado ou planilha master."""
+    st.info(MENSAGEM_SEM_BASE, icon=":material/upload_file:")
+    if not sincronizacao_configurada():
+        st.warning(
+            "Este painel não sabe de onde ler a planilha master: nada em "
+            f"`{_caminho_do_arquivo_de_config()}` nem em `[planilha_master]` de "
+            "`.streamlit/secrets.toml`. Preencha um dos dois e o painel abre com os "
+            "dados do dia.",
+            icon=":material/link_off:",
+        )
+        return
+    _acompanhar_planilha(versao_exibida=0)
+
+
+def _caminho_do_arquivo_de_config() -> str:
+    """Caminho do arquivo de configuração, relativo à raiz (para a mensagem)."""
+    try:
+        return str(CONFIG_FILE.relative_to(CONFIG_FILE.parents[2]))
+    except (ValueError, IndexError):  # caminho trocado nos testes
+        return CONFIG_FILE.name
 
 
 # ── Linha de contexto e atualização ────────────────────────────────────────
