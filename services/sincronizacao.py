@@ -21,6 +21,7 @@ import hashlib
 import os
 import re
 import time
+import tomllib
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from io import BytesIO
@@ -39,6 +40,9 @@ from services.base_diaria import load_activities
 from services.horario import FUSO, agora
 
 CACHE_FILE = Path(__file__).resolve().parent.parent / "data" / "base_sincronizada.csv"
+# Fonte da planilha em arquivo versionado: cobre o app publicado sem os secrets
+# cadastrados no servidor. Não guarda credencial nenhuma.
+CONFIG_FILE = Path(__file__).resolve().parent.parent / "data" / "base" / "planilha_master.toml"
 AUTO_REFRESH_SECONDS = 120
 # Limite para quem precisa esperar o download (primeira carga e "Atualizar agora").
 ESPERA_SEGUNDOS = 30
@@ -114,18 +118,44 @@ def _secrets_valor(chave: str, secao: str | None = None) -> str:
         return ""
 
 
+def config_do_arquivo() -> dict[str, str]:
+    """Conteúdo de :data:`CONFIG_FILE` (``{}`` quando o arquivo não existe).
+
+    O arquivo é lido a cada chamada, e não cacheado, para valer na hora em que
+    for editado — como acontece com os secrets.
+    """
+    if os.environ.get("ABCDM_SEM_SINCRONIZACAO"):
+        return {}
+    try:
+        return tomllib.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError, UnicodeDecodeError):
+        return {}
+
+
+def _valor_config(chave: str, secao: str = "planilha_master") -> str:
+    """Configuração da fonte: ``st.secrets`` primeiro, depois o arquivo versionado.
+
+    Só o que identifica a planilha fica no arquivo (``data/base/planilha_master.toml``);
+    senhas e chaves continuam exclusivamente nos secrets. Assim o app publicado
+    acha a planilha mesmo quando o servidor não tem a seção ``[planilha_master]``.
+    """
+    return (
+        _secrets_valor(chave, secao=secao) or str(config_do_arquivo().get(chave, "") or "").strip()
+    )
+
+
 def url_planilha_master() -> str:
     """URL da planilha master (``planilha_master.url``), se houver."""
     if os.environ.get("ABCDM_SEM_SINCRONIZACAO"):
         return ""
-    return _secrets_valor("url", secao="planilha_master") or _secrets_valor("PLANILHA_MESTRA_URL")
+    return _valor_config("url") or _secrets_valor("PLANILHA_MESTRA_URL")
 
 
 def google_drive_file_id() -> str:
-    """ID do arquivo no Google Drive (secrets ou link configurado), se houver."""
+    """ID do arquivo no Google Drive (secrets, arquivo de config ou link), se houver."""
     if os.environ.get("ABCDM_SEM_SINCRONIZACAO"):
         return ""
-    explicito = _secrets_valor("google_drive_file_id", secao="planilha_master") or _secrets_valor(
+    explicito = _valor_config("google_drive_file_id") or _secrets_valor(
         "file_id", secao="google_drive"
     )
     if explicito:
@@ -158,9 +188,7 @@ def _parece_html(conteudo: bytes) -> bool:
 
 def conta_planilha_master() -> str:
     """Conta Microsoft responsável pela planilha (identificação, não credencial)."""
-    return _secrets_valor("conta_email", secao="planilha_master") or _secrets_valor(
-        "conta_email", secao="microsoft_graph"
-    )
+    return _valor_config("conta_email") or _secrets_valor("conta_email", secao="microsoft_graph")
 
 
 def _configuracao_microsoft_graph() -> dict[str, str]:
@@ -250,12 +278,12 @@ def _token_microsoft_graph(config: dict[str, str]) -> tuple[str | None, str]:
 
 def pasta_onedrive_master() -> str:
     """Pasta do OneDrive onde fica o Rota ABCDM (relativa à raiz da conta)."""
-    return _secrets_valor("pasta_onedrive", secao="planilha_master") or "Área de Trabalho/Totale"
+    return _valor_config("pasta_onedrive") or "Área de Trabalho/Totale"
 
 
 def arquivo_onedrive_master() -> str:
     """Nome (ou trecho do nome) do arquivo da planilha no OneDrive."""
-    return _secrets_valor("arquivo_onedrive", secao="planilha_master") or "Rota ABCDM"
+    return _valor_config("arquivo_onedrive") or "Rota ABCDM"
 
 
 def _baixar_via_caminho_onedrive(token: str) -> tuple[bytes | None, str]:
@@ -332,21 +360,41 @@ def _baixar_via_caminho_onedrive(token: str) -> tuple[bytes | None, str]:
     )
 
 
-def _baixar_via_google_drive(file_id: str) -> tuple[bytes | None, str]:
-    """Baixa o arquivo do Google Drive via ``uc?export=download``.
+def _mensagem_da_pagina_html(conteudo: bytes) -> str:
+    """Trecho legível da página que o Drive devolveu em vez do arquivo.
 
-    Funciona com links públicos (“qualquer pessoa com o link”). Para arquivos
-    grandes, tenta também ``confirm=t`` (intersticial antivírus); respostas
-    HTML (login/permissão) são tratadas como erro claro.
+    Ajuda a separar link sem permissão de cota de downloads esgotada: só o texto
+    da página diz qual dos dois foi.
+    """
+    try:
+        texto = re.sub(rb"<[^>]+>", b" ", conteudo[:20000]).decode("utf-8", "ignore")
+    except Exception:
+        return ""
+    return " ".join(texto.split())[:220]
+
+
+def _baixar_via_google_drive(file_id: str) -> tuple[bytes | None, str]:
+    """Baixa o arquivo do Google Drive por link público.
+
+    Funciona com links públicos (“qualquer pessoa com o link”). Tenta o
+    endereço clássico (``uc?export=download``), a variante com ``confirm=t``
+    (intersticial antivírus) e o ``drive.usercontent.google.com``, que é o que o
+    Drive usa hoje para arquivos grandes. Respostas HTML (login/permissão/cota)
+    são tratadas como erro claro, com o texto da página quando houver.
     """
     erros: list[str] = []
-    for params in (
-        {"export": "download", "id": file_id},
-        {"export": "download", "confirm": "t", "id": file_id},
-    ):
+    tentativas = (
+        ("https://drive.google.com/uc", {"export": "download", "id": file_id}),
+        ("https://drive.google.com/uc", {"export": "download", "confirm": "t", "id": file_id}),
+        (
+            "https://drive.usercontent.google.com/download",
+            {"export": "download", "confirm": "t", "id": file_id},
+        ),
+    )
+    for endereco, params in tentativas:
         try:
             resposta = requests.get(
-                "https://drive.google.com/uc",
+                endereco,
                 params=params,
                 headers={"User-Agent": "Mozilla/5.0"},
                 timeout=60,
@@ -356,10 +404,11 @@ def _baixar_via_google_drive(file_id: str) -> tuple[bytes | None, str]:
             continue
         if resposta.status_code == 200 and resposta.content:
             if _parece_html(resposta.content):
+                pagina = _mensagem_da_pagina_html(resposta.content)
                 erros.append(
                     "Google Drive respondeu HTML (link sem permissão pública "
                     "— compartilhe como “qualquer pessoa com o link” — ou limite "
-                    "de downloads do arquivo atingido)."
+                    "de downloads do arquivo atingido)." + (f" Página: {pagina}" if pagina else "")
                 )
                 continue
             return resposta.content, ""
@@ -456,7 +505,7 @@ def _baixar_planilha_master(url: str) -> tuple[bytes | None, str, str]:
 
 def aba_planilha_master() -> str:
     """Aba a ler da planilha master (``planilha_master.aba``); padrão: Base."""
-    return _secrets_valor("aba", secao="planilha_master") or "Base"
+    return _valor_config("aba") or "Base"
 
 
 # ── Leitura e cache ────────────────────────────────────────────────────────

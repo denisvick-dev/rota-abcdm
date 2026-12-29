@@ -65,6 +65,40 @@ def test_sem_base_pede_o_arquivo(pagina):
     assert not app.metric
 
 
+def test_sem_fonte_configurada_diz_o_que_falta(monkeypatch):
+    """Antes o painel publicado abria vazio, sem dizer que faltava configuração."""
+    monkeypatch.delenv("ABCDM_SEM_SINCRONIZACAO", raising=False)
+    monkeypatch.setattr(sincronizacao, "CONFIG_FILE", Path("/caminho/que/nao/existe.toml"))
+    monkeypatch.setattr(sincronizacao, "_secrets_valor", lambda *a, secao=None: "")
+
+    app = abrir()
+    sem_erros(app)
+    assert "Carregue um arquivo CSV, XLSX ou XLSM" in app.info[0].value
+    aviso = next(w.value for w in app.warning if "planilha master" in w.value)
+    assert "planilha_master.toml" in aviso
+    assert "secrets.toml" in aviso
+
+
+def test_planilha_do_repositorio_vale_quando_o_servidor_nao_tem_secrets(monkeypatch):
+    """O link publicado não recebe os secrets locais; a fonte vem do repositório."""
+    monkeypatch.delenv("ABCDM_SEM_SINCRONIZACAO", raising=False)
+    monkeypatch.setattr(sincronizacao, "_secrets_valor", lambda *a, secao=None: "")
+    monkeypatch.setattr(
+        sincronizacao, "CONFIG_FILE", PROJETO / "data" / "base" / "planilha_master.toml"
+    )
+    monkeypatch.setattr(
+        sincronizacao,
+        "_baixar_planilha_master",
+        lambda url: (DUAS_DATAS, "google_drive", ""),
+    )
+
+    app = abrir()
+    sem_erros(app)
+    assert app.metric
+    assert indicadores(app)["O.S."] == "4"
+    assert "Planilha master" in contexto(app)
+
+
 def test_arquivo_enviado_vale_em_todas_as_paginas():
     app = enviar(abrir(), AMOSTRA, "Base Diária.csv")
     sem_erros(app)

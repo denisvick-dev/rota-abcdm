@@ -28,6 +28,17 @@ Todas as mudanças relevantes do portal são registradas aqui. O formato segue
 - **Imagem com as fontes do painel** (Manrope e Inter), em `assets/fonts/`.
 
 ### Corrigido
+- **Link publicado abria vazio**, pedindo upload, porque o servidor não tem
+  `st.secrets` e o painel não sabia de onde ler a planilha master. A fonte
+  (`google_drive_file_id`, aba e conta) agora também fica em
+  `data/base/planilha_master.toml`, versionado e sem credencial; os secrets
+  continuam tendo prioridade. Sem nenhuma das duas, o painel diz o que falta em
+  vez de só pedir o arquivo.
+- **Espera da primeira carga** aparece como aviso ("baixando a planilha master"),
+  em vez de uma tela vazia.
+- **Download do Drive** tenta também `drive.usercontent.google.com` e mostra o
+  texto da página do Google quando ele devolve HTML (link sem permissão ou cota
+  de downloads do arquivo).
 - **Data da base** como `23/12/2026`; antes saía `2026-12-23 00:00:00` no painel e
   no resumo do WhatsApp.
 - **Falha na primeira carga** se resolve sozinha, sem recarregar a página.

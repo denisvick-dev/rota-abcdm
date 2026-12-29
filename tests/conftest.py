@@ -12,6 +12,8 @@ from services.ordens import preparar_ordens
 @pytest.fixture(autouse=True)
 def _estado_limpo(monkeypatch, tmp_path):
     monkeypatch.setattr(sincronizacao, "CACHE_FILE", tmp_path / "sem_cache.csv")
+    # Sem o arquivo de configuração do repositório: cada teste diz o que quer.
+    monkeypatch.setattr(sincronizacao, "CONFIG_FILE", tmp_path / "sem_config.toml")
     sincronizacao._estado.clear()
     sincronizacao._TOKEN_GRAPH.clear()
     yield

@@ -1,0 +1,15 @@
+# Fonte da planilha master do painel.
+#
+# Aqui ficam só dados de identificação da planilha — nenhuma credencial. Serve
+# de padrão quando o servidor onde o painel está publicado não tem a seção
+# [planilha_master] em .streamlit/secrets.toml (era o caso do link publicado,
+# que abria vazio pedindo upload).
+#
+# O que estiver em st.secrets tem prioridade sobre este arquivo.
+# O ID é o do arquivo compartilhado como "qualquer pessoa com o link".
+
+google_drive_file_id = "10u0rj07ZTrTR0h-WxAm2wLHZZiZhE8TB"
+aba = "Base"
+conta_email = "denis.vick@TOTALTECNOLOGIA.onmicrosoft.com"
+pasta_onedrive = "Área de Trabalho/Totale"
+arquivo_onedrive = "Rota ABCDM"
